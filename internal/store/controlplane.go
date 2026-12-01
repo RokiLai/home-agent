@@ -16,23 +16,28 @@ var (
 )
 
 type DomainBinding struct {
-	BindingID        string     `json:"binding_id"`
-	SourceType       string     `json:"source_type"`
-	SourceID         string     `json:"source_id"`
-	OwnerUserID      string     `json:"owner_user_id,omitempty"`
-	FQDN             string     `json:"fqdn"`
-	ConfigState      string     `json:"config_state"`
-	RuntimeState     string     `json:"runtime_state"`
-	Revision         uint64     `json:"revision"`
-	ProviderRecordID string     `json:"provider_record_id,omitempty"`
-	TTL              int        `json:"ttl,omitempty"`
-	Proxied          bool       `json:"proxied"`
-	DesiredIPv6      string     `json:"desired_ipv6,omitempty"`
-	ProviderIPv6     string     `json:"provider_ipv6,omitempty"`
-	LastAppliedIPv6  string     `json:"last_applied_ipv6,omitempty"`
-	LastError        string     `json:"last_error,omitempty"`
-	LastSyncedAt     *time.Time `json:"last_synced_at,omitempty"`
-	UpdatedAt        time.Time  `json:"updated_at"`
+	BindingID          string     `json:"binding_id"`
+	SourceType         string     `json:"source_type"`
+	SourceID           string     `json:"source_id"`
+	OwnerUserID        string     `json:"owner_user_id,omitempty"`
+	FQDN               string     `json:"fqdn"`
+	RecordType         string     `json:"record_type,omitempty"`
+	TargetFQDN         string     `json:"target_fqdn,omitempty"`
+	ConfigState        string     `json:"config_state"`
+	RuntimeState       string     `json:"runtime_state"`
+	Revision           uint64     `json:"revision"`
+	ProviderRecordID   string     `json:"provider_record_id,omitempty"`
+	ProviderRecordType string     `json:"provider_record_type,omitempty"`
+	TTL                int        `json:"ttl,omitempty"`
+	Proxied            bool       `json:"proxied"`
+	DesiredIPv6        string     `json:"desired_ipv6,omitempty"`
+	ProviderIPv6       string     `json:"provider_ipv6,omitempty"`
+	LastAppliedIPv6    string     `json:"last_applied_ipv6,omitempty"`
+	ProviderTarget     string     `json:"provider_target,omitempty"`
+	LastAppliedTarget  string     `json:"last_applied_target,omitempty"`
+	LastError          string     `json:"last_error,omitempty"`
+	LastSyncedAt       *time.Time `json:"last_synced_at,omitempty"`
+	UpdatedAt          time.Time  `json:"updated_at"`
 }
 
 type ReconcileTask struct {
@@ -40,6 +45,7 @@ type ReconcileTask struct {
 	BindingID       string    `json:"binding_id"`
 	BindingRevision uint64    `json:"binding_revision"`
 	DesiredIPv6     string    `json:"desired_ipv6"`
+	DesiredContent  string    `json:"desired_content,omitempty"`
 	TaskRevision    uint64    `json:"task_revision"`
 	Status          string    `json:"status"`
 	Attempts        int       `json:"attempts"`
@@ -64,6 +70,66 @@ type ControlPlaneRepository interface {
 
 func NewControlPlaneSnapshot() *ControlPlaneSnapshot {
 	return &ControlPlaneSnapshot{SchemaVersion: 1, Devices: map[string]*device.Device{}, Grants: map[string]*device.DeviceGrant{}, ClaimTokens: map[string]*auth.ClaimToken{}, Bindings: map[string]*DomainBinding{}, Tasks: map[string]*ReconcileTask{}}
+}
+
+// Clone returns an independent snapshot, including nested mutable device data.
+// Nil maps, slices and entries are preserved for validation by the caller.
+func (snapshot *ControlPlaneSnapshot) Clone() *ControlPlaneSnapshot {
+	if snapshot == nil {
+		return nil
+	}
+	copy := *snapshot
+	copy.Devices = cloneSnapshotMap(snapshot.Devices)
+	for _, dev := range copy.Devices {
+		if dev == nil {
+			continue
+		}
+		if dev.Addresses != nil {
+			dev.Addresses = append([]string{}, dev.Addresses...)
+		}
+		if dev.ControlProtocols != nil {
+			dev.ControlProtocols = append([]int{}, dev.ControlProtocols...)
+		}
+		if dev.RuntimeFacts != nil {
+			runtime := *dev.RuntimeFacts
+			if runtime.Load1 != nil {
+				load := *runtime.Load1
+				runtime.Load1 = &load
+			}
+			dev.RuntimeFacts = &runtime
+		}
+		if dev.HardwareIdentity != nil {
+			identity := *dev.HardwareIdentity
+			dev.HardwareIdentity = &identity
+		}
+	}
+	copy.Grants = cloneSnapshotMap(snapshot.Grants)
+	copy.ClaimTokens = cloneSnapshotMap(snapshot.ClaimTokens)
+	copy.Bindings = cloneSnapshotMap(snapshot.Bindings)
+	for _, binding := range copy.Bindings {
+		if binding != nil && binding.LastSyncedAt != nil {
+			at := *binding.LastSyncedAt
+			binding.LastSyncedAt = &at
+		}
+	}
+	copy.Tasks = cloneSnapshotMap(snapshot.Tasks)
+	return &copy
+}
+
+func cloneSnapshotMap[T any](source map[string]*T) map[string]*T {
+	if source == nil {
+		return nil
+	}
+	result := make(map[string]*T, len(source))
+	for key, value := range source {
+		if value == nil {
+			result[key] = nil
+			continue
+		}
+		copy := *value
+		result[key] = &copy
+	}
+	return result
 }
 
 func ValidateControlPlaneSnapshot(snapshot *ControlPlaneSnapshot) error {

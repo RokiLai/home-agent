@@ -632,3 +632,119 @@ func TestSSHPortLegacyOpenPreservesMigrationBackup(t *testing.T) {
 		t.Fatal("business write changed historical backup")
 	}
 }
+
+func TestTokenIndexLifecycleAndCompatibility(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "devices.json")
+	r, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	save := func(id, token string) {
+		t.Helper()
+		d := sample(id, "AAAA")
+		if token != "" {
+			d.DeviceTokenHash = auth.HashToken(token)
+		}
+		if _, err := r.Save(d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(token, id string, want error) {
+		t.Helper()
+		if got := r.AuthorizeDevice(token, id); !errors.Is(got, want) {
+			t.Fatalf("authorize %s: got %v want %v", id, got, want)
+		}
+	}
+	save("a", "shared")
+	save("b", "shared")
+	save("c", "other")
+	save("legacy", "")
+	check("shared", "a", nil)
+	check("shared", "c", auth.ErrDeviceMismatch)
+	check("unknown", "c", auth.ErrUnauthorized)
+	check("other", "missing", auth.ErrDeviceNotFound)
+	check("", "a", auth.ErrDeviceNotFound)
+	r.SetLegacyJoinToken(" legacy-token ")
+	check("legacy-token", "legacy", nil)
+	check("legacy-token", "a", auth.ErrUnauthorized)
+	// Legacy targets retain the existing unauthorized response for another device's token.
+	check("shared", "legacy", auth.ErrUnauthorized)
+	r.SetLegacyJoinToken("")
+	check("legacy-token", "legacy", auth.ErrUnauthorized)
+	if err := r.Delete("a"); err != nil {
+		t.Fatal(err)
+	}
+	check("shared", "c", auth.ErrDeviceMismatch)
+	save("b", "rotated")
+	check("shared", "c", auth.ErrUnauthorized)
+	check("rotated", "b", nil)
+	reopened, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reopened.AuthorizeDevice("rotated", "c"); !errors.Is(err, auth.ErrDeviceMismatch) {
+		t.Fatal(err)
+	}
+	replacement := sample("replacement", "AAAA")
+	replacement.DeviceTokenHash = auth.HashToken("replacement")
+	r.ReplaceDevicesFromControlPlane([]device.Device{replacement})
+	check("rotated", "replacement", auth.ErrUnauthorized)
+	replacement.DeviceTokenHash = auth.HashToken("new")
+	r.ApplyCommittedDevice(replacement)
+	check("new", "replacement", nil)
+	check("replacement", "replacement", auth.ErrUnauthorized)
+	replacement.OwnerUserID = "owner"
+	r.AttachControlPlane(nil, []device.Device{replacement}, nil)
+	check("new", "replacement", nil)
+	if _, err := r.DeleteDevicesByOwner("owner"); err != nil {
+		t.Fatal(err)
+	}
+	save("target", "target")
+	check("new", "target", auth.ErrUnauthorized)
+}
+
+func TestTokenIndexRollbackOnPersistenceFailure(t *testing.T) {
+	dir := t.TempDir()
+	r, err := Open(filepath.Join(dir, "devices.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := sample("a", "AAAA")
+	d.DeviceTokenHash = auth.HashToken("old")
+	if _, err := r.Save(d); err != nil {
+		t.Fatal(err)
+	}
+	target := sample("target", "AAAA")
+	target.DeviceTokenHash = auth.HashToken("target")
+	if _, err := r.Save(target); err != nil {
+		t.Fatal(err)
+	}
+	blocker := filepath.Join(dir, "blocker")
+	if err := os.WriteFile(blocker, []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	r.path = filepath.Join(blocker, "devices.json")
+	d.DeviceTokenHash = auth.HashToken("new")
+	if _, err := r.Save(d); err == nil {
+		t.Fatal("save should fail")
+	}
+	if err := r.AuthorizeDevice("old", "a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.AuthorizeDevice("new", "target"); !errors.Is(err, auth.ErrUnauthorized) {
+		t.Fatalf("failed save left indexed token: %v", err)
+	}
+	if err := r.Delete("a"); err == nil {
+		t.Fatal("delete should fail")
+	}
+	if err := r.AuthorizeDevice("old", "target"); !errors.Is(err, auth.ErrDeviceMismatch) {
+		t.Fatalf("delete rollback lost token: %v", err)
+	}
+	d.ID = "new-device"
+	if _, err := r.Save(d); err == nil {
+		t.Fatal("create should fail")
+	}
+	if err := r.AuthorizeDevice("new", "target"); !errors.Is(err, auth.ErrUnauthorized) {
+		t.Fatalf("failed create left indexed token: %v", err)
+	}
+}

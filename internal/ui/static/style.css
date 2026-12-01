@@ -932,6 +932,37 @@ body.sidebar-open {
   outline-offset: 2px;
 }
 
+.domain-binding-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.domain-binding-badge {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.domain-binding-badge-aaaa {
+  background: rgba(59, 130, 246, 0.14);
+  color: var(--primary, #2563eb);
+}
+
+.domain-binding-badge-cname {
+  background: rgba(16, 185, 129, 0.16);
+  color: #059669;
+}
+
+.domain-binding-badge-proxied {
+  background: rgba(245, 158, 11, 0.18);
+  color: #d97706;
+}
+
 .detail-label {
   color: var(--text-muted);
   font-size: 0.74rem;

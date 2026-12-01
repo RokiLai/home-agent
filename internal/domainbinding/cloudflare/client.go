@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -48,6 +47,10 @@ type DNSVerifier interface {
 	LookupAAAA(context.Context, string) ([]string, error)
 }
 
+type CNAMEVerifier interface {
+	LookupCNAME(context.Context, string) ([]string, error)
+}
+
 type Config struct {
 	APIToken          string
 	ZoneID            string
@@ -55,6 +58,7 @@ type Config struct {
 	BaseURL           string
 	HTTPClient        *http.Client
 	DNSVerifier       DNSVerifier
+	DoHEndpoints      []string
 	VerificationDelay time.Duration
 }
 
@@ -107,7 +111,7 @@ func New(config Config) (*Client, error) {
 	}
 	verifier := config.DNSVerifier
 	if verifier == nil {
-		verifier = authoritativeVerifier{}
+		verifier = newDoHVerifier(httpClient, config.DoHEndpoints)
 	}
 	delay := config.VerificationDelay
 	if delay == 0 {
@@ -127,23 +131,54 @@ func (client *Client) Observe(ctx context.Context, request domainbinding.Observe
 	if len(records) == 0 {
 		return domainbinding.RecordObservation{}, nil
 	}
-	if len(records) != 1 || records[0].Type != "AAAA" {
-		return domainbinding.RecordObservation{}, &Error{Kind: ErrorRecordConflict, Message: "expected exactly one AAAA record"}
+	expectedType := request.RecordType
+	if expectedType == "" {
+		expectedType = domainbinding.RecordTypeAAAA
+	}
+	if len(records) != 1 {
+		return domainbinding.RecordObservation{}, &Error{Kind: ErrorRecordConflict, Message: "expected a single managed DNS record"}
 	}
 	item := records[0]
+	itemType := domainbinding.RecordType(strings.ToUpper(strings.TrimSpace(item.Type)))
+	if request.AllowAnyManagedType {
+		if itemType != domainbinding.RecordTypeAAAA && itemType != domainbinding.RecordTypeCNAME {
+			return domainbinding.RecordObservation{}, &Error{Kind: ErrorRecordConflict, Message: "unsupported conflicting DNS record type"}
+		}
+	} else if itemType != expectedType {
+		return domainbinding.RecordObservation{}, &Error{Kind: ErrorRecordConflict, Message: fmt.Sprintf("expected exactly one %s record", expectedType)}
+	}
 	if request.ProviderRecordID != "" && request.ProviderRecordID != item.ID {
 		return domainbinding.RecordObservation{}, &Error{Kind: ErrorRecordIdentity, Message: "record identity changed"}
 	}
-	if _, err := netip.ParseAddr(item.Content); err != nil {
-		return domainbinding.RecordObservation{}, &Error{Kind: ErrorMalformed, Message: "record contains invalid IPv6"}
+	switch itemType {
+	case domainbinding.RecordTypeAAAA:
+		if addr, err := netip.ParseAddr(strings.TrimSpace(item.Content)); err != nil || !addr.Is6() || addr.Is4In6() {
+			return domainbinding.RecordObservation{}, &Error{Kind: ErrorMalformed, Message: "record contains invalid IPv6"}
+		}
+	case domainbinding.RecordTypeCNAME:
+		if _, err := domainbinding.NormalizeTargetFQDN(item.Content); err != nil {
+			return domainbinding.RecordObservation{}, &Error{Kind: ErrorMalformed, Message: "record contains invalid CNAME target"}
+		}
 	}
 	return observation(item), nil
 }
 
 func (client *Client) Apply(ctx context.Context, request domainbinding.ApplyRequest) (domainbinding.RecordObservation, error) {
-	desired, err := netip.ParseAddr(strings.TrimSpace(request.DesiredIPv6))
-	if err != nil || !desired.Is6() || desired.Is4In6() {
-		return domainbinding.RecordObservation{}, &Error{Kind: ErrorMalformed, Message: "invalid desired IPv6"}
+	recordType := request.EffectiveRecordType()
+	var desiredContent string
+	switch recordType {
+	case domainbinding.RecordTypeCNAME:
+		normalizedTarget, err := domainbinding.NormalizeTargetFQDN(request.EffectiveContent())
+		if err != nil || normalizedTarget == normalizeDNSName(request.FQDN) {
+			return domainbinding.RecordObservation{}, &Error{Kind: ErrorMalformed, Message: "invalid desired CNAME target"}
+		}
+		desiredContent = normalizedTarget
+	default:
+		desired, err := netip.ParseAddr(strings.TrimSpace(request.EffectiveContent()))
+		if err != nil || !desired.Is6() || desired.Is4In6() {
+			return domainbinding.RecordObservation{}, &Error{Kind: ErrorMalformed, Message: "invalid desired IPv6"}
+		}
+		desiredContent = desired.String()
 	}
 	if err := client.validateZone(ctx); err != nil {
 		return domainbinding.RecordObservation{}, err
@@ -155,9 +190,15 @@ func (client *Client) Apply(ctx context.Context, request domainbinding.ApplyRequ
 			return domainbinding.RecordObservation{}, listErr
 		}
 		if len(existing) > 0 {
-			return domainbinding.RecordObservation{}, &Error{Kind: ErrorRecordConflict, Message: "record appeared before create"}
+			if request.ReplaceExistingType && len(existing) == 1 && isManagedRecordType(existing[0].Type) && !strings.EqualFold(existing[0].Type, string(recordType)) {
+				if err := client.deleteRecord(ctx, existing[0].ID); err != nil {
+					return domainbinding.RecordObservation{}, err
+				}
+			} else {
+				return domainbinding.RecordObservation{}, &Error{Kind: ErrorRecordConflict, Message: "record appeared before create"}
+			}
 		}
-		payload := map[string]any{"type": "AAAA", "name": request.FQDN, "content": desired.String(), "ttl": normalizedTTL(request.TTL), "proxied": request.Proxied}
+		payload := map[string]any{"type": string(recordType), "name": request.FQDN, "content": desiredContent, "ttl": normalizedTTL(request.TTL), "proxied": request.Proxied}
 		if err := client.call(ctx, http.MethodPost, "/zones/"+url.PathEscape(client.zoneID)+"/dns_records", payload, &applied); err != nil {
 			return domainbinding.RecordObservation{}, err
 		}
@@ -166,11 +207,30 @@ func (client *Client) Apply(ctx context.Context, request domainbinding.ApplyRequ
 		if listErr != nil {
 			return domainbinding.RecordObservation{}, listErr
 		}
-		if len(existing) != 1 || existing[0].Type != "AAAA" || existing[0].ID != request.ProviderRecordID {
+		if len(existing) != 1 || existing[0].ID != request.ProviderRecordID {
 			return domainbinding.RecordObservation{}, &Error{Kind: ErrorRecordIdentity, Message: "record identity changed before update"}
 		}
-		if err := client.call(ctx, http.MethodPatch, "/zones/"+url.PathEscape(client.zoneID)+"/dns_records/"+url.PathEscape(request.ProviderRecordID), map[string]any{"content": desired.String()}, &applied); err != nil {
-			return domainbinding.RecordObservation{}, err
+		if strings.EqualFold(existing[0].Type, string(recordType)) {
+			patchPayload := map[string]any{"content": desiredContent}
+			if recordType == domainbinding.RecordTypeCNAME {
+				patchPayload["proxied"] = request.Proxied
+				if request.TTL > 0 {
+					patchPayload["ttl"] = normalizedTTL(request.TTL)
+				}
+			}
+			if err := client.call(ctx, http.MethodPatch, "/zones/"+url.PathEscape(client.zoneID)+"/dns_records/"+url.PathEscape(request.ProviderRecordID), patchPayload, &applied); err != nil {
+				return domainbinding.RecordObservation{}, err
+			}
+		} else if request.ReplaceExistingType && isManagedRecordType(existing[0].Type) {
+			if err := client.deleteRecord(ctx, existing[0].ID); err != nil {
+				return domainbinding.RecordObservation{}, err
+			}
+			payload := map[string]any{"type": string(recordType), "name": request.FQDN, "content": desiredContent, "ttl": normalizedTTL(request.TTL), "proxied": request.Proxied}
+			if err := client.call(ctx, http.MethodPost, "/zones/"+url.PathEscape(client.zoneID)+"/dns_records", payload, &applied); err != nil {
+				return domainbinding.RecordObservation{}, err
+			}
+		} else {
+			return domainbinding.RecordObservation{}, &Error{Kind: ErrorRecordIdentity, Message: "record identity changed before update"}
 		}
 	}
 	if applied.ID == "" {
@@ -189,20 +249,51 @@ func (client *Client) Apply(ctx context.Context, request domainbinding.ApplyRequ
 	if err := client.call(ctx, http.MethodGet, "/zones/"+url.PathEscape(client.zoneID)+"/dns_records/"+url.PathEscape(applied.ID), nil, &reread); err != nil {
 		return domainbinding.RecordObservation{}, err
 	}
-	if reread.Content != desired.String() || reread.TTL != applied.TTL || reread.Proxied != applied.Proxied {
+	if !strings.EqualFold(reread.Type, string(recordType)) || !recordContentMatches(recordType, reread.Content, desiredContent) || reread.TTL != applied.TTL || reread.Proxied != applied.Proxied {
 		return domainbinding.RecordObservation{}, &Error{Kind: ErrorRecordIdentity, Message: "record changed after apply"}
 	}
 	if reread.Proxied {
 		return observation(reread), nil
 	}
-	addresses, err := client.dnsVerifier.LookupAAAA(ctx, request.FQDN)
-	if err != nil {
-		return observation(reread), &Error{Kind: ErrorDNSNotConverged, Retryable: true, Message: "authoritative DNS query failed"}
-	}
-	if len(addresses) != 1 || addresses[0] != desired.String() {
-		return observation(reread), &Error{Kind: ErrorDNSNotConverged, Retryable: true, Message: "authoritative DNS does not match desired IPv6"}
+	switch recordType {
+	case domainbinding.RecordTypeCNAME:
+		cnameVerifier, ok := client.dnsVerifier.(CNAMEVerifier)
+		if !ok {
+			return observation(reread), nil
+		}
+		targets, err := cnameVerifier.LookupCNAME(ctx, request.FQDN)
+		if err != nil {
+			return observation(reread), &Error{Kind: ErrorDNSNotConverged, Retryable: true, Message: "authoritative DNS query failed"}
+		}
+		if len(targets) == 0 || normalizeDNSName(targets[0]) != desiredContent {
+			return observation(reread), &Error{Kind: ErrorDNSNotConverged, Retryable: true, Message: "authoritative DNS does not match desired CNAME"}
+		}
+	default:
+		addresses, err := client.dnsVerifier.LookupAAAA(ctx, request.FQDN)
+		if err != nil {
+			return observation(reread), &Error{Kind: ErrorDNSNotConverged, Retryable: true, Message: "authoritative DNS query failed"}
+		}
+		if len(addresses) != 1 || addresses[0] != desiredContent {
+			return observation(reread), &Error{Kind: ErrorDNSNotConverged, Retryable: true, Message: "authoritative DNS does not match desired IPv6"}
+		}
 	}
 	return observation(reread), nil
+}
+
+func isManagedRecordType(value string) bool {
+	return strings.EqualFold(strings.TrimSpace(value), string(domainbinding.RecordTypeAAAA)) ||
+		strings.EqualFold(strings.TrimSpace(value), string(domainbinding.RecordTypeCNAME))
+}
+
+func normalizeDNSName(value string) string {
+	return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(value)), ".")
+}
+
+func recordContentMatches(recordType domainbinding.RecordType, actual, desired string) bool {
+	if recordType == domainbinding.RecordTypeCNAME {
+		return normalizeDNSName(actual) == normalizeDNSName(desired)
+	}
+	return strings.TrimSpace(actual) == strings.TrimSpace(desired)
 }
 
 func normalizedTTL(value int) int {
@@ -212,7 +303,29 @@ func normalizedTTL(value int) int {
 	return value
 }
 func observation(item record) domainbinding.RecordObservation {
-	return domainbinding.RecordObservation{Exists: true, RecordID: item.ID, IPv6: item.Content, TTL: item.TTL, Proxied: item.Proxied, Comment: item.Comment}
+	recordType := domainbinding.RecordType(strings.ToUpper(strings.TrimSpace(item.Type)))
+	content := strings.TrimSpace(item.Content)
+	ipv6 := ""
+	if recordType == domainbinding.RecordTypeCNAME {
+		content = normalizeDNSName(content)
+	} else {
+		recordType = domainbinding.RecordTypeAAAA
+		ipv6 = content
+	}
+	return domainbinding.RecordObservation{
+		Exists:     true,
+		RecordID:   item.ID,
+		RecordType: recordType,
+		IPv6:       ipv6,
+		Content:    content,
+		TTL:        item.TTL,
+		Proxied:    item.Proxied,
+		Comment:    item.Comment,
+	}
+}
+
+func (client *Client) deleteRecord(ctx context.Context, recordID string) error {
+	return client.call(ctx, http.MethodDelete, "/zones/"+url.PathEscape(client.zoneID)+"/dns_records/"+url.PathEscape(recordID), nil, nil)
 }
 
 func (client *Client) validateZone(ctx context.Context) error {
@@ -300,33 +413,123 @@ func classify(status int, apiErrors []apiError) error {
 	return &Error{Kind: kind, Retryable: retryable, Status: status, Code: code, Message: message}
 }
 
-type authoritativeVerifier struct{}
+var defaultDoHEndpoints = []string{
+	"https://cloudflare-dns.com/dns-query",
+	"https://dns.alidns.com/resolve",
+}
 
-func (authoritativeVerifier) LookupAAAA(ctx context.Context, fqdn string) ([]string, error) {
-	parts := strings.Split(fqdn, ".")
-	if len(parts) < 2 {
-		return nil, errors.New("invalid fqdn")
+type dohVerifier struct {
+	httpClient *http.Client
+	endpoints  []string
+}
+
+type dohResponse struct {
+	Status int         `json:"Status"`
+	Answer []dohAnswer `json:"Answer"`
+}
+
+type dohAnswer struct {
+	Name string `json:"name"`
+	Type int    `json:"type"`
+	TTL  int    `json:"TTL"`
+	Data string `json:"data"`
+}
+
+func newDoHVerifier(httpClient *http.Client, endpoints []string) dohVerifier {
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: 10 * time.Second}
 	}
-	zoneName := strings.Join(parts[len(parts)-2:], ".")
-	nameservers, err := net.DefaultResolver.LookupNS(ctx, zoneName)
-	if err != nil || len(nameservers) == 0 {
-		return nil, fmt.Errorf("lookup authoritative nameserver: %w", err)
+	selected := make([]string, 0, len(endpoints))
+	for _, endpoint := range endpoints {
+		if trimmed := strings.TrimSpace(endpoint); trimmed != "" {
+			selected = append(selected, trimmed)
+		}
 	}
-	addresses, err := net.DefaultResolver.LookupHost(ctx, strings.TrimSuffix(nameservers[0].Host, "."))
-	if err != nil || len(addresses) == 0 {
-		return nil, fmt.Errorf("resolve authoritative nameserver: %w", err)
+	if len(selected) == 0 {
+		selected = append([]string{}, defaultDoHEndpoints...)
 	}
-	resolver := &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
-		dialer := net.Dialer{}
-		return dialer.DialContext(ctx, "udp", net.JoinHostPort(addresses[0], "53"))
-	}}
-	items, err := resolver.LookupNetIP(ctx, "ip6", fqdn)
+	return dohVerifier{httpClient: httpClient, endpoints: selected}
+}
+
+func (verifier dohVerifier) LookupAAAA(ctx context.Context, fqdn string) ([]string, error) {
+	answers, err := verifier.query(ctx, fqdn, "AAAA", 28)
 	if err != nil {
 		return nil, err
 	}
-	result := make([]string, 0, len(items))
-	for _, item := range items {
-		result = append(result, item.String())
+	result := make([]string, 0, len(answers))
+	for _, data := range answers {
+		addr, err := netip.ParseAddr(strings.TrimSpace(data))
+		if err != nil || !addr.Is6() || addr.Is4In6() {
+			continue
+		}
+		result = append(result, addr.String())
 	}
 	return result, nil
+}
+
+func (verifier dohVerifier) LookupCNAME(ctx context.Context, fqdn string) ([]string, error) {
+	answers, err := verifier.query(ctx, fqdn, "CNAME", 5)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]string, 0, len(answers))
+	for _, data := range answers {
+		if normalized := normalizeDNSName(data); normalized != "" {
+			result = append(result, normalized)
+		}
+	}
+	return result, nil
+}
+
+func (verifier dohVerifier) query(ctx context.Context, fqdn, qtype string, rrType int) ([]string, error) {
+	var lastErr error
+	for _, endpoint := range verifier.endpoints {
+		parsed, err := url.Parse(endpoint)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		params := parsed.Query()
+		params.Set("name", normalizeDNSName(fqdn))
+		params.Set("type", qtype)
+		parsed.RawQuery = params.Encode()
+
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, parsed.String(), nil)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		req.Header.Set("Accept", "application/dns-json")
+		resp, err := verifier.httpClient.Do(req)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		var payload dohResponse
+		decodeErr := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&payload)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			lastErr = fmt.Errorf("doh endpoint %s returned status %d", endpoint, resp.StatusCode)
+			continue
+		}
+		if decodeErr != nil {
+			lastErr = decodeErr
+			continue
+		}
+		if payload.Status != 0 {
+			lastErr = fmt.Errorf("doh status %d", payload.Status)
+			continue
+		}
+		values := make([]string, 0, len(payload.Answer))
+		for _, answer := range payload.Answer {
+			if answer.Type == rrType && strings.TrimSpace(answer.Data) != "" {
+				values = append(values, answer.Data)
+			}
+		}
+		return values, nil
+	}
+	if lastErr == nil {
+		lastErr = errors.New("no doh endpoints configured")
+	}
+	return nil, lastErr
 }

@@ -604,11 +604,21 @@
 				  <label>HomeAgent 受管域名</label>
 				  <div id="serverDomainBindingProvider" class="text-muted font-sm">读取配置状态中…</div>
 				  <div id="serverDomainBindingList" class="domain-binding-list"></div>
-				  <div style="display:flex; gap:8px; margin-top:8px;">
-					<input id="serverDomainBindingInput" class="form-control" placeholder="例如 home.rokilai.online">
+				  <div style="display:flex; gap:8px; margin-top:8px; flex-wrap:wrap;">
+					<select id="serverDomainBindingType" class="form-control" style="width:auto; min-width:96px;" onchange="toggleServerDomainBindingType()">
+					  <option value="AAAA" selected>AAAA</option>
+					  <option value="CNAME">CNAME</option>
+					</select>
+					<input id="serverDomainBindingInput" class="form-control" style="flex:1; min-width:180px;" placeholder="例如 home.rokilai.online">
 					<button type="button" class="btn btn-primary" onclick="createServerDomainBinding()">预检并添加</button>
 				  </div>
-				  <p class="text-muted font-sm">禁用或移除绑定只停止 HomeAgent 调和，DNS AAAA 不会自动删除。</p>
+				  <div id="serverDomainBindingCnameFields" style="display:none; gap:8px; margin-top:8px; align-items:center; flex-wrap:wrap;">
+					<input id="serverDomainBindingTargetInput" class="form-control" style="flex:1; min-width:180px;" placeholder="CNAME 目标域名，例如 rokilai.online" value="rokilai.online">
+					<label class="font-sm" style="display:inline-flex; align-items:center; gap:6px; margin:0; white-space:nowrap;">
+					  <input type="checkbox" id="serverDomainBindingProxied"> Cloudflare 代理 (小黄云)
+					</label>
+				  </div>
+				  <p class="text-muted font-sm">禁用或移除绑定只停止 HomeAgent 调和，DNS AAAA 不会自动删除（CNAME 同样保留）。</p>
 				</div>
                 <div class="form-group">
                   <label for="settingsServerUrlInput">服务端 API 地址 (可选自定义覆盖)</label>

@@ -3412,3 +3412,141 @@ func TestSystemUpgradeAPI_CodesignPolicyInherited(t *testing.T) {
 		}
 	})
 }
+
+func TestKeySyncBatchSnapshotAndFreshPolicy(t *testing.T) {
+	dir := t.TempDir()
+	devices, err := registry.Open(filepath.Join(dir, "devices.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"a", "b"} {
+		if _, err := devices.Save(device.Device{ID: id, Hostname: id, SSHUser: "user", SSHPort: 22, PublicKey: "ssh-ed25519 " + id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	aclPath := filepath.Join(dir, "acl.yaml")
+	if err := os.WriteFile(aclPath, []byte("default_policy: allow_all\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{Registry: devices, ACLPath: aclPath, AdminPublicKey: "ssh-ed25519 admin", Broker: broker.New()}
+	batch := s.keySyncSnapshot()
+	before, err := batch.payload("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(before.Keys) != 3 || before.Version != 1 || before.Hash != sshsync.ComputeKeySetHash(before.Keys) {
+		t.Fatalf("unexpected payload: %+v", before)
+	}
+	// Change both inputs after capture; an existing batch must stay consistent.
+	if err := os.WriteFile(aclPath, []byte("default_policy: deny\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	d, err := devices.Get("b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.PublicKey = "ssh-ed25519 changed"
+	if _, err := devices.Save(d); err != nil {
+		t.Fatal(err)
+	}
+	after, err := batch.payload("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.Hash != after.Hash {
+		t.Fatal("captured batch changed with policy/registry")
+	}
+	current, err := s.resolveDeviceKeySyncPayload("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(current.Keys) != 2 || current.Hash == before.Hash {
+		t.Fatal("next request did not refresh ACL")
+	}
+	if _, err := batch.payload("missing"); err != registry.ErrNotFound {
+		t.Fatalf("missing target: %v", err)
+	}
+	// Broadcast must pick up the new policy and use a common version for every target.
+	a, closeA := s.Broker.Subscribe("a")
+	defer closeA()
+	b, closeB := s.Broker.Subscribe("b")
+	defer closeB()
+	s.broadcastKeySync()
+	var version int64
+	for id, ch := range map[string]<-chan broker.Event{"a": a, "b": b} {
+		select {
+		case event := <-ch:
+			var payload sshsync.KeySyncPayload
+			if err := json.Unmarshal([]byte(event.Data), &payload); err != nil {
+				t.Fatal(err)
+			}
+			if len(payload.Keys) != 2 || payload.Keys[0].DeviceID != "homeagent-admin" || payload.Keys[1].DeviceID != id {
+				t.Fatalf("policy ignored: %+v", payload)
+			}
+			if version != 0 && version != payload.Version {
+				t.Fatal("batch versions differ")
+			}
+			version = payload.Version
+			if payload.Hash != sshsync.ComputeKeySetHash(payload.Keys) {
+				t.Fatal("bad hash")
+			}
+		case <-time.After(time.Second):
+			t.Fatal("missing broadcast")
+		}
+	}
+}
+
+func TestSyncAllCommandsUseBatchPolicy(t *testing.T) {
+	dir := t.TempDir()
+	devices, err := registry.Open(filepath.Join(dir, "devices.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, err := commandfile.Open(filepath.Join(dir, "commands.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"a", "b"} {
+		if _, err := devices.Save(device.Device{ID: id, Hostname: id, SSHUser: "user", SSHPort: 22, PublicKey: "ssh-ed25519 " + id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	aclPath := filepath.Join(dir, "acl.yaml")
+	if err := os.WriteFile(aclPath, []byte("default_policy: deny\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{Registry: devices, ACLPath: aclPath, Broker: broker.New(), Commands: command.NewService(repo, nil)}
+	w := httptest.NewRecorder()
+	s.syncAll(w, httptest.NewRequest("POST", "/api/v1/sync", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", w.Code, w.Body.String())
+	}
+	var response struct {
+		Commands []command.Command `json:"commands"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if len(response.Commands) != 2 {
+		t.Fatalf("commands = %d", len(response.Commands))
+	}
+	var version int64
+	seen := map[string]bool{}
+	for _, c := range response.Commands {
+		var payload sshsync.KeySyncPayload
+		if err := json.Unmarshal(c.Request, &payload); err != nil {
+			t.Fatal(err)
+		}
+		if len(payload.Keys) != 1 || payload.Keys[0].DeviceID != c.DeviceID {
+			t.Fatalf("incorrect per-target policy: %+v", payload)
+		}
+		if version != 0 && version != payload.Version {
+			t.Fatal("versions differ")
+		}
+		version = payload.Version
+		seen[c.DeviceID] = true
+	}
+	if !seen["a"] || !seen["b"] {
+		t.Fatalf("targets = %v", seen)
+	}
+}

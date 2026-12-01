@@ -803,22 +803,7 @@ func serve(c config) error {
 			}
 		}()
 	}
-	go func() {
-		ticker := time.NewTicker(time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				if expired, e := commandService.Expire(100); e != nil {
-					logger.Error("command_timeout_sweep_failed", "error", e)
-				} else if expired > 0 {
-					logger.Info("commands_timed_out", "count", expired)
-				}
-			}
-		}
-	}()
+
 	go func() {
 		<-ctx.Done()
 		if serverNetworkCoord != nil {

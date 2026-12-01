@@ -29,14 +29,15 @@ type fileData struct {
 
 // Registry 维护内存中的设备与共享授权列表，并通过线程安全的互斥锁提供持久化 JSON 文件的原子读写操作。
 type Registry struct {
-	mu              sync.RWMutex
-	path            string
-	devices         map[string]device.Device
-	grants          map[string]map[string]*device.DeviceGrant // deviceID -> userID -> DeviceGrant
-	userGrants      map[string]map[string]*device.DeviceGrant // userID -> deviceID -> DeviceGrant
-	defaultOwnerID  string
-	legacyJoinToken string
-	controlPlane    *store.ControlPlaneService
+	mu                  sync.RWMutex
+	path                string
+	devices             map[string]device.Device
+	grants              map[string]map[string]*device.DeviceGrant // deviceID -> userID -> DeviceGrant
+	userGrants          map[string]map[string]*device.DeviceGrant // userID -> deviceID -> DeviceGrant
+	defaultOwnerID      string
+	legacyJoinTokenHash string
+	tokenHashCounts     map[string]int
+	controlPlane        *store.ControlPlaneService
 }
 
 // Open 从指定的 JSON 文件路径加载设备与授权注册表；若文件不存在则初始化空注册表。
@@ -63,7 +64,7 @@ func Open(path string) (*Registry, error) {
 			return nil, err
 		}
 		d.Addresses = device.FilterAndSortAddresses(d.Addresses)
-		r.devices[d.ID] = d
+		r.setDeviceLocked(d.ID, d)
 	}
 	for _, g := range data.Grants {
 		gCopy := g
@@ -85,7 +86,7 @@ func (r *Registry) SetDefaultOwnerID(ownerID string) {
 		for id, d := range r.devices {
 			if d.OwnerUserID == "" {
 				d.OwnerUserID = r.defaultOwnerID
-				r.devices[id] = d
+				r.setDeviceLocked(id, d)
 				changed = true
 			}
 		}
@@ -191,12 +192,12 @@ func (r *Registry) SaveWithSSHPortReport(d device.Device, report *int) (device.D
 	d.Addresses = device.FilterAndSortAddresses(d.Addresses)
 	d.UpdatedAt, d.LastSeenAt = now, now
 	old, existed := r.devices[d.ID]
-	r.devices[d.ID] = d
+	r.setDeviceLocked(d.ID, d)
 	if err := r.writeLocked(); err != nil {
 		if existed {
-			r.devices[d.ID] = old
+			r.setDeviceLocked(d.ID, old)
 		} else {
-			delete(r.devices, d.ID)
+			r.deleteDeviceLocked(d.ID)
 		}
 		return device.Device{}, err
 	}
@@ -224,8 +225,9 @@ func (r *Registry) ReplaceDevicesFromControlPlane(devices []device.Device) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.devices = make(map[string]device.Device, len(devices))
+	r.tokenHashCounts = make(map[string]int)
 	for _, item := range devices {
-		r.devices[item.ID] = item
+		r.setDeviceLocked(item.ID, item)
 	}
 }
 
@@ -234,10 +236,11 @@ func (r *Registry) AttachControlPlane(service *store.ControlPlaneService, device
 	defer r.mu.Unlock()
 	r.controlPlane = service
 	r.devices = make(map[string]device.Device, len(devices))
+	r.tokenHashCounts = make(map[string]int)
 	r.grants = make(map[string]map[string]*device.DeviceGrant)
 	r.userGrants = make(map[string]map[string]*device.DeviceGrant)
 	for _, item := range devices {
-		r.devices[item.ID] = item
+		r.setDeviceLocked(item.ID, item)
 	}
 	for index := range grants {
 		copy := grants[index]
@@ -269,7 +272,7 @@ func (r *Registry) AllGrants() []device.DeviceGrant {
 func (r *Registry) ApplyCommittedDevice(item device.Device) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.devices[item.ID] = item
+	r.setDeviceLocked(item.ID, item)
 }
 
 // FilterDevicesForUser 返回对指定用户可见的所有设备列表快照
@@ -311,7 +314,7 @@ func (r *Registry) Delete(id string) error {
 	if !ok {
 		return ErrNotFound
 	}
-	delete(r.devices, id)
+	r.deleteDeviceLocked(id)
 	// 级联清理该设备的全部 Grant
 	if devGrants, ok := r.grants[id]; ok {
 		for uID := range devGrants {
@@ -323,7 +326,7 @@ func (r *Registry) Delete(id string) error {
 	}
 
 	if err := r.writeLocked(); err != nil {
-		r.devices[id] = old
+		r.setDeviceLocked(id, old)
 		return err
 	}
 	return nil
@@ -338,7 +341,7 @@ func (r *Registry) DeleteDevicesByOwner(ownerUserID string) ([]string, error) {
 	for id, d := range r.devices {
 		if d.OwnerUserID == ownerUserID {
 			deletedIDs = append(deletedIDs, id)
-			delete(r.devices, id)
+			r.deleteDeviceLocked(id)
 			if devGrants, ok := r.grants[id]; ok {
 				for uID := range devGrants {
 					if ug, exists := r.userGrants[uID]; exists {
@@ -886,11 +889,43 @@ func (r *Registry) writeLocked() error {
 	return nil
 }
 
+// setDeviceLocked keeps the hash index consistent with all token-bearing writes.
+func (r *Registry) setDeviceLocked(id string, value device.Device) {
+	if r.tokenHashCounts == nil {
+		r.tokenHashCounts = make(map[string]int)
+	}
+	if old, ok := r.devices[id]; ok {
+		r.removeTokenHashLocked(old.DeviceTokenHash)
+	}
+	r.devices[id] = value
+	if value.DeviceTokenHash != "" {
+		r.tokenHashCounts[value.DeviceTokenHash]++
+	}
+}
+
+func (r *Registry) removeTokenHashLocked(hash string) {
+	if r.tokenHashCounts[hash] > 1 {
+		r.tokenHashCounts[hash]--
+	} else {
+		delete(r.tokenHashCounts, hash)
+	}
+}
+
+func (r *Registry) deleteDeviceLocked(id string) {
+	if old, ok := r.devices[id]; ok {
+		r.removeTokenHashLocked(old.DeviceTokenHash)
+	}
+	delete(r.devices, id)
+}
+
 // SetLegacyJoinToken 设置旧版兼容凭据（仅用于平滑迁移，无管理员权限）
 func (r *Registry) SetLegacyJoinToken(token string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.legacyJoinToken = strings.TrimSpace(token)
+	r.legacyJoinTokenHash = ""
+	if token = strings.TrimSpace(token); token != "" {
+		r.legacyJoinTokenHash = auth.HashToken(token)
+	}
 }
 
 // AuthorizeDevice 校验设备专用 Token 并防范跨设备越权（IDOR）
@@ -913,19 +948,15 @@ func (r *Registry) AuthorizeDevice(rawToken, deviceID string) error {
 		if auth.SecureCompareHash(reqDev.DeviceTokenHash, tokenHash) {
 			return nil
 		}
-		// 检查该 Token 是否属于其他设备（IDOR 检查）
-		for otherID, otherDev := range r.devices {
-			if otherID != deviceID && otherDev.DeviceTokenHash != "" {
-				if auth.SecureCompareHash(otherDev.DeviceTokenHash, tokenHash) {
-					return auth.ErrDeviceMismatch
-				}
-			}
+		// The target hash has already failed comparison; any indexed match belongs elsewhere.
+		if r.tokenHashCounts[tokenHash] > 0 {
+			return auth.ErrDeviceMismatch
 		}
 		return auth.ErrUnauthorized
 	}
 
 	// 2. 若目标设备未绑定 Token（存量旧设备），且配置了 legacyJoinToken 且比对成功
-	if r.legacyJoinToken != "" && auth.SecureCompareHash(auth.HashToken(r.legacyJoinToken), tokenHash) {
+	if auth.SecureCompareHash(r.legacyJoinTokenHash, tokenHash) {
 		return nil
 	}
 

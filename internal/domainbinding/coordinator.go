@@ -40,15 +40,33 @@ func (coordinator *Coordinator) RunOnce(ctx context.Context) error {
 		return err
 	}
 	for _, binding := range bindings {
+		recordType := binding.EffectiveRecordType()
 		switch binding.ConfigState {
 		case ConfigObserving:
-			observation, observeErr := coordinator.provider.Observe(ctx, ObserveRequest{FQDN: binding.FQDN, ProviderRecordID: binding.ProviderRecordID})
+			observation, observeErr := coordinator.provider.Observe(ctx, ObserveRequest{
+				FQDN:                binding.FQDN,
+				RecordType:          recordType,
+				ProviderRecordID:    binding.ProviderRecordID,
+				AllowAnyManagedType: recordType == RecordTypeCNAME,
+			})
 			if observeErr != nil {
 				_, _ = coordinator.service.RecordObservation(ctx, binding, RecordObservation{}, RuntimeFailed, safeError(observeErr))
 				continue
 			}
 			_, _ = coordinator.service.RecordObservation(ctx, binding, observation, RuntimeWaitingReport, "")
 		case ConfigEnabled:
+			if recordType == RecordTypeCNAME {
+				if binding.TargetFQDN == "" {
+					if binding.RuntimeState != RuntimeFailed || binding.LastError != "invalid_cname" {
+						_, _ = coordinator.service.RecordObservation(ctx, binding, observationFromBinding(binding), RuntimeFailed, "invalid_cname")
+					}
+					continue
+				}
+				if binding.TargetFQDN != binding.LastAppliedTarget || binding.ProviderRecordType != RecordTypeCNAME || binding.RuntimeState != RuntimeSynced {
+					_, _ = coordinator.service.QueueDesiredAddress(ctx, binding.BindingID, binding.Revision, binding.TargetFQDN)
+				}
+				continue
+			}
 			desired, resolveErr := coordinator.resolver.DesiredIPv6(ctx, binding)
 			if errors.Is(resolveErr, ErrSourceUnauthorized) {
 				_, _ = coordinator.service.Disable(ctx, binding.BindingID, binding.Revision)
@@ -109,7 +127,19 @@ func (coordinator *Coordinator) RunOnce(ctx context.Context) error {
 }
 
 func observationFromBinding(binding Binding) RecordObservation {
-	return RecordObservation{Exists: binding.ProviderRecordID != "", RecordID: binding.ProviderRecordID, IPv6: binding.ProviderIPv6, TTL: binding.TTL, Proxied: binding.Proxied}
+	content := binding.ProviderIPv6
+	if binding.EffectiveRecordType() == RecordTypeCNAME && binding.ProviderTarget != "" {
+		content = binding.ProviderTarget
+	}
+	return RecordObservation{
+		Exists:     binding.ProviderRecordID != "",
+		RecordID:   binding.ProviderRecordID,
+		RecordType: binding.ProviderRecordType,
+		IPv6:       binding.ProviderIPv6,
+		Content:    content,
+		TTL:        binding.TTL,
+		Proxied:    binding.Proxied,
+	}
 }
 
 func (coordinator *Coordinator) process(ctx context.Context, task store.ReconcileTask) error {

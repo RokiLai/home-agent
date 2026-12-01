@@ -1,3 +1,4 @@
+import { startPolling } from './polling.js';
 import { initFileAccessTokens } from './file-access-tokens.js';
 import { state } from './state.js';
 import { showToast, spinRefresh, copyToClipboard, addLog } from './utils.js';
@@ -12,6 +13,8 @@ import { renderDevices, renderDeviceDetailView, renderDashboardFocus } from './d
 import { fetchCommands } from './commands.js';
 import { fetchUsersList } from './users.js';
 import { fetchFiles, initFileShare, loadFileSettings } from './files.js?v=3';
+
+let polling;
 
 export function bindEventListeners() {
   initFileAccessTokens();
@@ -66,14 +69,9 @@ export function bindEventListeners() {
 
   // Auth Actions
   if (loginForm) loginForm.addEventListener('submit', (e) => handleLogin(e, async () => {
-    await fetchDevices();
-    await fetchGitHubStatus();
-    await fetchCommands();
+    await polling.refresh({ force: true });
     await fetchFiles();
     await loadFileSettings().catch(() => {});
-    if (state.currentUser && state.currentUser.role === 'owner') {
-      await fetchUsersList();
-    }
   }));
   if (btnLogout) btnLogout.addEventListener('click', handleLogout);
 
@@ -83,12 +81,7 @@ export function bindEventListeners() {
   if (refreshBtn) {
     refreshBtn.addEventListener('click', () => {
       spinRefresh();
-      fetchDevices();
-      fetchGitHubStatus();
-      fetchCommands();
-      if (state.currentUser && state.currentUser.role === 'owner') {
-        fetchUsersList();
-      }
+      void polling.refresh({ force: true });
     });
   }
 
@@ -220,10 +213,10 @@ export function bindEventListeners() {
 }
 
 export async function init() {
+  polling ||= startPolling({ state, fetchDevices, fetchGitHubStatus, fetchCommands, fetchUsersList });
   setupRouter((page, route) => {
-    if (page === 'users' && state.currentUser && state.currentUser.role === 'owner') {
-      fetchUsersList();
-    } else if (page === 'deviceDetail' && route) {
+    void polling.refresh();
+    if (page === 'deviceDetail' && route) {
       renderDeviceDetailView(route.deviceId, route.section);
     } else if (page === 'dashboard') {
       renderDashboardFocus();
@@ -238,27 +231,10 @@ export async function init() {
 
   const ok = await checkAuthStatus();
   if (ok) {
-    fetchDevices();
-    fetchGitHubStatus();
-    fetchCommands();
+    void polling.refresh({ force: true });
     fetchFiles();
     loadFileSettings().catch(() => {});
-    if (state.currentUser && state.currentUser.role === 'owner') {
-      fetchUsersList();
-    }
   }
-
-  // Auto refresh poll every 4 seconds
-  setInterval(() => {
-    if (state.isAuthenticated) {
-      fetchDevices();
-      fetchGitHubStatus();
-      fetchCommands();
-      if ((state.currentPage === 'users' || (state.currentPage === 'settings' && (state.currentSettingsSection === 'users' || state.currentSettingsSection === 'all'))) && state.currentUser && state.currentUser.role === 'owner') {
-        fetchUsersList();
-      }
-    }
-  }, 4000);
 }
 
 if (document.readyState === 'loading') {

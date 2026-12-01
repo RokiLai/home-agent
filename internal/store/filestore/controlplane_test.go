@@ -79,3 +79,33 @@ func TestSSHPortSnapshotRestart(t *testing.T) {
 		t.Fatalf("restart: %+v", got)
 	}
 }
+
+func TestControlPlaneCommitAndLoadAreIsolated(t *testing.T) {
+	repo, err := OpenControlPlane(filepath.Join(t.TempDir(), "snapshot.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := store.NewControlPlaneSnapshot()
+	input.Devices["dev"] = &device.Device{ID: "dev", Addresses: []string{"192.0.2.1"}}
+	committed, err := repo.Commit(context.Background(), 0, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input.Devices["dev"].Addresses[0] = "input-mutated"
+	committed.Devices["dev"].Addresses[0] = "result-mutated"
+	loaded, err := repo.Load(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Devices["dev"].Addresses[0] != "192.0.2.1" {
+		t.Fatal("commit shares data with caller")
+	}
+	loaded.Devices["dev"].Addresses[0] = "load-mutated"
+	again, err := repo.Load(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Devices["dev"].Addresses[0] != "192.0.2.1" {
+		t.Fatal("load shares stored data")
+	}
+}

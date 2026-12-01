@@ -1102,8 +1102,9 @@ func (s *Server) syncAll(w http.ResponseWriter, r *http.Request) {
 	if s.Broker != nil && s.Commands != nil {
 		commands := make([]command.Command, 0)
 		version := atomic.AddInt64(&s.version, 1)
+		snapshot := s.keySyncSnapshot()
 		for _, d := range targetDevices {
-			payload, err := s.resolveDeviceKeySyncPayload(d.ID)
+			payload, err := snapshot.payload(d.ID)
 			if err != nil {
 				continue
 			}
@@ -2246,26 +2247,52 @@ func (s *Server) resolveDeviceKeySyncPayload(targetID string) (sshsync.KeySyncPa
 		return sshsync.KeySyncPayload{}, err
 	}
 
+	return s.keySyncSnapshot().payload(targetID)
+}
+
+// keySyncSnapshot is scoped to one request or broadcast; policy changes are read
+// again on the next batch, without a long-lived authorization cache.
+type keySyncSnapshot struct {
+	policy         acl.Policy
+	all            []device.Device
+	targets        map[string]bool
+	adminPublicKey string
+	version        int64
+}
+
+func (s *Server) keySyncSnapshot() keySyncSnapshot {
 	policy, _ := acl.Load(s.ACLPath)
 	all := s.Registry.List()
+	targets := make(map[string]bool, len(all))
+	for _, d := range all {
+		targets[d.ID] = true
+	}
+	version := atomic.LoadInt64(&s.version)
+	if version == 0 {
+		version = 1
+	}
+	return keySyncSnapshot{policy: policy, all: all, targets: targets, adminPublicKey: s.AdminPublicKey, version: version}
+}
+
+func (snapshot keySyncSnapshot) payload(targetID string) (sshsync.KeySyncPayload, error) {
+	if !snapshot.targets[targetID] {
+		return sshsync.KeySyncPayload{}, registry.ErrNotFound
+	}
+	policy, all := snapshot.policy, snapshot.all
 	allowed := policy.Resolve(targetID, all)
 
 	var keys []sshsync.Key
-	if s.AdminPublicKey != "" {
-		keys = append(keys, sshsync.Key{DeviceID: "homeagent-admin", PublicKey: s.AdminPublicKey})
+	if snapshot.adminPublicKey != "" {
+		keys = append(keys, sshsync.Key{DeviceID: "homeagent-admin", PublicKey: snapshot.adminPublicKey})
 	}
 	for _, d := range allowed {
 		keys = append(keys, sshsync.Key{DeviceID: d.ID, PublicKey: d.PublicKey})
 	}
 
-	version := atomic.LoadInt64(&s.version)
-	if version == 0 {
-		version = 1
-	}
 	hash := sshsync.ComputeKeySetHash(keys)
 
 	return sshsync.KeySyncPayload{
-		Version: version,
+		Version: snapshot.version,
 		Hash:    hash,
 		Keys:    keys,
 	}, nil
@@ -2292,8 +2319,9 @@ func (s *Server) pushKeySync(deviceID string) error {
 func (s *Server) broadcastKeySync() {
 	newVersion := atomic.AddInt64(&s.version, 1)
 	active := s.Broker.ActiveDevices()
+	snapshot := s.keySyncSnapshot()
 	for _, devID := range active {
-		payload, err := s.resolveDeviceKeySyncPayload(devID)
+		payload, err := snapshot.payload(devID)
 		if err != nil {
 			continue
 		}
