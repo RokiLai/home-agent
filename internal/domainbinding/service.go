@@ -22,11 +22,20 @@ type CreateCommand struct {
 	SourceID         string
 	OwnerUserID      string
 	FQDN             string
+	RecordType       RecordType
+	TargetFQDN       string
 	ExpectedRevision uint64
 	ExistingRecord   bool
 	ProviderRecordID string
 	TTL              int
 	Proxied          bool
+	ProxiedSet       bool
+}
+
+type PreflightCommand struct {
+	FQDN       string
+	RecordType RecordType
+	TargetFQDN string
 }
 
 type EnableCommand struct {
@@ -45,37 +54,83 @@ func NewService(control *store.ControlPlaneService, now func() time.Time) *Servi
 func (service *Service) AttachProvider(provider Provider) { service.provider = provider }
 
 type PreflightResult struct {
-	FQDN        string            `json:"fqdn"`
-	Available   bool              `json:"available"`
-	Observation RecordObservation `json:"observation"`
+	FQDN                    string            `json:"fqdn"`
+	RecordType              RecordType        `json:"record_type"`
+	TargetFQDN              string            `json:"target_fqdn,omitempty"`
+	Available               bool              `json:"available"`
+	RequiresTypeReplacement bool              `json:"requires_type_replacement,omitempty"`
+	Observation             RecordObservation `json:"observation"`
 }
 
 func (service *Service) Preflight(ctx context.Context, fqdn string) (PreflightResult, error) {
-	normalized, err := NormalizeFQDN(fqdn, ManagedSuffix)
+	return service.PreflightWithOptions(ctx, PreflightCommand{FQDN: fqdn})
+}
+
+func (service *Service) PreflightWithOptions(ctx context.Context, command PreflightCommand) (PreflightResult, error) {
+	recordType, err := NormalizeRecordType(string(command.RecordType))
 	if err != nil {
 		return PreflightResult{}, err
+	}
+	normalized, err := NormalizeFQDN(command.FQDN, ManagedSuffix)
+	if err != nil {
+		return PreflightResult{}, err
+	}
+	targetFQDN := ""
+	if recordType == RecordTypeCNAME {
+		if normalized == ManagedSuffix {
+			return PreflightResult{}, ErrInvalidCNAME
+		}
+		targetFQDN, err = NormalizeTargetFQDN(command.TargetFQDN)
+		if err != nil || targetFQDN == normalized {
+			return PreflightResult{}, ErrInvalidCNAME
+		}
 	}
 	bindings, err := service.List(ctx, "", "")
 	if err != nil {
 		return PreflightResult{}, err
 	}
+	cnameTargets := map[string]string{}
 	for _, binding := range bindings {
 		if binding.FQDN == normalized {
-			return PreflightResult{FQDN: normalized}, nil
+			return PreflightResult{FQDN: normalized, RecordType: recordType, TargetFQDN: targetFQDN}, nil
+		}
+		if binding.EffectiveRecordType() == RecordTypeCNAME && binding.TargetFQDN != "" {
+			cnameTargets[binding.FQDN] = binding.TargetFQDN
 		}
 	}
-	result := PreflightResult{FQDN: normalized, Available: true}
+	if recordType == RecordTypeCNAME {
+		visited := map[string]bool{normalized: true}
+		for current := targetFQDN; current != ""; {
+			if visited[current] {
+				return PreflightResult{}, ErrInvalidCNAME
+			}
+			visited[current] = true
+			current = cnameTargets[current]
+		}
+	}
+	result := PreflightResult{FQDN: normalized, RecordType: recordType, TargetFQDN: targetFQDN, Available: true}
 	if service.provider != nil {
-		result.Observation, err = service.provider.Observe(ctx, ObserveRequest{FQDN: normalized})
+		result.Observation, err = service.provider.Observe(ctx, ObserveRequest{
+			FQDN:                normalized,
+			RecordType:          recordType,
+			AllowAnyManagedType: recordType == RecordTypeCNAME,
+		})
 		if err != nil {
 			return PreflightResult{}, err
+		}
+		if result.Observation.Exists && result.Observation.RecordType != "" && result.Observation.RecordType != recordType {
+			result.RequiresTypeReplacement = true
 		}
 	}
 	return result, nil
 }
 
 func (service *Service) Create(ctx context.Context, command CreateCommand) (Binding, error) {
-	preflight, err := service.Preflight(ctx, command.FQDN)
+	preflight, err := service.PreflightWithOptions(ctx, PreflightCommand{
+		FQDN:       command.FQDN,
+		RecordType: command.RecordType,
+		TargetFQDN: command.TargetFQDN,
+	})
 	if err != nil {
 		return Binding{}, err
 	}
@@ -83,6 +138,8 @@ func (service *Service) Create(ctx context.Context, command CreateCommand) (Bind
 		return Binding{}, ErrFQDNConflict
 	}
 	fqdn := preflight.FQDN
+	recordType := preflight.RecordType
+	targetFQDN := preflight.TargetFQDN
 	if command.SourceType == SourceServer && command.SourceID != LocalServerSourceID {
 		return Binding{}, errors.New("invalid server source")
 	}
@@ -93,11 +150,52 @@ func (service *Service) Create(ctx context.Context, command CreateCommand) (Bind
 	if preflight.Observation.Exists || (service.provider == nil && command.ExistingRecord) {
 		state = ConfigObserving
 	}
-	recordID, ttl, proxied, providerIPv6 := command.ProviderRecordID, command.TTL, command.Proxied, ""
-	if service.provider != nil {
-		recordID, ttl, proxied, providerIPv6 = preflight.Observation.RecordID, preflight.Observation.TTL, preflight.Observation.Proxied, preflight.Observation.IPv6
+	runtimeState := RuntimeWaitingReport
+	if recordType == RecordTypeCNAME && state == ConfigEnabled {
+		runtimeState = RuntimePending
 	}
-	stored := store.DomainBinding{BindingID: newBindingID(service.now()), SourceType: string(command.SourceType), SourceID: command.SourceID, OwnerUserID: strings.TrimSpace(command.OwnerUserID), FQDN: fqdn, ConfigState: string(state), RuntimeState: string(RuntimeWaitingReport), Revision: 1, ProviderRecordID: recordID, TTL: ttl, Proxied: proxied, ProviderIPv6: providerIPv6, UpdatedAt: service.now()}
+	recordID, providerRecordType, ttl, proxied, providerIPv6, providerTarget := command.ProviderRecordID, "", command.TTL, command.Proxied, "", ""
+	if service.provider != nil {
+		recordID = preflight.Observation.RecordID
+		if preflight.Observation.RecordType != "" {
+			providerRecordType = string(preflight.Observation.RecordType)
+		} else if preflight.Observation.Exists {
+			providerRecordType = string(RecordTypeAAAA)
+		}
+		if recordType == RecordTypeCNAME {
+			providerTarget = preflight.Observation.EffectiveContent()
+			if providerRecordType == string(RecordTypeAAAA) {
+				providerIPv6 = preflight.Observation.EffectiveContent()
+			}
+			if ttl == 0 && preflight.Observation.Exists {
+				ttl = preflight.Observation.TTL
+			}
+			if !command.ProxiedSet && preflight.Observation.Exists {
+				proxied = preflight.Observation.Proxied
+			}
+		} else {
+			ttl, proxied, providerIPv6 = preflight.Observation.TTL, preflight.Observation.Proxied, preflight.Observation.EffectiveContent()
+		}
+	}
+	stored := store.DomainBinding{
+		BindingID:          newBindingID(service.now()),
+		SourceType:         string(command.SourceType),
+		SourceID:           command.SourceID,
+		OwnerUserID:        strings.TrimSpace(command.OwnerUserID),
+		FQDN:               fqdn,
+		RecordType:         string(recordType),
+		TargetFQDN:         targetFQDN,
+		ConfigState:        string(state),
+		RuntimeState:       string(runtimeState),
+		Revision:           1,
+		ProviderRecordID:   recordID,
+		ProviderRecordType: providerRecordType,
+		TTL:                ttl,
+		Proxied:            proxied,
+		ProviderIPv6:       providerIPv6,
+		ProviderTarget:     providerTarget,
+		UpdatedAt:          service.now(),
+	}
 	result, controlRevision, err := service.control.CreateDomainBinding(ctx, command.ExpectedRevision, stored)
 	if errors.Is(err, store.ErrRevisionConflict) {
 		return Binding{}, ErrBindingRevisionConflict
@@ -142,7 +240,7 @@ func (service *Service) Recover(ctx context.Context) ([]store.ReconcileTask, err
 }
 
 func (service *Service) RecordObservation(ctx context.Context, binding Binding, observation RecordObservation, runtime RuntimeState, lastError string) (Binding, error) {
-	item, err := service.control.UpdateDomainBindingObservation(ctx, binding.BindingID, binding.Revision, observation.RecordID, observation.IPv6, observation.TTL, observation.Proxied, string(runtime), lastError, service.now())
+	item, err := service.control.UpdateDomainBindingProviderObservation(ctx, binding.BindingID, binding.Revision, observation.RecordID, string(observation.RecordType), observation.EffectiveContent(), observation.TTL, observation.Proxied, string(runtime), lastError, service.now())
 	return fromStore(item, binding.ControlPlaneRevision), err
 }
 
@@ -161,32 +259,38 @@ func (service *Service) CompleteTask(ctx context.Context, taskID string, observa
 			category = "internal"
 		}
 	}
-	return service.control.CompleteReconcileTask(ctx, taskID, observation.RecordID, observation.IPv6, observation.TTL, observation.Proxied, category, message, retryable, service.now())
+	return service.control.CompleteReconcileTask(ctx, taskID, observation.RecordID, observation.EffectiveContent(), observation.TTL, observation.Proxied, category, message, retryable, service.now())
 }
 
 func (service *Service) Enable(ctx context.Context, command EnableCommand) (Binding, error) {
 	if !command.PublisherDisabledConfirmed {
 		return Binding{}, ErrPublisherConfirmationRequired
 	}
+	var current *Binding
+	bindings, err := service.List(ctx, "", "")
+	if err != nil {
+		return Binding{}, err
+	}
+	for index := range bindings {
+		if bindings[index].BindingID == command.BindingID {
+			current = &bindings[index]
+			break
+		}
+	}
+	if current == nil {
+		return Binding{}, ErrBindingNotFound
+	}
+	if current.Revision != command.ExpectedRevision {
+		return Binding{}, ErrBindingRevisionConflict
+	}
 	if service.provider != nil {
-		bindings, err := service.List(ctx, "", "")
-		if err != nil {
-			return Binding{}, err
-		}
-		var current *Binding
-		for index := range bindings {
-			if bindings[index].BindingID == command.BindingID {
-				current = &bindings[index]
-				break
-			}
-		}
-		if current == nil {
-			return Binding{}, ErrBindingNotFound
-		}
-		if current.Revision != command.ExpectedRevision {
-			return Binding{}, ErrBindingRevisionConflict
-		}
-		observation, err := service.provider.Observe(ctx, ObserveRequest{FQDN: current.FQDN, ProviderRecordID: current.ProviderRecordID})
+		recordType := current.EffectiveRecordType()
+		observation, err := service.provider.Observe(ctx, ObserveRequest{
+			FQDN:                current.FQDN,
+			RecordType:          recordType,
+			ProviderRecordID:    current.ProviderRecordID,
+			AllowAnyManagedType: recordType == RecordTypeCNAME,
+		})
 		if err != nil {
 			return Binding{}, err
 		}
@@ -201,7 +305,11 @@ func (service *Service) Enable(ctx context.Context, command EnableCommand) (Bind
 			current = &adopted
 		}
 	}
-	return service.transition(ctx, command.BindingID, command.ExpectedRevision, ConfigEnabled)
+	runtimeState := RuntimeWaitingReport
+	if current.EffectiveRecordType() == RecordTypeCNAME {
+		runtimeState = RuntimePending
+	}
+	return service.transitionWithRuntime(ctx, command.BindingID, command.ExpectedRevision, ConfigEnabled, runtimeState)
 }
 
 func (service *Service) Disable(ctx context.Context, bindingID string, revision uint64) (Binding, error) {
@@ -213,7 +321,11 @@ func (service *Service) Delete(ctx context.Context, bindingID string, revision u
 }
 
 func (service *Service) transition(ctx context.Context, bindingID string, expected uint64, state BindingState) (Binding, error) {
-	item, controlRevision, err := service.control.TransitionDomainBinding(ctx, bindingID, expected, string(state), string(RuntimeWaitingReport), service.now())
+	return service.transitionWithRuntime(ctx, bindingID, expected, state, RuntimeWaitingReport)
+}
+
+func (service *Service) transitionWithRuntime(ctx context.Context, bindingID string, expected uint64, state BindingState, runtime RuntimeState) (Binding, error) {
+	item, controlRevision, err := service.control.TransitionDomainBinding(ctx, bindingID, expected, string(state), string(runtime), service.now())
 	if errors.Is(err, store.ErrRevisionConflict) {
 		return Binding{}, ErrBindingRevisionConflict
 	}
@@ -226,5 +338,39 @@ func (service *Service) transition(ctx context.Context, bindingID string, expect
 func newBindingID(now time.Time) string { return fmt.Sprintf("binding-%d", now.UnixNano()) }
 
 func fromStore(item store.DomainBinding, controlRevision uint64) Binding {
-	return Binding{BindingID: item.BindingID, SourceType: SourceType(item.SourceType), SourceID: item.SourceID, OwnerUserID: item.OwnerUserID, FQDN: item.FQDN, ConfigState: BindingState(item.ConfigState), RuntimeState: RuntimeState(item.RuntimeState), Revision: item.Revision, ControlPlaneRevision: controlRevision, ProviderRecordID: item.ProviderRecordID, TTL: item.TTL, Proxied: item.Proxied, DesiredIPv6: item.DesiredIPv6, ProviderIPv6: item.ProviderIPv6, LastAppliedIPv6: item.LastAppliedIPv6, LastError: item.LastError, LastSyncedAt: item.LastSyncedAt, UpdatedAt: item.UpdatedAt}
+	recordType := RecordTypeAAAA
+	if strings.EqualFold(strings.TrimSpace(item.RecordType), string(RecordTypeCNAME)) {
+		recordType = RecordTypeCNAME
+	}
+	var providerRecordType RecordType
+	if strings.EqualFold(strings.TrimSpace(item.ProviderRecordType), string(RecordTypeCNAME)) {
+		providerRecordType = RecordTypeCNAME
+	} else if strings.EqualFold(strings.TrimSpace(item.ProviderRecordType), string(RecordTypeAAAA)) {
+		providerRecordType = RecordTypeAAAA
+	}
+	return Binding{
+		BindingID:            item.BindingID,
+		SourceType:           SourceType(item.SourceType),
+		SourceID:             item.SourceID,
+		OwnerUserID:          item.OwnerUserID,
+		FQDN:                 item.FQDN,
+		RecordType:           recordType,
+		TargetFQDN:           item.TargetFQDN,
+		ConfigState:          BindingState(item.ConfigState),
+		RuntimeState:         RuntimeState(item.RuntimeState),
+		Revision:             item.Revision,
+		ControlPlaneRevision: controlRevision,
+		ProviderRecordID:     item.ProviderRecordID,
+		ProviderRecordType:   providerRecordType,
+		TTL:                  item.TTL,
+		Proxied:              item.Proxied,
+		DesiredIPv6:          item.DesiredIPv6,
+		ProviderIPv6:         item.ProviderIPv6,
+		LastAppliedIPv6:      item.LastAppliedIPv6,
+		ProviderTarget:       item.ProviderTarget,
+		LastAppliedTarget:    item.LastAppliedTarget,
+		LastError:            item.LastError,
+		LastSyncedAt:         item.LastSyncedAt,
+		UpdatedAt:            item.UpdatedAt,
+	}
 }

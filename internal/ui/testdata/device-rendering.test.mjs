@@ -367,3 +367,51 @@ test('renderDeviceDetailView preserves active input value and focus during polli
   assert.equal(inputElement._focused, true, 'Input focus must be preserved during polling');
   assert.equal(inputElement.selectionStart, 8, 'Cursor position must be preserved');
 });
+
+test('unchanged device display retains DOM; filters, operations and relative time still refresh', async () => {
+  const { state } = await import('../static/js/state.js');
+  const { renderDevices } = await import('../static/js/devices/render.js');
+  const savedState = { ...state };
+  const originalDocument = globalThis.document;
+  const originalNow = Date.now;
+  let writes = 0, html = '', clock = Date.parse('2026-01-01T12:00:00Z');
+  const container = { firstChild: null };
+  Object.defineProperty(container, 'innerHTML', {
+    get() { return html; },
+    set(value) { writes++; html = value; container.firstChild = { generation: writes }; }
+  });
+  const search = { value: '' };
+  globalThis.document = {
+    getElementById(id) { return id === 'deviceContainer' ? container : id === 'deviceSearchInput' ? search : null; },
+    querySelectorAll() { return []; }
+  };
+  Date.now = () => clock;
+  try {
+    state.currentFilter = 'all'; state.openDropdownDevID = null;
+    state.wakingDevices = new Set(); state.upgradingDevices = new Set(); state.shuttingDownDevices = new Set();
+    state.devices = [{ id: 'stable', hostname: 'Stable', os: 'linux', connected: true, addresses: ['192.0.2.1'], sync_updated_at: '2026-01-01T11:58:00Z', health: { status: 'healthy' } }];
+    renderDevices(); assert.equal(writes, 1);
+    const first = container.firstChild;
+    state.devices = JSON.parse(JSON.stringify(state.devices));
+    renderDevices(); assert.equal(container.firstChild, first); assert.equal(writes, 1);
+    // A menu opened by its own event handler must survive a subsequent poll.
+    state.openDropdownDevID = 'stable';
+    renderDevices(); assert.equal(container.firstChild, first);
+    state.devices[0].last_seen_at = '2026-01-01T12:00:00Z';
+    renderDevices(); assert.equal(writes, 1, 'non-displayed heartbeat should not rebuild cards');
+    state.devices[0].alias = 'Renamed';
+    renderDevices(); assert.equal(writes, 2); assert.match(html, /Renamed/); assert.match(html, /device-dropdown-menu is-open/);
+    state.wakingDevices.add('stable'); renderDevices(); assert.equal(writes, 3);
+    state.wakingDevices.delete('stable'); renderDevices(); assert.equal(writes, 4);
+    clock += 60000; renderDevices(); assert.equal(writes, 5, 'relative time must remain fresh');
+    search.value = 'absent'; renderDevices(); assert.equal(writes, 6); assert.match(html, /没有找到匹配/);
+    renderDevices(); assert.equal(writes, 6, 'empty display should also be stable');
+    search.value = ''; state.currentFilter = 'offline'; renderDevices(); assert.equal(writes, 6);
+    state.currentFilter = 'healthy'; renderDevices(); assert.equal(writes, 7);
+    // External DOM replacement invalidates the cached rendered tree.
+    container.innerHTML = 'loading'; renderDevices(); assert.equal(writes, 9); assert.match(html, /Renamed/);
+    state.devices = []; renderDevices(); assert.equal(writes, 10);
+  } finally {
+    Object.assign(state, savedState); globalThis.document = originalDocument; Date.now = originalNow;
+  }
+});

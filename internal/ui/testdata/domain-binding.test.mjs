@@ -260,6 +260,87 @@ test('device domain binding surfaces API conflict without speculative reload', a
   assert.equal(toastMsg.innerText, 'binding revision conflict');
 });
 
+test('server domain binding renders CNAME badge/target and submits CNAME create payload', async () => {
+  const input = { value: 'vibeone.rokilai.online' };
+  const typeSelect = { value: 'CNAME' };
+  const targetInput = { value: 'rokilai.online' };
+  const proxiedInput = { checked: true };
+  const panel = { dataset: { revision: '12' } };
+  const list = { innerHTML: '' };
+  const elements = new Map([
+    ['serverDomainBindingInput', input],
+    ['serverDomainBindingType', typeSelect],
+    ['serverDomainBindingTargetInput', targetInput],
+    ['serverDomainBindingProxied', proxiedInput],
+    ['serverDomainBindings', panel],
+    ['serverDomainBindingProvider', { textContent: '' }],
+    ['serverDomainBindingList', list]
+  ]);
+  globalThis.document = { getElementById(id) { return elements.get(id) || null; } };
+  globalThis.confirm = () => true;
+
+  const requests = [];
+  globalThis.fetch = async (url, options = {}) => {
+    requests.push({ url, options });
+    if (url.includes('/preflight')) {
+      return new Response(JSON.stringify({
+        fqdn: 'vibeone.rokilai.online',
+        record_type: 'CNAME',
+        target_fqdn: 'rokilai.online',
+        available: true,
+        requires_type_replacement: true,
+        record: { exists: true, record_type: 'AAAA', content: '2409:8a55::1' }
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (url.endsWith('/server/domain-bindings') && options.method === 'POST') {
+      return new Response(JSON.stringify({
+        binding_id: 'b-cname-1',
+        fqdn: 'vibeone.rokilai.online',
+        record_type: 'CNAME',
+        target_fqdn: 'rokilai.online',
+        proxied: true,
+        config_state: 'observing',
+        runtime_state: 'waiting_report',
+        revision: 1
+      }), { status: 201, headers: { 'Content-Type': 'application/json' } });
+    }
+    return new Response(JSON.stringify({
+      revision: 13,
+      provider: { diagnostic: 'ready' },
+      bindings: [{
+        binding_id: 'b-cname-1',
+        fqdn: 'vibeone.rokilai.online',
+        record_type: 'CNAME',
+        target_fqdn: 'rokilai.online',
+        proxied: true,
+        config_state: 'enabled',
+        runtime_state: 'synced',
+        revision: 2
+      }]
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+
+  const module = await import('../static/js/settings.js');
+  await module.createServerDomainBinding();
+  assert.deepEqual(JSON.parse(requests[0].options.body), {
+    fqdn: 'vibeone.rokilai.online',
+    record_type: 'CNAME',
+    target_fqdn: 'rokilai.online'
+  });
+  assert.deepEqual(JSON.parse(requests[1].options.body), {
+    fqdn: 'vibeone.rokilai.online',
+    expected_revision: 12,
+    existing_record: true,
+    record_type: 'CNAME',
+    target_fqdn: 'rokilai.online',
+    proxied: true
+  });
+  assert.match(list.innerHTML, /CNAME/);
+  assert.match(list.innerHTML, /→ rokilai\.online/);
+  assert.match(list.innerHTML, /代理/);
+  assert.match(list.innerHTML, /enabled \/ synced/);
+});
+
 test('createDeviceDomainBinding guards in-flight requests and refreshes on fqdn conflict', async () => {
   const toast = { classList: { remove() {}, add() {} } };
   const toastMsg = { innerText: '' };

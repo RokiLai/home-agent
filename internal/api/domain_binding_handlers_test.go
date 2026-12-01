@@ -245,3 +245,47 @@ func TestDomainBindingAPIListsReturnFQDNOrder(t *testing.T) {
 		t.Fatal("API list modified persistence")
 	}
 }
+
+func TestServerCNAMEBindingPreflightCreateAndValidation(t *testing.T) {
+	server := newDomainBindingAPIServer(t)
+
+	// Valid CNAME preflight
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/server/domain-bindings/preflight", bytes.NewBufferString(`{"fqdn":"vibeone.rokilai.online","record_type":"CNAME","target_fqdn":"rokilai.online"}`))
+	resp := httptest.NewRecorder()
+	server.preflightServerDomainBinding(resp, req)
+	var preflight map[string]any
+	if err := json.Unmarshal(resp.Body.Bytes(), &preflight); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Code != http.StatusOK || preflight["available"] != true || preflight["record_type"] != "CNAME" || preflight["target_fqdn"] != "rokilai.online" {
+		t.Fatalf("status=%d preflight=%+v", resp.Code, preflight)
+	}
+
+	// Create CNAME with proxied=true
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/server/domain-bindings", bytes.NewBufferString(`{"fqdn":"car.rokilai.online","record_type":"CNAME","target_fqdn":"rokilai.online","proxied":true,"expected_revision":0}`))
+	resp = httptest.NewRecorder()
+	server.createServerDomainBinding(resp, req)
+	var created domainbinding.Binding
+	if err := json.Unmarshal(resp.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Code != http.StatusCreated || created.RecordType != domainbinding.RecordTypeCNAME || created.TargetFQDN != "rokilai.online" || !created.Proxied || created.RuntimeState != domainbinding.RuntimePending {
+		t.Fatalf("status=%d created=%+v", resp.Code, created)
+	}
+
+	// Invalid CNAME (zone apex) returns 400
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/server/domain-bindings/preflight", bytes.NewBufferString(`{"fqdn":"rokilai.online","record_type":"CNAME","target_fqdn":"target.rokilai.online"}`))
+	resp = httptest.NewRecorder()
+	server.preflightServerDomainBinding(resp, req)
+	if resp.Code != http.StatusBadRequest {
+		t.Fatalf("apex CNAME status=%d, want 400", resp.Code)
+	}
+
+	// Invalid record_type returns 400
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/server/domain-bindings/preflight", bytes.NewBufferString(`{"fqdn":"bad.rokilai.online","record_type":"MX"}`))
+	resp = httptest.NewRecorder()
+	server.preflightServerDomainBinding(resp, req)
+	if resp.Code != http.StatusBadRequest {
+		t.Fatalf("invalid record_type status=%d, want 400", resp.Code)
+	}
+}

@@ -178,6 +178,20 @@ export function renderDashboardFocus() {
   }
 }
 
+// Keep DOM-managed dropdown state out of the display fingerprint. Its event
+// handlers already update the menu and aria-expanded without a list rebuild.
+const renderedDeviceLists = new WeakMap();
+function updateDeviceList(container, html) {
+  const fingerprint = html
+    .replace(/aria-expanded="(?:true|false)"/g, 'aria-expanded=""')
+    .replace(/class="device-dropdown-menu(?: is-open)?\s*"/g, 'class="device-dropdown-menu"');
+  const previous = renderedDeviceLists.get(container);
+  if (previous?.fingerprint === fingerprint && previous.firstChild === container.firstChild) return;
+  container.innerHTML = html;
+  renderedDeviceLists.set(container, { fingerprint, firstChild: container.firstChild });
+  attachDeviceCardEvents();
+}
+
 export function renderDevices() {
   const deviceContainer = document.getElementById('deviceContainer');
   const searchInput = document.getElementById('deviceSearchInput');
@@ -221,7 +235,7 @@ export function renderDevices() {
   }
 
   if (filtered.length === 0) {
-    deviceContainer.innerHTML = `
+    updateDeviceList(deviceContainer, `
       <div class="empty-state" style="grid-column: 1 / -1; text-align: center; padding: 40px 20px; color: var(--text-muted);">
         <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" style="margin-bottom: 10px; opacity: 0.5;">
           <circle cx="12" cy="12" r="10"/>
@@ -229,12 +243,11 @@ export function renderDevices() {
         </svg>
         <p style="font-size: 0.9rem;">没有找到匹配的设备</p>
       </div>
-    `;
+    `);
     return;
   }
 
-  deviceContainer.innerHTML = filtered.map(d => createDeviceCardHTML(d)).join('');
-  attachDeviceCardEvents();
+  updateDeviceList(deviceContainer, filtered.map(d => createDeviceCardHTML(d)).join(''));
 }
 
 export function createDeviceCardHTML(d) {
@@ -613,8 +626,21 @@ export function renderDeviceDetailView(deviceId, section = 'overview', options =
 		  <div class="card-header"><strong>DDNS 域名</strong></div>
 		  <div class="card-body">
 			<div id="deviceDomainBindingList" class="domain-binding-list text-muted">读取中…</div>
-			<div style="display:flex; gap:8px; margin-top:8px;"><input id="deviceDomainBindingInput" class="form-control" placeholder="例如 mbp.rokilai.online"><button class="btn btn-primary" onclick="createDeviceDomainBinding('${escapeHTML(device.id)}')">预检并添加</button></div>
-			<p class="text-muted font-sm">禁用或移除绑定不会自动删除 DNS AAAA 记录。</p>
+			<div style="display:flex; gap:8px; margin-top:8px; flex-wrap:wrap;">
+			  <select id="deviceDomainBindingType" class="form-control" style="width:auto; min-width:96px;" onchange="toggleDeviceDomainBindingType()">
+				<option value="AAAA" selected>AAAA</option>
+				<option value="CNAME">CNAME</option>
+			  </select>
+			  <input id="deviceDomainBindingInput" class="form-control" style="flex:1; min-width:180px;" placeholder="例如 mbp.rokilai.online">
+			  <button class="btn btn-primary" onclick="createDeviceDomainBinding('${escapeHTML(device.id)}')">预检并添加</button>
+			</div>
+			<div id="deviceDomainBindingCnameFields" style="display:none; gap:8px; margin-top:8px; align-items:center; flex-wrap:wrap;">
+			  <input id="deviceDomainBindingTargetInput" class="form-control" style="flex:1; min-width:180px;" placeholder="CNAME 目标域名，例如 rokilai.online" value="rokilai.online">
+			  <label class="font-sm" style="display:inline-flex; align-items:center; gap:6px; margin:0; white-space:nowrap;">
+				<input type="checkbox" id="deviceDomainBindingProxied"> Cloudflare 代理 (小黄云)
+			  </label>
+			</div>
+			<p class="text-muted font-sm">禁用或移除绑定不会自动删除 DNS 记录。</p>
 		  </div>
 		</div>
         <div class="card">

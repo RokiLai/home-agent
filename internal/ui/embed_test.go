@@ -680,3 +680,76 @@ func TestSSHPortSettingsFrontendContract(t *testing.T) {
 		t.Fatalf("SSH port frontend: %v\n%s", err, output)
 	}
 }
+
+func TestPollingScheduler(t *testing.T) {
+	t.Parallel()
+	output, err := exec.Command("node", "--test", "testdata/polling.test.mjs").CombinedOutput()
+	if err != nil {
+		t.Fatalf("polling tests failed: %v\n%s", err, output)
+	}
+}
+
+func TestStaticAssetConditionalCaching(t *testing.T) {
+	handler := Handler()
+	request := func(method, target, header, value string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, target, nil)
+		if header != "" {
+			req.Header.Set(header, value)
+		}
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, req)
+		return response
+	}
+	for _, target := range []string{"/", "/js/app.js", "/style.css", "/js/polling.js"} {
+		t.Run(target, func(t *testing.T) {
+			original := request(http.MethodGet, target, "", "")
+			if original.Code != http.StatusOK {
+				t.Fatalf("status=%d", original.Code)
+			}
+			etag := original.Header().Get("ETag")
+			if len(etag) != 66 || etag[0] != '"' || etag[65] != '"' {
+				t.Fatalf("invalid content ETag %q", etag)
+			}
+			if original.Header().Get("Cache-Control") != "no-cache" {
+				t.Fatal("assets must revalidate")
+			}
+			if original.Header().Get("Content-Type") == "" || original.Body.Len() == 0 {
+				t.Fatal("asset body/type missing")
+			}
+			for _, match := range []string{etag, "W/" + etag, `"old", W/` + etag, "*"} {
+				cached := request(http.MethodGet, target, "If-None-Match", match)
+				if cached.Code != http.StatusNotModified || cached.Body.Len() != 0 || cached.Header().Get("ETag") != etag || cached.Header().Get("Cache-Control") != "no-cache" {
+					t.Fatalf("conditional %q: status=%d headers=%v", match, cached.Code, cached.Header())
+				}
+			}
+			miss := request(http.MethodGet, target, "If-None-Match", `"different-content"`)
+			if miss.Code != http.StatusOK || miss.Body.String() != original.Body.String() {
+				t.Fatal("stale ETag did not return current body")
+			}
+			head := request(http.MethodHead, target, "", "")
+			if head.Code != http.StatusOK || head.Body.Len() != 0 || head.Header().Get("ETag") != etag || head.Header().Get("Content-Length") != original.Header().Get("Content-Length") {
+				t.Fatal("HEAD changed asset semantics")
+			}
+			headCached := request(http.MethodHead, target, "If-None-Match", etag)
+			if headCached.Code != http.StatusNotModified || headCached.Body.Len() != 0 {
+				t.Fatal("conditional HEAD failed")
+			}
+		})
+	}
+	if assetETags()["js/app.js"] == assetETags()["style.css"] {
+		t.Fatal("different content has same ETag")
+	}
+	ranged := request(http.MethodGet, "/js/app.js", "Range", "bytes=0-9")
+	if ranged.Code != http.StatusPartialContent || ranged.Body.Len() != 10 {
+		t.Fatal("range support changed")
+	}
+	missing := request(http.MethodGet, "/missing.js", "If-None-Match", "*")
+	if missing.Code != http.StatusNotFound || missing.Header().Get("ETag") != "" {
+		t.Fatal("missing asset became cache hit")
+	}
+	redirect := request(http.MethodGet, "/index.html", "", "")
+	if redirect.Code != http.StatusMovedPermanently {
+		t.Fatalf("index redirect changed: %d", redirect.Code)
+	}
+}

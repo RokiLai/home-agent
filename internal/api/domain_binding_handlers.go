@@ -11,6 +11,10 @@ import (
 
 type domainBindingRequest struct {
 	FQDN             string `json:"fqdn"`
+	RecordType       string `json:"record_type,omitempty"`
+	TargetFQDN       string `json:"target_fqdn,omitempty"`
+	Proxied          *bool  `json:"proxied,omitempty"`
+	TTL              int    `json:"ttl,omitempty"`
 	ExpectedRevision uint64 `json:"expected_revision"`
 	ExistingRecord   bool   `json:"existing_record"`
 }
@@ -53,12 +57,27 @@ func (s *Server) preflightDomainBinding(w http.ResponseWriter, r *http.Request, 
 	if !ok {
 		return
 	}
-	preflight, err := s.DomainBindings.Preflight(r.Context(), request.FQDN)
+	preflight, err := s.DomainBindings.PreflightWithOptions(r.Context(), domainbinding.PreflightCommand{
+		FQDN:       request.FQDN,
+		RecordType: domainbinding.RecordType(request.RecordType),
+		TargetFQDN: request.TargetFQDN,
+	})
 	if err != nil {
 		writeDomainBindingError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"fqdn": preflight.FQDN, "source_type": sourceType, "source_id": sourceID, "available": preflight.Available, "writes_dns": false, "provider_configured": s.DomainBindingConfig.Enabled, "record": preflight.Observation})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"fqdn":                      preflight.FQDN,
+		"record_type":               preflight.RecordType,
+		"target_fqdn":               preflight.TargetFQDN,
+		"source_type":               sourceType,
+		"source_id":                 sourceID,
+		"available":                 preflight.Available,
+		"requires_type_replacement": preflight.RequiresTypeReplacement,
+		"writes_dns":                false,
+		"provider_configured":       s.DomainBindingConfig.Enabled,
+		"record":                    preflight.Observation,
+	})
 }
 func (s *Server) createDeviceDomainBinding(w http.ResponseWriter, r *http.Request) {
 	s.createDomainBinding(w, r, domainbinding.SourceDevice, r.PathValue("id"))
@@ -75,7 +94,25 @@ func (s *Server) createDomainBinding(w http.ResponseWriter, r *http.Request, sou
 	if actor := auth.GetActorFromContext(r.Context()); actor != nil && actor.UserID != "" {
 		ownerUserID = actor.UserID
 	}
-	binding, err := s.DomainBindings.Create(r.Context(), domainbinding.CreateCommand{SourceType: sourceType, SourceID: sourceID, OwnerUserID: ownerUserID, FQDN: request.FQDN, ExpectedRevision: request.ExpectedRevision, ExistingRecord: request.ExistingRecord})
+	proxied := false
+	proxiedSet := false
+	if request.Proxied != nil {
+		proxied = *request.Proxied
+		proxiedSet = true
+	}
+	binding, err := s.DomainBindings.Create(r.Context(), domainbinding.CreateCommand{
+		SourceType:       sourceType,
+		SourceID:         sourceID,
+		OwnerUserID:      ownerUserID,
+		FQDN:             request.FQDN,
+		RecordType:       domainbinding.RecordType(request.RecordType),
+		TargetFQDN:       request.TargetFQDN,
+		ExpectedRevision: request.ExpectedRevision,
+		ExistingRecord:   request.ExistingRecord,
+		TTL:              request.TTL,
+		Proxied:          proxied,
+		ProxiedSet:       proxiedSet,
+	})
 	if err != nil {
 		writeDomainBindingError(w, err)
 		return
@@ -196,6 +233,10 @@ func writeDomainBindingError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, domainbinding.ErrInvalidFQDN):
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_fqdn"})
+	case errors.Is(err, domainbinding.ErrInvalidRecordType):
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_record_type"})
+	case errors.Is(err, domainbinding.ErrInvalidCNAME):
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_cname"})
 	case errors.Is(err, domainbinding.ErrFQDNConflict):
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "conflict", "code": "fqdn_already_exists"})
 	case errors.Is(err, domainbinding.ErrBindingRevisionConflict):

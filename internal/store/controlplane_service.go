@@ -273,6 +273,13 @@ func (service *ControlPlaneService) TransitionDomainBinding(ctx context.Context,
 	return changed, committed.Revision, nil
 }
 
+func normalizedBindingRecordType(value string) string {
+	if strings.EqualFold(strings.TrimSpace(value), "CNAME") {
+		return "CNAME"
+	}
+	return "AAAA"
+}
+
 func (service *ControlPlaneService) QueueReconcileTask(ctx context.Context, bindingID string, expectedBindingRevision uint64, desiredIPv6 string, updatedAt time.Time) (ReconcileTask, error) {
 	var queued ReconcileTask
 	_, err := service.update(ctx, func(snapshot *ControlPlaneSnapshot) error {
@@ -288,17 +295,27 @@ func (service *ControlPlaneService) QueueReconcileTask(ctx context.Context, bind
 		}
 		for taskID, task := range snapshot.Tasks {
 			if task.BindingID == bindingID && (task.Status == "pending" || task.Status == "syncing") {
-				if task.BindingRevision == binding.Revision && task.DesiredIPv6 == desiredIPv6 {
+				existingDesired := task.DesiredContent
+				if existingDesired == "" {
+					existingDesired = task.DesiredIPv6
+				}
+				if task.BindingRevision == binding.Revision && existingDesired == desiredIPv6 {
 					queued = *task
 					return nil
 				}
 				delete(snapshot.Tasks, taskID)
 			}
 		}
-		binding.DesiredIPv6 = desiredIPv6
+		recordType := normalizedBindingRecordType(binding.RecordType)
+		queued = ReconcileTask{TaskID: "reconcile-" + bindingID + "-" + fmt.Sprint(binding.Revision), BindingID: bindingID, BindingRevision: binding.Revision, DesiredContent: desiredIPv6, TaskRevision: binding.Revision, Status: "pending", NextAttemptAt: updatedAt}
+		if recordType == "CNAME" {
+			binding.TargetFQDN = desiredIPv6
+		} else {
+			binding.DesiredIPv6 = desiredIPv6
+			queued.DesiredIPv6 = desiredIPv6
+		}
 		binding.RuntimeState = "pending"
 		binding.UpdatedAt = updatedAt
-		queued = ReconcileTask{TaskID: "reconcile-" + bindingID + "-" + fmt.Sprint(binding.Revision), BindingID: bindingID, BindingRevision: binding.Revision, DesiredIPv6: desiredIPv6, TaskRevision: binding.Revision, Status: "pending", NextAttemptAt: updatedAt}
 		snapshot.Tasks[queued.TaskID] = &queued
 		return nil
 	})
@@ -306,6 +323,10 @@ func (service *ControlPlaneService) QueueReconcileTask(ctx context.Context, bind
 }
 
 func (service *ControlPlaneService) UpdateDomainBindingObservation(ctx context.Context, bindingID string, expectedBindingRevision uint64, providerRecordID, providerIPv6 string, ttl int, proxied bool, runtimeState, lastError string, updatedAt time.Time) (DomainBinding, error) {
+	return service.UpdateDomainBindingProviderObservation(ctx, bindingID, expectedBindingRevision, providerRecordID, "", providerIPv6, ttl, proxied, runtimeState, lastError, updatedAt)
+}
+
+func (service *ControlPlaneService) UpdateDomainBindingProviderObservation(ctx context.Context, bindingID string, expectedBindingRevision uint64, providerRecordID, providerRecordType, providerContent string, ttl int, proxied bool, runtimeState, lastError string, updatedAt time.Time) (DomainBinding, error) {
 	var changed DomainBinding
 	_, err := service.update(ctx, func(snapshot *ControlPlaneSnapshot) error {
 		binding := snapshot.Bindings[bindingID]
@@ -315,7 +336,31 @@ func (service *ControlPlaneService) UpdateDomainBindingObservation(ctx context.C
 		if binding.Revision != expectedBindingRevision {
 			return ErrRevisionConflict
 		}
-		binding.ProviderRecordID, binding.ProviderIPv6, binding.TTL, binding.Proxied = providerRecordID, providerIPv6, ttl, proxied
+		recordType := normalizedBindingRecordType(binding.RecordType)
+		if recordType == "CNAME" {
+			if providerRecordID != "" {
+				binding.ProviderRecordID = providerRecordID
+				if providerRecordType != "" {
+					binding.ProviderRecordType = normalizedBindingRecordType(providerRecordType)
+				}
+				binding.ProviderTarget = providerContent
+				if binding.ProviderRecordType == "AAAA" {
+					binding.ProviderIPv6 = providerContent
+				}
+				if binding.ConfigState == "observing" {
+					if ttl > 0 && binding.TTL == 0 {
+						binding.TTL = ttl
+					}
+				}
+			}
+		} else {
+			binding.ProviderRecordID, binding.ProviderIPv6, binding.TTL, binding.Proxied = providerRecordID, providerContent, ttl, proxied
+			if providerRecordType != "" {
+				binding.ProviderRecordType = normalizedBindingRecordType(providerRecordType)
+			} else if providerRecordID != "" {
+				binding.ProviderRecordType = "AAAA"
+			}
+		}
 		binding.RuntimeState, binding.LastError, binding.UpdatedAt = runtimeState, lastError, updatedAt
 		changed = *binding
 		return nil
@@ -350,12 +395,35 @@ func (service *ControlPlaneService) CompleteReconcileTask(ctx context.Context, t
 			return ErrNotFound
 		}
 		binding := snapshot.Bindings[task.BindingID]
-		if binding == nil || binding.Revision != task.BindingRevision || binding.ConfigState != "enabled" || binding.DesiredIPv6 != task.DesiredIPv6 {
+		taskDesired := task.DesiredContent
+		if taskDesired == "" {
+			taskDesired = task.DesiredIPv6
+		}
+		recordType := ""
+		bindingDesired := ""
+		if binding != nil {
+			recordType = normalizedBindingRecordType(binding.RecordType)
+			if recordType == "CNAME" {
+				bindingDesired = binding.TargetFQDN
+			} else {
+				bindingDesired = binding.DesiredIPv6
+			}
+		}
+		if binding == nil || binding.Revision != task.BindingRevision || binding.ConfigState != "enabled" || bindingDesired != taskDesired {
 			delete(snapshot.Tasks, taskID)
 			return ErrRevisionConflict
 		}
 		if errorMessage == "" {
-			binding.ProviderRecordID, binding.ProviderIPv6, binding.LastAppliedIPv6 = providerRecordID, providerIPv6, task.DesiredIPv6
+			binding.ProviderRecordID = providerRecordID
+			binding.ProviderRecordType = recordType
+			if recordType == "CNAME" {
+				binding.ProviderTarget = providerIPv6
+				binding.LastAppliedTarget = taskDesired
+				binding.ProviderIPv6 = ""
+			} else {
+				binding.ProviderIPv6 = providerIPv6
+				binding.LastAppliedIPv6 = taskDesired
+			}
 			binding.TTL, binding.Proxied, binding.RuntimeState, binding.LastError = ttl, proxied, "synced", ""
 			binding.LastSyncedAt = &completedAt
 			delete(snapshot.Tasks, taskID)

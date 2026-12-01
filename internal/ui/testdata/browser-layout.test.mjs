@@ -285,6 +285,19 @@ async function waitFor(expr, timeoutMs = 5000) {
   throw new Error(`Timeout waiting for expression: ${expr}`);
 }
 
+// Headless rendering may start a CSS transition after the fixed delay has
+// elapsed. Wait for the expected drawer position before measuring click hits.
+async function waitForSidebarPosition() {
+  await waitFor(`(() => {
+    const sidebar = document.getElementById('appSidebar');
+    if (!sidebar) return true;
+    const rect = sidebar.getBoundingClientRect();
+    const hidden = matchMedia('(max-width: 900px)').matches && !sidebar.classList.contains('open');
+    const expectedLeft = hidden ? -rect.width : 0;
+    return Math.abs(rect.left - expectedLeft) <= 0.5;
+  })()`);
+}
+
 // Helper to set viewport
 async function setViewport(width, height, mobile = true, deviceScaleFactor = 2) {
   await cdp.send('Emulation.setDeviceMetricsOverride', {
@@ -294,6 +307,7 @@ async function setViewport(width, height, mobile = true, deviceScaleFactor = 2) 
     mobile
   }, targetSessionId);
   await new Promise(r => setTimeout(r, 300));
+  await waitForSidebarPosition();
 }
 
 // ---------------------------------------------------------------------------
@@ -436,7 +450,11 @@ test('2. State activation matrix: 44px touch target geometry & click hit closure
           width: rect.width,
           height: rect.height,
           hitMatch,
-          hitTag: hit ? (hit.id ? '#' + hit.id : hit.className ? '.' + hit.className : hit.tagName) : null
+          hitTag: hit ? (hit.id ? '#' + hit.id : hit.className ? '.' + hit.className : hit.tagName) : null,
+          rect: rect.toJSON(), scrollY,
+          sidebarScroll: document.getElementById('appSidebar').scrollTop,
+          sidebarRect: document.getElementById('appSidebar').getBoundingClientRect().toJSON(),
+          sidebarTransform: getComputedStyle(document.getElementById('appSidebar')).transform
         };
       })()
     `);
@@ -444,7 +462,7 @@ test('2. State activation matrix: 44px touch target geometry & click hit closure
     if (result.found && result.visible) {
       assert.ok(result.width >= 43.5, `Touch target ${selector} width ${result.width}px must be >= 44px`);
       assert.ok(result.height >= 43.5, `Touch target ${selector} height ${result.height}px must be >= 44px`);
-      assert.ok(result.hitMatch, `Touch target ${selector} center point must be clickable (hit: ${result.hitTag})`);
+      assert.ok(result.hitMatch, `Touch target ${selector} center point must be clickable: ${JSON.stringify(result)}`);
       testedTargets.add(selector);
     }
     return result;
@@ -480,13 +498,13 @@ test('2. State activation matrix: 44px touch target geometry & click hit closure
   // 2. Test Mobile Sidebar Drawer Open State
   await evalJS(`document.getElementById('sidebarToggleBtn').click();`);
   await waitFor('document.body.classList.contains("sidebar-open")');
-  await new Promise(r => setTimeout(r, 300));
+  await waitForSidebarPosition();
   for (const navTarget of drawerTargets) {
     await inspectAndHitTest(navTarget);
   }
   await evalJS(`document.getElementById('sidebarCloseBtn').click();`);
   await waitFor('!document.body.classList.contains("sidebar-open")');
-  await new Promise(r => setTimeout(r, 300));
+  await waitForSidebarPosition();
 
   // 3. Test Modals Active States
   // Rename Modal
@@ -827,7 +845,7 @@ test('6. Device card header layout and health detail click hit across viewports 
   await waitFor('document.getElementById("deviceHealthModal").classList.contains("hidden")');
 });
 
-test('7. File relay API render, dialog, upload callback, and geometry', async () => {
+test('7. File relay API render, dialog, upload callback, and geometry', async (t) => {
   await setViewport(390, 844, true);
   await evalJS(`window.location.hash = '#/files';`);
   await waitFor('document.querySelectorAll("#filesTableBody tr").length === 1');
@@ -878,9 +896,24 @@ test('7. File relay API render, dialog, upload callback, and geometry', async ()
   fs.writeFileSync(uploadPath, 'browser upload');
   const documentNode = await cdp.send('DOM.getDocument', {}, targetSessionId);
   const inputNode = await cdp.send('DOM.querySelector', { nodeId: documentNode.root.nodeId, selector: '#fileUploadInput' }, targetSessionId);
+  await evalJS(`(() => {
+    window.uploadLabels = [];
+    window.uploadLabelObserver = new MutationObserver(records => {
+      for (const record of records) {
+        for (const node of record.addedNodes) window.uploadLabels.push(node.textContent);
+      }
+    });
+    window.uploadLabelObserver.observe(document.getElementById('fileUploadBtn'), { childList: true, subtree: true });
+  })()`);
+  t.after(async () => { await evalJS('window.uploadLabelObserver?.disconnect()'); });
   await cdp.send('DOM.setFileInputFiles', { nodeId: inputNode.nodeId, files: [uploadPath] }, targetSessionId);
   await waitFor('document.getElementById("fileUploadSelection").innerText === "browser-upload.txt"');
-  await waitFor('document.getElementById("fileUploadBtn").innerText.includes("正在保存")');
+  // Observe transitions before starting the upload so a successful fast
+  // response cannot erase the saving state between two CDP polling samples.
+  await waitFor('window.uploadLabels.some(label => label.includes("正在保存"))').catch(async error => {
+    const observed = await evalJS('({labels:window.uploadLabels, current:document.getElementById("fileUploadBtn").innerText, toast:document.getElementById("toastMsg").innerText})');
+    throw new Error(error.message + ': ' + JSON.stringify(observed));
+  });
   await waitFor('document.getElementById("toastMsg").innerText.includes("上传成功")');
   await waitFor('document.querySelectorAll("#filesTableBody tr").length === 2');
   const uploadResult = await evalJS(`({
@@ -893,6 +926,11 @@ test('7. File relay API render, dialog, upload callback, and geometry', async ()
   assert.match(uploadResult.usage, /1\.0 MiB/, 'capacity usage must refresh after upload');
   assert.equal(uploadResult.selection, '未选择文件', 'file selection must reset after a successful upload');
   assert.equal(uploadResult.buttonText, '选择并上传文件', 'combined upload button must reset after success');
+  const labels = await evalJS('window.uploadLabels');
+  const uploading = labels.findIndex(label => label.startsWith('上传中'));
+  const saving = labels.findIndex(label => label.includes('正在保存'));
+  const reset = labels.lastIndexOf('选择并上传文件');
+  assert.ok(uploading >= 0 && saving > uploading && reset > saving, `upload states must progress in order: ${JSON.stringify(labels)}`);
   assert.equal(runtimeErrors.length, 0, `File relay interaction must have no uncaught errors: ${runtimeErrors.join('; ')}`);
 });
 
@@ -1141,7 +1179,8 @@ test('13. Device action menu keeps a shared icon/text grid and fits a short view
     assert.equal(layout.expanded, 'true', `menu trigger must report expanded at ${context}`);
     assert.ok(parseFloat(layout.focusOutline) >= 2, `keyboard focus must be visible at ${context}: ${layout.focusOutline}`);
     assert.ok(layout.coloredRowBackgrounds.every(color => color === 'rgba(0, 0, 0, 0)'), `semantic rows must use a common transparent resting surface at ${context}`);
-    assert.ok(layout.columns.every(item => item.justify === 'flex-start'), `menu items must align left at ${context}`);
+    // Chromium can serialize flex-start as the equivalent flow-start.
+    assert.ok(layout.columns.every(item => ['flex-start', 'flow-start'].includes(item.justify)), `menu items must align left at ${context}`);
     assert.ok(Math.max(...layout.columns.map(item => item.iconLeft)) - Math.min(...layout.columns.map(item => item.iconLeft)) <= 1, `icons must share a column at ${context}`);
     assert.ok(Math.max(...layout.columns.map(item => item.textLeft)) - Math.min(...layout.columns.map(item => item.textLeft)) <= 1, `labels must share a column at ${context}`);
     if (viewport.mobile) assert.ok(layout.columns.every(item => item.height >= 43.5), `touch targets must be at least 44px at ${context}: ${JSON.stringify(layout.columns)}`);
@@ -1233,6 +1272,13 @@ test('Router monitor renders snapshots without overflow and refreshes by click',
         legacyHiddenOk,
         btnHitOk,
         hitTag: hitElement ? hitElement.tagName + '.' + hitElement.className : 'null',
+        sidebar: {
+          classes: document.getElementById('appSidebar').className,
+          rect: document.getElementById('appSidebar').getBoundingClientRect().toJSON(),
+          transform: getComputedStyle(document.getElementById('appSidebar')).transform,
+          scrollTop: document.getElementById('appSidebar').scrollTop
+        },
+        viewport: {width:innerWidth, height:innerHeight, scrollY, visual:visualViewport?.toJSON?.() || {width:visualViewport?.width, offsetTop:visualViewport?.offsetTop}},
         refreshRect: { top: refreshRect.top, left: refreshRect.left, width: refreshRect.width, height: refreshRect.height },
         cardsCount: document.querySelectorAll('#routerMonitorCards .component-card').length,
         pipelineCount: document.querySelectorAll('#routerMonitorPipeline .pipeline-step').length
@@ -1247,7 +1293,7 @@ test('Router monitor renders snapshots without overflow and refreshes by click',
     assert.ok(layout.leftDiffFlow <= 1, `flow left alignment diff must be <= 1px at ${width}: ${layout.leftDiffFlow}`);
     assert.ok(layout.leftDiffRecovery <= 1, `recovery left alignment diff must be <= 1px at ${width}: ${layout.leftDiffRecovery}`);
     assert.equal(layout.orderOk, true, `sections vertical order must be intact at ${width}`);
-    assert.equal(layout.btnHitOk, true, `refresh button must be clickable at ${width}, but hit ${layout.hitTag} at rect ${JSON.stringify(layout.refreshRect)}`);
+    assert.equal(layout.btnHitOk, true, `refresh button must be clickable at ${width}, but hit ${layout.hitTag}: ${JSON.stringify(layout)}`);
     assert.ok(layout.cardsCount >= 11, `must render all expected cards at ${width}`);
     assert.equal(layout.pipelineCount, 5, `must render 5 pipeline steps at ${width}`);
   }

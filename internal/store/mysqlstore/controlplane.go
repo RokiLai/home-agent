@@ -86,9 +86,9 @@ func decodeControlPlane(data []byte) (*store.ControlPlaneSnapshot, error) {
 }
 
 func cloneControlPlane(snapshot *store.ControlPlaneSnapshot) (*store.ControlPlaneSnapshot, error) {
-	data, err := json.Marshal(snapshot)
-	if err != nil {
+	candidate := snapshot.Clone()
+	if err := store.ValidateControlPlaneSnapshot(candidate); err != nil {
 		return nil, err
 	}
-	return decodeControlPlane(data)
+	return candidate, nil
 }

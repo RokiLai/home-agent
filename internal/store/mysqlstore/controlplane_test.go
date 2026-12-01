@@ -32,3 +32,23 @@ func TestControlPlaneJSONRoundTripAndValidation(t *testing.T) {
 		t.Fatal("malformed JSON accepted")
 	}
 }
+
+func TestControlPlaneCloneIsolationAndInvalidInput(t *testing.T) {
+	snapshot := store.NewControlPlaneSnapshot()
+	snapshot.Bindings["binding"] = &store.DomainBinding{BindingID: "binding", FQDN: "host.example.com", Revision: 1}
+	cloned, err := cloneControlPlane(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cloned.Bindings["binding"].FQDN = "changed.example.com"
+	if snapshot.Bindings["binding"].FQDN != "host.example.com" {
+		t.Fatal("clone shares binding")
+	}
+	if _, err := cloneControlPlane(nil); err == nil {
+		t.Fatal("nil snapshot accepted")
+	}
+	snapshot.SchemaVersion = 2
+	if _, err := cloneControlPlane(snapshot); err == nil {
+		t.Fatal("unsupported schema accepted")
+	}
+}

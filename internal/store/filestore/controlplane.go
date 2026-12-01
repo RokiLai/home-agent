@@ -100,13 +100,8 @@ func (repository *ControlPlaneRepository) Commit(_ context.Context, expectedRevi
 }
 
 func cloneSnapshot(source *store.ControlPlaneSnapshot) (*store.ControlPlaneSnapshot, error) {
-	data, err := json.Marshal(source)
-	if err != nil {
-		return nil, err
+	if source == nil {
+		return &store.ControlPlaneSnapshot{}, nil
 	}
-	var clone store.ControlPlaneSnapshot
-	if err := json.Unmarshal(data, &clone); err != nil {
-		return nil, err
-	}
-	return &clone, nil
+	return source.Clone(), nil
 }

@@ -3,6 +3,11 @@ package main
 import (
 	"context"
 	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,6 +20,7 @@ import (
 
 	"homeagent/internal/api"
 	"homeagent/internal/auth"
+	"homeagent/internal/command"
 	"homeagent/internal/device"
 	"homeagent/internal/devicestate"
 	"homeagent/internal/domainbinding"
@@ -670,4 +676,70 @@ func TestSelfUpgradeCommandCodesignPolicyInherited(t *testing.T) {
 			t.Fatalf("expected error mentioning HOMEAGENT_SERVER_CODESIGN_IDENTITY, got: %v", err)
 		}
 	})
+}
+
+// Guard the startup wiring, since testing the helper alone cannot detect a second sweeper.
+func TestServeStartsOnlyOneCommandExpiryLoop(t *testing.T) {
+	file, err := parser.ParseFile(token.NewFileSet(), "main.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	starts := 0
+	ast.Inspect(file, func(node ast.Node) bool {
+		fn, ok := node.(*ast.FuncDecl)
+		if !ok || fn.Name.Name != "serve" {
+			return true
+		}
+		ast.Inspect(fn.Body, func(node ast.Node) bool {
+			call, ok := node.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			if name, ok := call.Fun.(*ast.Ident); ok && name.Name == "runCommandExpiryLoop" {
+				starts++
+			}
+			if selector, ok := call.Fun.(*ast.SelectorExpr); ok && selector.Sel.Name == "Expire" {
+				t.Error("serve contains a second command expiry implementation")
+			}
+			return true
+		})
+		return false
+	})
+	if starts != 1 {
+		t.Fatalf("expiry loop starts = %d, want 1", starts)
+	}
+}
+
+type expiryProbeRepository struct {
+	command.Repository
+	sweeps chan int
+}
+
+func (repo expiryProbeRepository) ListExpired(_ time.Time, limit int) ([]command.Command, error) {
+	repo.sweeps <- limit
+	return nil, nil
+}
+
+func TestCommandExpiryLoopSweepsAndStops(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	repo := expiryProbeRepository{sweeps: make(chan int, 4)}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	done := make(chan struct{})
+	go func() { defer close(done); runCommandExpiryLoop(ctx, command.NewService(repo, nil), logger) }()
+	select {
+	case limit := <-repo.sweeps:
+		if limit != 128 {
+			t.Fatalf("limit = %d", limit)
+		}
+	case <-time.After(8 * time.Second):
+		t.Fatal("expiry loop did not sweep")
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("expiry loop ignored cancellation")
+	}
+	runCommandExpiryLoop(context.Background(), nil, logger)
 }
