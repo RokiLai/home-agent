@@ -229,6 +229,17 @@ func (s *Server) enableUser(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) resetUserPassword(w http.ResponseWriter, r *http.Request) {
+	if s.SessionManager != nil {
+		actor := auth.GetActorFromContext(r.Context())
+		if actor == nil || actor.Role != auth.RoleOwner {
+			writeJSON(w, http.StatusForbidden, map[string]string{
+				"error":   "forbidden",
+				"message": "Only owner can reset user passwords",
+			})
+			return
+		}
+	}
+
 	targetUserID := r.PathValue("id")
 	if targetUserID == "" {
 		http.Error(w, `{"error":"bad_request","message":"User ID required"}`, http.StatusBadRequest)

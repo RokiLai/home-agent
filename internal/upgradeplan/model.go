@@ -77,6 +77,26 @@ type UpgradePlan struct {
 	Snapshot             PlanSnapshot  `json:"snapshot"`
 }
 
+// HasBoundCommand 报告该升级计划是否已绑定具体的下发命令 ID。
+func (p UpgradePlan) HasBoundCommand() bool {
+	return (p.BridgeCommandID != nil && *p.BridgeCommandID != "") ||
+		(p.TargetCommandID != nil && *p.TargetCommandID != "")
+}
+
+// MatchesCommand 判断给定命令 ID 是否属于当前升级计划。
+func (p UpgradePlan) MatchesCommand(cmdID string) bool {
+	if cmdID == "" {
+		return false
+	}
+	if p.TargetCommandID != nil && *p.TargetCommandID == cmdID {
+		return true
+	}
+	if p.BridgeCommandID != nil && *p.BridgeCommandID == cmdID {
+		return true
+	}
+	return false
+}
+
 // Filter 描述 UpgradePlan 查询过滤条件。
 type Filter struct {
 	DeviceID string

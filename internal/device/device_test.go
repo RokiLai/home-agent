@@ -133,3 +133,48 @@ func TestSSHPortLegacyAgentPayloadOmitsServerSettings(t *testing.T) {
 		t.Fatalf("server settings leaked into legacy agent registration: %s", body)
 	}
 }
+
+func TestValidateSSHUser(t *testing.T) {
+	validUsers := []string{"root", "user", "example_user", "first.last", "my-user", `DOMAIN\Administrator`, "Administrator"}
+	for _, u := range validUsers {
+		if err := ValidateSSHUser(u); err != nil {
+			t.Fatalf("expected valid ssh_user %q, got error: %v", u, err)
+		}
+	}
+
+	invalidUsers := []string{
+		"",
+		" ",
+		" root",
+		"root ",
+		"-oProxyCommand=id",
+		"-root",
+		`\admin`,
+		`admin\`,
+		`DOMAIN\\admin`,
+		"ROKILAI$",
+		"user@host",
+		"user name",
+		"user;id",
+		"user=val",
+		"user\nid",
+		strings.Repeat("a", 129),
+	}
+	for _, u := range invalidUsers {
+		if err := ValidateSSHUser(u); err == nil {
+			t.Fatalf("expected invalid ssh_user %q to be rejected", u)
+		}
+		d := Device{
+			ID:        "dev1",
+			Hostname:  "host1",
+			OS:        "linux",
+			Arch:      "amd64",
+			SSHUser:   u,
+			SSHPort:   22,
+			PublicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleValidKey",
+		}
+		if err := Validate(d); err == nil {
+			t.Fatalf("expected Validate to reject ssh_user %q", u)
+		}
+	}
+}

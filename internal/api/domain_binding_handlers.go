@@ -53,6 +53,10 @@ func (s *Server) preflightServerDomainBinding(w http.ResponseWriter, r *http.Req
 	s.preflightDomainBinding(w, r, domainbinding.SourceServer, domainbinding.LocalServerSourceID)
 }
 func (s *Server) preflightDomainBinding(w http.ResponseWriter, r *http.Request, sourceType domainbinding.SourceType, sourceID string) {
+	if s.DomainBindings == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "domain_bindings_unavailable"})
+		return
+	}
 	request, ok := decodeDomainBindingRequest(w, r)
 	if !ok {
 		return
@@ -86,6 +90,10 @@ func (s *Server) createServerDomainBinding(w http.ResponseWriter, r *http.Reques
 	s.createDomainBinding(w, r, domainbinding.SourceServer, domainbinding.LocalServerSourceID)
 }
 func (s *Server) createDomainBinding(w http.ResponseWriter, r *http.Request, sourceType domainbinding.SourceType, sourceID string) {
+	if s.DomainBindings == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "domain_bindings_unavailable"})
+		return
+	}
 	request, ok := decodeDomainBindingRequest(w, r)
 	if !ok {
 		return
@@ -126,6 +134,10 @@ func (s *Server) enableServerDomainBinding(w http.ResponseWriter, r *http.Reques
 	s.enableScopedDomainBinding(w, r, domainbinding.SourceServer, domainbinding.LocalServerSourceID)
 }
 func (s *Server) enableScopedDomainBinding(w http.ResponseWriter, r *http.Request, sourceType domainbinding.SourceType, sourceID string) {
+	if s.DomainBindings == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "domain_bindings_unavailable"})
+		return
+	}
 	request, ok := decodeDomainBindingTransition(w, r)
 	if !ok {
 		return
@@ -148,6 +160,10 @@ func (s *Server) disableServerDomainBinding(w http.ResponseWriter, r *http.Reque
 	s.disableScopedDomainBinding(w, r, domainbinding.SourceServer, domainbinding.LocalServerSourceID)
 }
 func (s *Server) disableScopedDomainBinding(w http.ResponseWriter, r *http.Request, sourceType domainbinding.SourceType, sourceID string) {
+	if s.DomainBindings == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "domain_bindings_unavailable"})
+		return
+	}
 	request, ok := decodeDomainBindingTransition(w, r)
 	if !ok {
 		return
@@ -170,6 +186,10 @@ func (s *Server) deleteServerDomainBinding(w http.ResponseWriter, r *http.Reques
 	s.deleteScopedDomainBinding(w, r, domainbinding.SourceServer, domainbinding.LocalServerSourceID)
 }
 func (s *Server) deleteScopedDomainBinding(w http.ResponseWriter, r *http.Request, sourceType domainbinding.SourceType, sourceID string) {
+	if s.DomainBindings == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "domain_bindings_unavailable"})
+		return
+	}
 	request, ok := decodeDomainBindingTransition(w, r)
 	if !ok {
 		return
@@ -187,6 +207,9 @@ func (s *Server) deleteScopedDomainBinding(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) bindingBelongsToSource(r *http.Request, bindingID string, sourceType domainbinding.SourceType, sourceID string) bool {
+	if s.DomainBindings == nil {
+		return false
+	}
 	bindings, err := s.DomainBindings.List(r.Context(), sourceType, sourceID)
 	if err != nil {
 		return false

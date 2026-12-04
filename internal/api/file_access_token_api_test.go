@@ -229,3 +229,107 @@ func TestFileTokenRevokedInFlightUpload(t *testing.T) {
 		t.Fatal("revoked upload left state")
 	}
 }
+
+func TestFileAccessTokenRoleRestrictionsAndDemotion(t *testing.T) {
+	sm, _ := auth.NewSessionManager("")
+	if _, err := sm.InitAdminBootstrap("owner", "StrongPass123!"); err != nil {
+		t.Fatal(err)
+	}
+	owner, err := sm.AuthenticateUser("owner", "StrongPass123!")
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminUser, err := sm.CreateUser("file-admin", "AdminPass123!", auth.RoleAdmin, owner.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	viewerUser, err := sm.CreateUser("file-viewer", "ViewerPass123!", auth.RoleViewer, owner.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownerCookie := sessionCookieFor(t, sm, "owner", "StrongPass123!")
+	adminCookie := sessionCookieFor(t, sm, adminUser.Username, "AdminPass123!")
+	viewerCookie := sessionCookieFor(t, sm, viewerUser.Username, "ViewerPass123!")
+
+	svc, err := fileaccess.Open("", fileTokenUserLookup(sm), time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs, err := fileshare.Open(t.TempDir(), fileshare.Options{QuotaBytes: 1024 * 1024, DiskAvailable: func(string) (int64, error) { return 1 << 30, nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := (&Server{SessionManager: sm, FileAccess: svc, FileShare: fs}).Handler()
+
+	// 1. Viewer cannot create a file access token -> 403
+	reqViewerCreate := httptest.NewRequest(http.MethodPost, "/api/v1/file-access-tokens", strings.NewReader(`{"name":"viewer-tok","expires_in_days":30}`))
+	reqViewerCreate.AddCookie(viewerCookie)
+	wViewerCreate := httptest.NewRecorder()
+	h.ServeHTTP(wViewerCreate, reqViewerCreate)
+	if wViewerCreate.Code != http.StatusForbidden {
+		t.Fatalf("viewer create file-access-token=%d, want 403", wViewerCreate.Code)
+	}
+
+	// 2. Owner uploads a file
+	upOwner := uploadRequest(t, "/api/v1/files", "owner-only.txt", "secret")
+	upOwner.AddCookie(ownerCookie)
+	wUpOwner := httptest.NewRecorder()
+	h.ServeHTTP(wUpOwner, upOwner)
+	if wUpOwner.Code != http.StatusCreated {
+		t.Fatalf("owner upload=%d", wUpOwner.Code)
+	}
+	var ownerFile fileshare.FileRecord
+	_ = json.Unmarshal(wUpOwner.Body.Bytes(), &ownerFile)
+
+	// 3. Admin creates an agt_file_ token -> 201
+	reqAdminCreate := httptest.NewRequest(http.MethodPost, "/api/v1/file-access-tokens", strings.NewReader(`{"name":"admin-tok","expires_in_days":30}`))
+	reqAdminCreate.AddCookie(adminCookie)
+	wAdminCreate := httptest.NewRecorder()
+	h.ServeHTTP(wAdminCreate, reqAdminCreate)
+	if wAdminCreate.Code != http.StatusCreated {
+		t.Fatalf("admin create file-access-token=%d %s", wAdminCreate.Code, wAdminCreate.Body.String())
+	}
+	var created struct {
+		Token string `json:"token"`
+	}
+	_ = json.Unmarshal(wAdminCreate.Body.Bytes(), &created)
+
+	// 4. Admin's agt_file_ token can upload and link own file, but gets 403 linking Owner's file
+	upAdmin := uploadRequest(t, "/api/v1/files", "admin-own.txt", "data")
+	upAdmin.Header.Set("Authorization", "Bearer "+created.Token)
+	wUpAdmin := httptest.NewRecorder()
+	h.ServeHTTP(wUpAdmin, upAdmin)
+	if wUpAdmin.Code != http.StatusCreated {
+		t.Fatalf("admin token upload=%d %s", wUpAdmin.Code, wUpAdmin.Body.String())
+	}
+	var adminFile fileshare.FileRecord
+	_ = json.Unmarshal(wUpAdmin.Body.Bytes(), &adminFile)
+
+	reqLinkOwn := httptest.NewRequest(http.MethodPost, "/api/v1/files/"+adminFile.ID+"/links", strings.NewReader(`{"expires_in_seconds":3600}`))
+	reqLinkOwn.Header.Set("Authorization", "Bearer "+created.Token)
+	wLinkOwn := httptest.NewRecorder()
+	h.ServeHTTP(wLinkOwn, reqLinkOwn)
+	if wLinkOwn.Code != http.StatusCreated {
+		t.Fatalf("admin token link own=%d", wLinkOwn.Code)
+	}
+
+	reqLinkOwner := httptest.NewRequest(http.MethodPost, "/api/v1/files/"+ownerFile.ID+"/links", strings.NewReader(`{"expires_in_seconds":3600}`))
+	reqLinkOwner.Header.Set("Authorization", "Bearer "+created.Token)
+	wLinkOwner := httptest.NewRecorder()
+	h.ServeHTTP(wLinkOwner, reqLinkOwner)
+	if wLinkOwner.Code != http.StatusForbidden {
+		t.Fatalf("admin token link owner file=%d, want 403", wLinkOwner.Code)
+	}
+
+	// 5. Demoting Admin to Viewer immediately invalidates existing agt_file_ token (401)
+	if err := sm.UpdateUserRole(adminUser.ID, auth.RoleViewer); err != nil {
+		t.Fatal(err)
+	}
+	reqDemoted := httptest.NewRequest(http.MethodGet, "/api/v1/files", nil)
+	reqDemoted.Header.Set("Authorization", "Bearer "+created.Token)
+	wDemoted := httptest.NewRecorder()
+	h.ServeHTTP(wDemoted, reqDemoted)
+	if wDemoted.Code != http.StatusUnauthorized {
+		t.Fatalf("demoted viewer agt_file_ token=%d, want 401: %s", wDemoted.Code, wDemoted.Body.String())
+	}
+}

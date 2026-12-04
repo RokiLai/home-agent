@@ -42,9 +42,48 @@ func (s *Server) requireFileShare(w http.ResponseWriter) *fileshare.Service {
 	return s.FileShare
 }
 
+func (s *Server) authorizeFileWrite(w http.ResponseWriter, r *http.Request) bool {
+	_, role, ok := fileActor(r)
+	if ok && role == auth.RoleViewer {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
+		return false
+	}
+	return true
+}
+
+func (s *Server) authorizeFileManage(w http.ResponseWriter, r *http.Request, service *fileshare.Service, fileID string) bool {
+	userID, role, ok := fileActor(r)
+	if !ok || (role == "" && s.SessionManager == nil) {
+		return true
+	}
+	if role == auth.RoleViewer {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
+		return false
+	}
+	if role == auth.RoleOwner {
+		return true
+	}
+	record, err := service.GetRecord(fileID)
+	if err != nil {
+		if errors.Is(err, fileshare.ErrNotFound) {
+			return true
+		}
+		s.writeFileError(w, err)
+		return false
+	}
+	if record.UploadedBy != userID {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
+		return false
+	}
+	return true
+}
+
 func (s *Server) uploadFile(w http.ResponseWriter, r *http.Request) {
 	service := s.requireFileShare(w)
 	if service == nil {
+		return
+	}
+	if !s.authorizeFileWrite(w, r) {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, fileshare.DefaultQuotaBytes+fileUploadProtocolOverhead)
@@ -107,6 +146,9 @@ func (s *Server) deleteFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
+	if !s.authorizeFileManage(w, r, service, id) {
+		return
+	}
 	if err := service.Delete(id); err != nil {
 		s.writeFileError(w, err)
 		return
@@ -125,6 +167,10 @@ func (s *Server) createFileLink(w http.ResponseWriter, r *http.Request) {
 	if service == nil {
 		return
 	}
+	fileID := r.PathValue("id")
+	if !s.authorizeFileManage(w, r, service, fileID) {
+		return
+	}
 	var req struct {
 		ExpiresInSeconds int64 `json:"expires_in_seconds"`
 	}
@@ -133,7 +179,7 @@ func (s *Server) createFileLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	actorID := fileActorID(r)
-	link, token, err := service.CreateLinkWithCommitGuard(r.PathValue("id"), actorID, time.Duration(req.ExpiresInSeconds)*time.Second, s.fileCommitGuard(r))
+	link, token, err := service.CreateLinkWithCommitGuard(fileID, actorID, time.Duration(req.ExpiresInSeconds)*time.Second, s.fileCommitGuard(r))
 	if err != nil {
 		s.writeFileError(w, err)
 		return
@@ -152,7 +198,11 @@ func (s *Server) listFileLinks(w http.ResponseWriter, r *http.Request) {
 	if service == nil {
 		return
 	}
-	links, err := service.ListLinks(r.PathValue("id"))
+	fileID := r.PathValue("id")
+	if !s.authorizeFileManage(w, r, service, fileID) {
+		return
+	}
+	links, err := service.ListLinks(fileID)
 	if err != nil {
 		s.writeFileError(w, err)
 		return
@@ -165,7 +215,11 @@ func (s *Server) revokeFileLink(w http.ResponseWriter, r *http.Request) {
 	if service == nil {
 		return
 	}
-	if err := service.RevokeLink(r.PathValue("id"), r.PathValue("link_id")); err != nil {
+	fileID := r.PathValue("id")
+	if !s.authorizeFileManage(w, r, service, fileID) {
+		return
+	}
+	if err := service.RevokeLink(fileID, r.PathValue("link_id")); err != nil {
 		s.writeFileError(w, err)
 		return
 	}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"time"
 
 	"homeagent/internal/auth"
 	"homeagent/internal/device"
@@ -61,6 +62,25 @@ func (s *Server) claimDevice(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// Scrub caller-supplied ownership and server-managed fields regardless of persistence backend.
+	d.OwnerUserID = ""
+	d.GitHubSyncEnabled = false
+	d.GitHubStatus = ""
+	d.GitHubKeyID = 0
+	d.GitHubFingerprint = ""
+	d.GitHubUpdatedAt = time.Time{}
+	d.SyncStatus = ""
+	d.AppliedVersion = 0
+	d.AppliedHash = ""
+	d.SyncError = ""
+	d.SyncUpdatedAt = time.Time{}
+	d.UpgradeTransactionID = ""
+	d.UpgradeFenceRevision = 0
+	d.UpgradeReleaseSequence = 0
+	d.ConfirmedManifestDigest = ""
+	d.RunningBundleDigest = ""
+	d.UpgradeSecurityMode = ""
+
 	// 确保 device_id 由服务端统一生成
 	d.ID = device.GenerateRandomID()
 
@@ -85,6 +105,12 @@ func (s *Server) claimDevice(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.ControlPlane != nil {
 		saved, claimErr := s.ControlPlane.ClaimDevice(r.Context(), rawClaimToken, rawDeviceToken, d)
+		if errors.Is(claimErr, auth.ErrClaimTokenNotFound) && s.Token != "" && auth.SecureCompareHash(auth.HashToken(s.Token), auth.HashToken(rawClaimToken)) {
+			if s.Log != nil {
+				s.Log.Info("legacy_join_token_used_for_claim_migration", "remote", r.RemoteAddr)
+			}
+			saved, claimErr = s.ControlPlane.ClaimDeviceWithLegacyToken(r.Context(), "", rawDeviceToken, d)
+		}
 		if claimErr != nil {
 			if errors.Is(claimErr, auth.ErrClaimTokenNotFound) {
 				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized", "message": "Invalid, expired, or exhausted claim token"})

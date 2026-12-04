@@ -1146,3 +1146,18 @@ func TestSendNetworkReportFailsSafeWhenStoreFails(t *testing.T) {
 		t.Fatalf("HTTP request must not be sent when store fails to allocate, requests=%d", requests)
 	}
 }
+
+func TestJoinCommandRetiredWithMigrationGuidance(t *testing.T) {
+	for _, args := range [][]string{nil, {"--server", "https://example.com", "--token", "legacy"}} {
+		err := join(args)
+		if err == nil {
+			t.Fatalf("join(%v) expected error, got nil", args)
+		}
+		msg := err.Error()
+		for _, want := range []string{"retired", "homeagent-agent claim", "/api/v1/devices/claim"} {
+			if !strings.Contains(msg, want) {
+				t.Fatalf("join(%v) error %q missing %q", args, msg, want)
+			}
+		}
+	}
+}

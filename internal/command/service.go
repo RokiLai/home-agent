@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"sync"
 	"time"
 )
 
@@ -15,8 +16,10 @@ type realClock struct{}
 func (realClock) Now() time.Time { return time.Now().UTC() }
 
 type Service struct {
-	repo  Repository
-	clock Clock
+	repo      Repository
+	clock     Clock
+	mu        sync.RWMutex
+	onExpired func(Command)
 }
 
 func NewService(repo Repository, clock Clock) *Service {
@@ -24,6 +27,13 @@ func NewService(repo Repository, clock Clock) *Service {
 		clock = realClock{}
 	}
 	return &Service{repo: repo, clock: clock}
+}
+
+// SetOnExpired registers a callback invoked after a command is transitioned to StatusTimedOut.
+func (s *Service) SetOnExpired(fn func(Command)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onExpired = fn
 }
 func (s *Service) Create(req CreateRequest) (Command, bool, error) { return s.repo.CreateOrGet(req) }
 func (s *Service) Get(id ID) (Command, error)                      { return s.repo.Get(id) }
@@ -164,11 +174,18 @@ func (s *Service) Expire(limit int) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	s.mu.RLock()
+	onExpired := s.onExpired
+	s.mu.RUnlock()
 	n := 0
 	for _, c := range items {
-		if _, err = s.repo.Transition(c.ID, c.Revision, Transition{Status: StatusTimedOut, ErrorCode: "command_timeout", ErrorMessage: "command deadline exceeded", At: s.clock.Now()}); err == nil {
+		expired, err := s.repo.Transition(c.ID, c.Revision, Transition{Status: StatusTimedOut, ErrorCode: "command_timeout", ErrorMessage: "command deadline exceeded", At: s.clock.Now()})
+		if err == nil {
 			n++
-		} else if !errors.Is(err, ErrConflict) {
+			if onExpired != nil {
+				onExpired(expired)
+			}
+		} else if !errors.Is(err, ErrConflict) && !errors.Is(err, ErrInvalidTransition) {
 			return n, err
 		}
 	}

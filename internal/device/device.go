@@ -137,12 +137,34 @@ func GenerateID(hostname, machineID string) string {
 	return fmt.Sprintf("%s-%x", host, sum[:4])
 }
 
+// ValidateSSHUser 校验 SSH 登录用户名格式，防止空白、控制字符、机器账户及 OpenSSH 参数注入。
+func ValidateSSHUser(user string) error {
+	if user == "" || user != strings.TrimSpace(user) || len(user) > 128 {
+		return fmt.Errorf("invalid ssh_user")
+	}
+	if strings.HasPrefix(user, "-") || strings.HasPrefix(user, `\`) || strings.HasSuffix(user, `\`) || strings.Contains(user, `\\`) {
+		return fmt.Errorf("invalid ssh_user")
+	}
+	for i, r := range user {
+		if i == 0 {
+			if !((r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '_') {
+				return fmt.Errorf("invalid ssh_user")
+			}
+			continue
+		}
+		if !((r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '_' || r == '.' || r == '-' || r == '\\') {
+			return fmt.Errorf("invalid ssh_user")
+		}
+	}
+	return nil
+}
+
 // Validate 校验设备数据完整性，包括必填 ID、主机名、有效 SSH 端口、支持的公钥格式（ed25519/rsa/ecdsa）及 MAC 地址合法性。
 func Validate(d Device) error {
 	if strings.TrimSpace(d.ID) == "" || strings.TrimSpace(d.Hostname) == "" {
 		return fmt.Errorf("id and hostname are required")
 	}
-	if strings.TrimSpace(d.SSHUser) == "" || d.SSHPort < 1 || d.SSHPort > 65535 {
+	if err := ValidateSSHUser(d.SSHUser); err != nil || d.SSHPort < 1 || d.SSHPort > 65535 {
 		return fmt.Errorf("valid ssh_user and ssh_port are required")
 	}
 	fields := strings.Fields(d.PublicKey)

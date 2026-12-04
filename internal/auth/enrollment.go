@@ -209,7 +209,7 @@ func (em *EnrollmentManager) RevokeToken(id string) error {
 	defer em.mu.Unlock()
 
 	for hash, t := range em.tokens {
-		if t.ID == id || strings.HasPrefix(t.ID, id) {
+		if t.ID == id {
 			delete(em.tokens, hash)
 		}
 	}

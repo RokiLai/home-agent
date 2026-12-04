@@ -51,3 +51,23 @@ test('file settings are editable only for owner and preserve revision', async ()
   assert.equal(input.disabled, false);
   assert.equal(button.disabled, false);
 });
+
+test('file action buttons keep untrusted filenames out of inline onclick JS strings', async () => {
+  const nodes = new Map();
+  const node = id => ({ id, innerHTML: '', innerText: '', style: {}, classList: { add() {}, remove() {}, toggle() {} }, setAttribute() {}, removeAttribute() {} });
+  for (const id of ['filesTableBody', 'fileUsageText', 'fileUsageBar', 'fileEmptyState', 'fileLoadError']) nodes.set(id, node(id));
+  globalThis.document = { getElementById(id) { return nodes.get(id) || null; } };
+  const { renderFileList } = await import('../static/js/files.js');
+  renderFileList({
+    files: [{ id: "file_'1", name: "a');alert(1);//.txt", size: 128, created_at: '2026-09-15T10:00:00Z', expires_at: '2026-09-22T10:00:00Z' }],
+    quota_bytes: 20 * 1024 ** 3,
+    used_bytes: 128,
+    reserved_bytes: 0
+  });
+  const html = nodes.get('filesTableBody').innerHTML;
+  assert.match(html, /data-file-id="file_&#039;1"/);
+  assert.match(html, /data-file-name="a&#039;\);alert\(1\);\/\/\.txt"/);
+  assert.match(html, /onclick="window\.openFileLinks\(this\.dataset\.fileId, this\.dataset\.fileName\)"/);
+  assert.match(html, /onclick="window\.deleteFile\(this\.dataset\.fileId, this\.dataset\.fileName\)"/);
+  assert.doesNotMatch(html, /onclick="[^"]*alert\(1\)/);
+});

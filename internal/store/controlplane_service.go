@@ -76,7 +76,7 @@ func (service *ControlPlaneService) ListClaimTokens(ctx context.Context) ([]*aut
 func (service *ControlPlaneService) RevokeClaimToken(ctx context.Context, id string) error {
 	_, err := service.update(ctx, func(snapshot *ControlPlaneSnapshot) error {
 		for hash, token := range snapshot.ClaimTokens {
-			if token.ID == id || strings.HasPrefix(token.ID, id) {
+			if token.ID == id {
 				delete(snapshot.ClaimTokens, hash)
 			}
 		}
@@ -85,6 +85,44 @@ func (service *ControlPlaneService) RevokeClaimToken(ctx context.Context, id str
 	return err
 }
 
+func (service *ControlPlaneService) claimDeviceInSnapshot(snapshot *ControlPlaneSnapshot, ownerUserID string, candidate device.Device) (device.Device, error) {
+	candidate.OwnerUserID = ownerUserID
+	if err := device.Validate(candidate); err != nil {
+		return device.Device{}, err
+	}
+	now := time.Now().UTC()
+	if candidate.HardwareIdentity != nil {
+		for _, existing := range snapshot.Devices {
+			if existing.HardwareIdentity == nil || existing.HardwareIdentity.Fingerprint != candidate.HardwareIdentity.Fingerprint {
+				continue
+			}
+			if existing.OwnerUserID != ownerUserID {
+				return device.Device{}, ErrHardwareOwnerMismatch
+			}
+			if existing.LastSeenAt.IsZero() || now.Sub(existing.LastSeenAt) <= service.offlineAfter {
+				return device.Device{}, ErrHardwareDeviceOnline
+			}
+			candidate.ID = existing.ID
+			candidate.CreatedAt = existing.CreatedAt
+			candidate.Alias = existing.Alias
+			candidate.GitHubSyncEnabled = existing.GitHubSyncEnabled
+			candidate.SSHPortOverride = existing.SSHPortOverride
+			break
+		}
+	}
+	if err := device.NormalizeSSHPorts(&candidate); err != nil {
+		return device.Device{}, err
+	}
+	if candidate.CreatedAt.IsZero() {
+		candidate.CreatedAt = now
+	}
+	candidate.UpdatedAt, candidate.LastSeenAt = now, now
+	copy := candidate
+	snapshot.Devices[candidate.ID] = &copy
+	return copy, nil
+}
+
+// ClaimDevice validates a one-time or multi-use claim token and persists the claimed device atomically.
 func (service *ControlPlaneService) ClaimDevice(ctx context.Context, rawClaimToken, rawDeviceToken string, candidate device.Device) (device.Device, error) {
 	tokenHash := auth.HashToken(rawClaimToken)
 	candidate.DeviceTokenHash = auth.HashToken(rawDeviceToken)
@@ -96,44 +134,32 @@ func (service *ControlPlaneService) ClaimDevice(ctx context.Context, rawClaimTok
 		if token == nil || token.RemainingUses <= 0 || time.Now().UTC().After(token.ExpiresAt) {
 			return auth.ErrClaimTokenNotFound
 		}
-		candidate.OwnerUserID = token.OwnerUserID
-		if err := device.Validate(candidate); err != nil {
+		committed, err := service.claimDeviceInSnapshot(snapshot, token.OwnerUserID, candidate)
+		if err != nil {
 			return err
 		}
-		now := time.Now().UTC()
-		if candidate.HardwareIdentity != nil {
-			for _, existing := range snapshot.Devices {
-				if existing.HardwareIdentity == nil || existing.HardwareIdentity.Fingerprint != candidate.HardwareIdentity.Fingerprint {
-					continue
-				}
-				if existing.OwnerUserID != token.OwnerUserID {
-					return ErrHardwareOwnerMismatch
-				}
-				if existing.LastSeenAt.IsZero() || now.Sub(existing.LastSeenAt) <= service.offlineAfter {
-					return ErrHardwareDeviceOnline
-				}
-				candidate.ID = existing.ID
-				candidate.CreatedAt = existing.CreatedAt
-				candidate.Alias = existing.Alias
-				candidate.GitHubSyncEnabled = existing.GitHubSyncEnabled
-				candidate.SSHPortOverride = existing.SSHPortOverride
-				break
-			}
-		}
-		if err := device.NormalizeSSHPorts(&candidate); err != nil {
-			return err
-		}
-		if candidate.CreatedAt.IsZero() {
-			candidate.CreatedAt = now
-		}
-		candidate.UpdatedAt, candidate.LastSeenAt = now, now
-		copy := candidate
-		snapshot.Devices[candidate.ID] = &copy
 		token.RemainingUses--
 		if token.RemainingUses == 0 {
 			delete(snapshot.ClaimTokens, tokenHash)
 		}
-		saved = copy
+		saved = committed
+		return nil
+	})
+	return saved, err
+}
+
+// ClaimDeviceWithLegacyToken migrates a device using the legacy bootstrap bearer token without consuming claim tokens.
+func (service *ControlPlaneService) ClaimDeviceWithLegacyToken(ctx context.Context, ownerUserID, rawDeviceToken string, candidate device.Device) (device.Device, error) {
+	candidate.DeviceTokenHash = auth.HashToken(rawDeviceToken)
+	candidate.SSHPortReported = candidate.SSHPort
+	candidate.SSHPortOverride = 0
+	var saved device.Device
+	_, err := service.update(ctx, func(snapshot *ControlPlaneSnapshot) error {
+		committed, err := service.claimDeviceInSnapshot(snapshot, ownerUserID, candidate)
+		if err != nil {
+			return err
+		}
+		saved = committed
 		return nil
 	})
 	return saved, err
@@ -294,7 +320,7 @@ func (service *ControlPlaneService) QueueReconcileTask(ctx context.Context, bind
 			return errors.New("domain binding is not enabled")
 		}
 		for taskID, task := range snapshot.Tasks {
-			if task.BindingID == bindingID && (task.Status == "pending" || task.Status == "syncing") {
+			if task.BindingID == bindingID && (task.Status == "pending" || task.Status == "syncing" || task.Status == "failed") {
 				existingDesired := task.DesiredContent
 				if existingDesired == "" {
 					existingDesired = task.DesiredIPv6
@@ -346,19 +372,32 @@ func (service *ControlPlaneService) UpdateDomainBindingProviderObservation(ctx c
 				binding.ProviderTarget = providerContent
 				if binding.ProviderRecordType == "AAAA" {
 					binding.ProviderIPv6 = providerContent
+				} else {
+					binding.ProviderIPv6 = ""
 				}
 				if binding.ConfigState == "observing" {
 					if ttl > 0 && binding.TTL == 0 {
 						binding.TTL = ttl
 					}
 				}
+			} else {
+				binding.ProviderRecordID = ""
+				binding.ProviderRecordType = ""
+				binding.ProviderTarget = ""
+				binding.ProviderIPv6 = ""
 			}
 		} else {
-			binding.ProviderRecordID, binding.ProviderIPv6, binding.TTL, binding.Proxied = providerRecordID, providerContent, ttl, proxied
-			if providerRecordType != "" {
-				binding.ProviderRecordType = normalizedBindingRecordType(providerRecordType)
-			} else if providerRecordID != "" {
-				binding.ProviderRecordType = "AAAA"
+			if providerRecordID == "" {
+				binding.ProviderRecordID = ""
+				binding.ProviderRecordType = ""
+				binding.ProviderIPv6 = ""
+			} else {
+				binding.ProviderRecordID, binding.ProviderIPv6, binding.TTL, binding.Proxied = providerRecordID, providerContent, ttl, proxied
+				if providerRecordType != "" {
+					binding.ProviderRecordType = normalizedBindingRecordType(providerRecordType)
+				} else {
+					binding.ProviderRecordType = "AAAA"
+				}
 			}
 		}
 		binding.RuntimeState, binding.LastError, binding.UpdatedAt = runtimeState, lastError, updatedAt
@@ -378,6 +417,9 @@ func (service *ControlPlaneService) MarkReconcileTaskSyncing(ctx context.Context
 		binding := snapshot.Bindings[task.BindingID]
 		if binding == nil || binding.Revision != task.BindingRevision || binding.ConfigState != "enabled" {
 			delete(snapshot.Tasks, taskID)
+			return ErrRevisionConflict
+		}
+		if task.Status != "pending" {
 			return ErrRevisionConflict
 		}
 		task.Status = "syncing"
@@ -447,6 +489,7 @@ func (service *ControlPlaneService) CompleteReconcileTask(ctx context.Context, t
 func (service *ControlPlaneService) RecoverReconcileTasks(ctx context.Context) ([]ReconcileTask, error) {
 	result := []ReconcileTask{}
 	_, err := service.update(ctx, func(snapshot *ControlPlaneSnapshot) error {
+		result = result[:0]
 		for taskID, task := range snapshot.Tasks {
 			binding := snapshot.Bindings[task.BindingID]
 			if binding == nil || binding.ConfigState != "enabled" || binding.Revision != task.BindingRevision {

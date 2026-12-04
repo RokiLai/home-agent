@@ -50,7 +50,7 @@ func (coordinator *Coordinator) RunOnce(ctx context.Context) error {
 				AllowAnyManagedType: recordType == RecordTypeCNAME,
 			})
 			if observeErr != nil {
-				_, _ = coordinator.service.RecordObservation(ctx, binding, RecordObservation{}, RuntimeFailed, safeError(observeErr))
+				_, _ = coordinator.service.RecordObservation(ctx, binding, observationFromBinding(binding), RuntimeFailed, safeError(observeErr))
 				continue
 			}
 			_, _ = coordinator.service.RecordObservation(ctx, binding, observation, RuntimeWaitingReport, "")
@@ -166,7 +166,7 @@ func (coordinator *Coordinator) process(ctx context.Context, task store.Reconcil
 	observation, reconcileErr := NewReconciler(coordinator.provider).Reconcile(ctx, *binding)
 	coordinator.storeMu.Lock()
 	defer coordinator.storeMu.Unlock()
-	if reconcileErr != nil && observation.RecordID != "" {
+	if reconcileErr != nil && (observation.RecordID != "" || observation.RecordDeleted) {
 		if _, err := coordinator.service.RecordObservation(ctx, *binding, observation, RuntimeFailed, safeError(reconcileErr)); err != nil {
 			return err
 		}

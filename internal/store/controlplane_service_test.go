@@ -292,3 +292,182 @@ func TestSSHPortClaimRecoveryPreservesManualSetting(t *testing.T) {
 		t.Fatalf("state: %+v %v", devices, err)
 	}
 }
+
+func TestRevokeClaimTokenExactMatchOnly(t *testing.T) {
+	repo := newMemoryControlPlaneRepository()
+	service := NewControlPlaneService(repo)
+
+	_, tokA, err := service.CreateClaimToken(context.Background(), time.Minute, 1, "a", "owner", "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, tokB, err := service.CreateClaimToken(context.Background(), time.Minute, 1, "b", "admin", "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Prefix "claim_" must NOT delete any tokens
+	if err := service.RevokeClaimToken(context.Background(), "claim_"); err != nil {
+		t.Fatal(err)
+	}
+	tokens, err := service.ListClaimTokens(context.Background())
+	if err != nil || len(tokens) != 2 {
+		t.Fatalf("wildcard prefix revoke should leave both tokens intact, got %d (%+v), err=%v", len(tokens), tokens, err)
+	}
+
+	// Exact ID revokes only the matching token
+	if err := service.RevokeClaimToken(context.Background(), tokA.ID); err != nil {
+		t.Fatal(err)
+	}
+	tokens, err = service.ListClaimTokens(context.Background())
+	if err != nil || len(tokens) != 1 || tokens[0].ID != tokB.ID {
+		t.Fatalf("expected only %s to remain after exact revoke of %s, got %+v (err=%v)", tokB.ID, tokA.ID, tokens, err)
+	}
+}
+
+type conflictOnceControlPlaneRepo struct {
+	*memoryControlPlaneRepository
+	conflictsRemaining int
+}
+
+func (r *conflictOnceControlPlaneRepo) Commit(ctx context.Context, expected uint64, next *ControlPlaneSnapshot) (*ControlPlaneSnapshot, error) {
+	if r.conflictsRemaining > 0 {
+		r.conflictsRemaining--
+		return nil, ErrRevisionConflict
+	}
+	return r.memoryControlPlaneRepository.Commit(ctx, expected, next)
+}
+
+func TestReconcileTaskDedupFailedSingleFlightAndRecoverReset(t *testing.T) {
+	baseRepo := newMemoryControlPlaneRepository()
+	repo := &conflictOnceControlPlaneRepo{memoryControlPlaneRepository: baseRepo}
+	service := NewControlPlaneService(repo)
+	now := time.Now().UTC().Add(-10 * time.Second)
+
+	binding, _, err := service.CreateDomainBinding(context.Background(), 0, DomainBinding{
+		BindingID:    "b-1",
+		SourceType:   "server",
+		SourceID:     "server",
+		FQDN:         "ddns.rokilai.online",
+		ConfigState:  "enabled",
+		RuntimeState: "waiting_report",
+		Revision:     1,
+		UpdatedAt:    now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	task, err := service.QueueReconcileTask(context.Background(), binding.BindingID, binding.Revision, "2001:db8::1", now)
+	if err != nil || task.Status != "pending" {
+		t.Fatalf("QueueReconcileTask = %+v err=%v", task, err)
+	}
+
+	// 1. Single-flight claim: first succeeds, second returns ErrRevisionConflict without deleting task.
+	if syncing, err := service.MarkReconcileTaskSyncing(context.Background(), task.TaskID); err != nil || syncing.Status != "syncing" {
+		t.Fatalf("first MarkReconcileTaskSyncing = %+v err=%v", syncing, err)
+	}
+	if _, err := service.MarkReconcileTaskSyncing(context.Background(), task.TaskID); !errors.Is(err, ErrRevisionConflict) {
+		t.Fatalf("second MarkReconcileTaskSyncing err=%v, want ErrRevisionConflict", err)
+	}
+	snap, err := baseRepo.Load(context.Background())
+	if err != nil || snap.Tasks[task.TaskID] == nil || snap.Tasks[task.TaskID].Status != "syncing" {
+		t.Fatalf("second MarkReconcileTaskSyncing must preserve syncing task, got %+v err=%v", snap.Tasks[task.TaskID], err)
+	}
+
+	// 2. Non-retryable failure -> Status="failed"; same revision+desired dedups without resetting to pending.
+	if err := service.CompleteReconcileTask(context.Background(), task.TaskID, "", "", 0, false, "permission", "forbidden", false, now.Add(time.Second)); err != nil {
+		t.Fatalf("CompleteReconcileTask failed: %v", err)
+	}
+	deduped, err := service.QueueReconcileTask(context.Background(), binding.BindingID, binding.Revision, "2001:db8::1", now.Add(2*time.Second))
+	if err != nil || deduped.Status != "failed" {
+		t.Fatalf("QueueReconcileTask on failed task = %+v err=%v, want status=failed", deduped, err)
+	}
+	if due, err := service.RecoverReconcileTasks(context.Background()); err != nil || len(due) != 0 {
+		t.Fatalf("failed task must not be recovered: due=%+v err=%v", due, err)
+	}
+
+	// Changing desired IPv6 replaces failed task with a fresh pending task.
+	task2, err := service.QueueReconcileTask(context.Background(), binding.BindingID, binding.Revision, "2001:db8::2", now.Add(3*time.Second))
+	if err != nil || task2.Status != "pending" {
+		t.Fatalf("new desired QueueReconcileTask = %+v err=%v", task2, err)
+	}
+
+	// 3. Optimistic retry during RecoverReconcileTasks must reset result slice and return no duplicates.
+	repo.conflictsRemaining = 1
+	recovered, err := service.RecoverReconcileTasks(context.Background())
+	if err != nil {
+		t.Fatalf("RecoverReconcileTasks failed after conflict retry: %v", err)
+	}
+	if len(recovered) != 1 || recovered[0].TaskID != task2.TaskID {
+		t.Fatalf("expected exactly 1 recovered task after retry, got %+v", recovered)
+	}
+}
+
+func TestClaimDeviceWithLegacyTokenPersistsAndEnforcesHardwareConflict(t *testing.T) {
+	repo := newMemoryControlPlaneRepository()
+	service := NewControlPlaneService(repo)
+
+	_, tok, err := service.CreateClaimToken(context.Background(), time.Minute, 1, "keep", "owner", "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	fingerprint := &device.HardwareFingerprint{
+		Version:     1,
+		Source:      "machine_id",
+		Fingerprint: "hw-fp-owner-a",
+	}
+	existing := device.Device{
+		ID:               "dev-owner-a",
+		OwnerUserID:      "owner-a",
+		Hostname:         "existing-a",
+		OS:               "linux",
+		Arch:             "amd64",
+		SSHUser:          "root",
+		SSHPort:          22,
+		PublicKey:        "ssh-ed25519 AAAA",
+		LastSeenAt:       time.Now().Add(-time.Hour),
+		HardwareIdentity: fingerprint,
+	}
+	if err := service.ImportLegacy(context.Background(), []device.Device{existing}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// Conflicting owner with matching hardware fingerprint must fail with ErrHardwareOwnerMismatch without modifying tokens.
+	conflictCandidate := device.Device{
+		ID:               "dev-conflict",
+		Hostname:         "conflict",
+		OS:               "linux",
+		Arch:             "amd64",
+		SSHUser:          "root",
+		SSHPort:          22,
+		PublicKey:        "ssh-ed25519 AAAA",
+		HardwareIdentity: fingerprint,
+	}
+	if _, err := service.ClaimDeviceWithLegacyToken(context.Background(), "", "tok-conflict", conflictCandidate); !errors.Is(err, ErrHardwareOwnerMismatch) {
+		t.Fatalf("expected ErrHardwareOwnerMismatch, got %v", err)
+	}
+
+	// Non-conflicting legacy claim persists device without consuming existing ClaimTokens.
+	candidate := device.Device{
+		ID:        "dev-legacy-migrated",
+		Hostname:  "legacy-node",
+		OS:        "linux",
+		Arch:      "amd64",
+		SSHUser:   "ubuntu",
+		SSHPort:   22,
+		PublicKey: "ssh-ed25519 AAAA",
+	}
+	saved, err := service.ClaimDeviceWithLegacyToken(context.Background(), "", "dev_legacy_secret", candidate)
+	if err != nil {
+		t.Fatalf("ClaimDeviceWithLegacyToken failed: %v", err)
+	}
+	if saved.ID != "dev-legacy-migrated" || saved.DeviceTokenHash != auth.HashToken("dev_legacy_secret") {
+		t.Fatalf("unexpected saved legacy device: %+v", saved)
+	}
+	tokens, err := service.ListClaimTokens(context.Background())
+	if err != nil || len(tokens) != 1 || tokens[0].ID != tok.ID || tokens[0].RemainingUses != 1 {
+		t.Fatalf("legacy claim must not consume claim tokens: %+v err=%v", tokens, err)
+	}
+}

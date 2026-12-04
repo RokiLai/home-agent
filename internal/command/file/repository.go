@@ -65,13 +65,18 @@ func (r *Repository) CreateOrGet(req command.CreateRequest) (command.Command, bo
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	requestDigest := digest(req.Request)
-	for _, c := range r.commands {
-		if req.IdempotencyKey != "" && idem(c) == req.RequestedBy.Type+"\x00"+req.RequestedBy.ID+"\x00"+req.DeviceID+"\x00"+string(req.Kind)+"\x00"+req.IdempotencyKey {
-			if c.RequestDigest != requestDigest {
-				return command.Command{}, false, command.ErrIdempotencyConflict
+	if req.IdempotencyKey != "" {
+		wantIdem := req.RequestedBy.Type + "\x00" + req.RequestedBy.ID + "\x00" + req.DeviceID + "\x00" + string(req.Kind) + "\x00" + req.IdempotencyKey
+		for _, c := range r.commands {
+			if idem(c) == wantIdem {
+				if c.RequestDigest != requestDigest {
+					return command.Command{}, false, command.ErrIdempotencyConflict
+				}
+				return c, false, nil
 			}
-			return c, false, nil
 		}
+	}
+	for _, c := range r.commands {
 		if c.DeviceID == req.DeviceID && c.Kind == req.Kind && !c.Terminal() {
 			return command.Command{}, false, command.ErrCommandInProgress
 		}
@@ -149,6 +154,10 @@ func (r *Repository) Transition(id command.ID, rev uint64, t command.Transition)
 	c.ErrorCode = t.ErrorCode
 	c.ErrorMessage = t.ErrorMessage
 	c.AttemptID = t.AttemptID
+	if t.Status == command.StatusQueued {
+		c.AcceptDeadline = nil
+		c.AttemptID = ""
+	}
 	if t.Status == command.StatusDispatching {
 		d := now.Add(c.TimeoutPolicy.Accept)
 		c.AcceptDeadline = &d
@@ -237,7 +246,7 @@ func (r *Repository) ListExpired(now time.Time, limit int) ([]command.Command, e
 	defer r.mu.Unlock()
 	var out []command.Command
 	for _, c := range r.commands {
-		if c.Terminal() {
+		if c.Terminal() || c.Status == command.StatusQueued {
 			continue
 		}
 		d := c.AcceptDeadline

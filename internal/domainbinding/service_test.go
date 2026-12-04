@@ -251,3 +251,44 @@ func TestCreateRechecksProviderAndPersistsObservedRecordIdentity(t *testing.T) {
 		t.Fatalf("binding=%+v", binding)
 	}
 }
+
+func TestEnableDisabledBindingClearsDeletedProviderRecordID(t *testing.T) {
+	service, _ := newTestService(t)
+	provider := &mutableRecordProvider{exists: true}
+	service.AttachProvider(provider)
+
+	binding, err := service.Create(context.Background(), CreateCommand{
+		SourceType:       SourceServer,
+		SourceID:         LocalServerSourceID,
+		FQDN:             "deleted-while-disabled.rokilai.online",
+		ExpectedRevision: 0,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if binding.ProviderRecordID != "record-1" || binding.TTL != 300 {
+		t.Fatalf("unexpected initial observing binding: %+v", binding)
+	}
+
+	disabled, err := service.Disable(context.Background(), binding.BindingID, binding.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate external deletion in DNS provider before re-enabling.
+	provider.exists = false
+	enabled, err := service.Enable(context.Background(), EnableCommand{
+		BindingID:                  disabled.BindingID,
+		ExpectedRevision:           disabled.Revision,
+		PublisherDisabledConfirmed: true,
+	})
+	if err != nil {
+		t.Fatalf("Enable after external delete failed: %v", err)
+	}
+	if enabled.ConfigState != ConfigEnabled || enabled.ProviderRecordID != "" || enabled.ProviderIPv6 != "" {
+		t.Fatalf("stale provider ID must be cleared when record missing on re-enable: %+v", enabled)
+	}
+	if enabled.TTL != 300 {
+		t.Fatalf("configured TTL must be preserved on re-enable after delete, got TTL=%d", enabled.TTL)
+	}
+}

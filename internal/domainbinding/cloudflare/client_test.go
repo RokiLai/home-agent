@@ -296,3 +296,121 @@ func TestClientDefaultVerificationDelayAndProxiedSkipsAuthoritativeLookup(t *tes
 		t.Fatalf("unexpected proxied result=%+v", result)
 	}
 }
+
+func TestClientApplyReplaceDeleteThenPostFailureMarksRecordDeleted(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/zones/zone":
+			w.Write(fixture(t, "zone-success.json"))
+		case r.Method == http.MethodGet && r.URL.Path == "/zones/zone/dns_records":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"success": true,
+				"result": []map[string]any{{
+					"id":      "old-aaaa-1",
+					"type":    "AAAA",
+					"name":    "swap.rokilai.online",
+					"content": "2001:db8::1",
+					"ttl":     120,
+					"proxied": false,
+				}},
+			})
+		case r.Method == http.MethodDelete && r.URL.Path == "/zones/zone/dns_records/old-aaaa-1":
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "result": map[string]any{"id": "old-aaaa-1"}})
+		case r.Method == http.MethodPost && r.URL.Path == "/zones/zone/dns_records":
+			w.WriteHeader(http.StatusBadGateway)
+			w.Write(fixture(t, "error-rate-limit.json"))
+		default:
+			t.Fatalf("unexpected %s %s", r.Method, r.URL.Path)
+		}
+	}))
+	defer server.Close()
+
+	client, err := New(Config{
+		APIToken:          "token",
+		ZoneID:            "zone",
+		ManagedSuffix:     "rokilai.online",
+		BaseURL:           server.URL,
+		HTTPClient:        server.Client(),
+		DNSVerifier:       fakeDNSVerifier{addresses: []string{"rokilai.online"}},
+		VerificationDelay: time.Nanosecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	obs, applyErr := client.Apply(context.Background(), domainbinding.ApplyRequest{
+		FQDN:                "swap.rokilai.online",
+		RecordType:          domainbinding.RecordTypeCNAME,
+		ProviderRecordID:    "old-aaaa-1",
+		DesiredContent:      "target.rokilai.online",
+		TTL:                 120,
+		ReplaceExistingType: true,
+	})
+	if applyErr == nil {
+		t.Fatal("expected POST failure error")
+	}
+	if !obs.RecordDeleted || obs.RecordID != "" {
+		t.Fatalf("expected RecordDeleted=true and empty RecordID after delete+POST failure, got %+v", obs)
+	}
+}
+
+func TestClientApplyPostThenGetRereadFailurePreservesAppliedRecordID(t *testing.T) {
+	createdRecord := `{"success":true,"errors":[],"messages":[],"result":{"id":"new-rec-1","name":"host.rokilai.online","type":"AAAA","content":"2001:db8::2","proxied":false,"ttl":120}}`
+	mismatchedReread := `{"success":true,"errors":[],"messages":[],"result":{"id":"new-rec-1","name":"host.rokilai.online","type":"AAAA","content":"2001:db8::99","proxied":false,"ttl":120}}`
+
+	for _, tc := range []struct {
+		name     string
+		mismatch bool
+		wantErr  bool
+	}{
+		{"reread_http_error", false, true},
+		{"reread_mismatch", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.Method == http.MethodGet && r.URL.Path == "/zones/zone":
+					w.Write(fixture(t, "zone-success.json"))
+				case r.Method == http.MethodGet && r.URL.Path == "/zones/zone/dns_records":
+					w.Write(fixture(t, "records-empty-success.json"))
+				case r.Method == http.MethodPost && r.URL.Path == "/zones/zone/dns_records":
+					w.Write([]byte(createdRecord))
+				case r.Method == http.MethodGet && r.URL.Path == "/zones/zone/dns_records/new-rec-1":
+					if tc.mismatch {
+						w.Write([]byte(mismatchedReread))
+						return
+					}
+					w.WriteHeader(http.StatusBadGateway)
+					w.Write(fixture(t, "error-rate-limit.json"))
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+
+			client, err := New(Config{
+				APIToken:          "token",
+				ZoneID:            "zone",
+				ManagedSuffix:     "rokilai.online",
+				BaseURL:           server.URL,
+				HTTPClient:        server.Client(),
+				DNSVerifier:       fakeDNSVerifier{addresses: []string{"2001:db8::2"}},
+				VerificationDelay: time.Nanosecond,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			obs, applyErr := client.Apply(context.Background(), domainbinding.ApplyRequest{
+				FQDN:        "host.rokilai.online",
+				DesiredIPv6: "2001:db8::2",
+				TTL:         120,
+			})
+			if (applyErr != nil) != tc.wantErr {
+				t.Fatalf("applyErr=%v, wantErr=%v", applyErr, tc.wantErr)
+			}
+			if obs.RecordID != "new-rec-1" {
+				t.Fatalf("expected created RecordID new-rec-1 to be preserved on %s failure, got %+v", tc.name, obs)
+			}
+		})
+	}
+}

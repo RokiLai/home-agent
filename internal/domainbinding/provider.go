@@ -35,14 +35,15 @@ func (request ApplyRequest) EffectiveContent() string {
 }
 
 type RecordObservation struct {
-	Exists     bool       `json:"exists"`
-	RecordID   string     `json:"record_id,omitempty"`
-	RecordType RecordType `json:"record_type,omitempty"`
-	IPv6       string     `json:"ipv6,omitempty"`
-	Content    string     `json:"content,omitempty"`
-	TTL        int        `json:"ttl,omitempty"`
-	Proxied    bool       `json:"proxied"`
-	Comment    string     `json:"comment,omitempty"`
+	Exists        bool       `json:"exists"`
+	RecordDeleted bool       `json:"record_deleted,omitempty"`
+	RecordID      string     `json:"record_id,omitempty"`
+	RecordType    RecordType `json:"record_type,omitempty"`
+	IPv6          string     `json:"ipv6,omitempty"`
+	Content       string     `json:"content,omitempty"`
+	TTL           int        `json:"ttl,omitempty"`
+	Proxied       bool       `json:"proxied"`
+	Comment       string     `json:"comment,omitempty"`
 }
 
 func (observation RecordObservation) EffectiveContent() string {

@@ -21,7 +21,8 @@ export function startPolling({ state, fetchDevices, fetchGitHubStatus, fetchComm
     if (stopped || !state.isAuthenticated || document.visibilityState === 'hidden') return;
     const requests = [run('devices', fetchDevices), run('commands', fetchCommands)];
     const settings = state.currentPage === 'settings';
-    if (force || (settings && ['github', 'all'].includes(state.currentSettingsSection)) || now() - lastGitHubAt >= 60000) {
+    const canPollGitHub = !state.currentUser || !state.currentUser.role || state.currentUser.role === 'owner';
+    if (canPollGitHub && (force || (settings && ['github', 'all'].includes(state.currentSettingsSection)) || now() - lastGitHubAt >= 60000)) {
       lastGitHubAt = now();
       requests.push(run('github', fetchGitHubStatus));
     }

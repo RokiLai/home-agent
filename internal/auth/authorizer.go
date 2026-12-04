@@ -217,7 +217,7 @@ func (a *Authorizer) Authorize(req AuthorizationRequest) Decision {
 			}
 		}
 		// 非 Owner 角色仅允许访问与操作自己的用户记录
-		if req.Actor.Role != RoleOwner && targetUserID != "" && targetUserID != req.Actor.UserID {
+		if req.Actor.Role != RoleOwner && (targetUserID == "" || targetUserID != req.Actor.UserID) {
 			return Decision{
 				Allowed:    false,
 				StatusCode: http.StatusForbidden,

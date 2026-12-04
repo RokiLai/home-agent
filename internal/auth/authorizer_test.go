@@ -2,6 +2,7 @@ package auth
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"testing"
 )
 
@@ -215,5 +216,62 @@ func TestAuthorizer_ViewerReadonlyEnforcement(t *testing.T) {
 	})
 	if d2.Allowed || d2.StatusCode != http.StatusForbidden {
 		t.Fatalf("Viewer must be rejected for write operations even with manage grant: %+v", d2)
+	}
+}
+
+func TestAuthorizer_UserResourceAndPathResolver(t *testing.T) {
+	authorizer := NewAuthorizer(nil)
+	adminActor := Actor{UserID: "usr-admin", Username: "alice", Role: RoleAdmin}
+	viewerActor := Actor{UserID: "usr-viewer", Username: "bob", Role: RoleViewer}
+	ownerActor := Actor{UserID: "usr-owner", Username: "boss", Role: RoleOwner}
+
+	// Non-owner accessing empty user ID must be denied
+	for _, actor := range []Actor{adminActor, viewerActor} {
+		decEmpty := authorizer.Authorize(AuthorizationRequest{
+			Actor:      actor,
+			Permission: PermUsersResetPassword,
+			Resource:   UserResource(""),
+		})
+		if decEmpty.Allowed || decEmpty.StatusCode != http.StatusForbidden {
+			t.Fatalf("%s must be denied on empty user resource: %+v", actor.Role, decEmpty)
+		}
+
+		decOther := authorizer.Authorize(AuthorizationRequest{
+			Actor:      actor,
+			Permission: PermUsersResetPassword,
+			Resource:   UserResource("usr-owner"),
+		})
+		if decOther.Allowed || decOther.StatusCode != http.StatusForbidden {
+			t.Fatalf("%s must be denied on other user resource: %+v", actor.Role, decOther)
+		}
+
+		decSelf := authorizer.Authorize(AuthorizationRequest{
+			Actor:      actor,
+			Permission: PermUsersResetPassword,
+			Resource:   UserResource(actor.UserID),
+		})
+		if !decSelf.Allowed {
+			t.Fatalf("%s should be allowed on own user resource: %+v", actor.Role, decSelf)
+		}
+	}
+
+	// Owner accessing any user resource is allowed
+	if decOwner := authorizer.Authorize(AuthorizationRequest{
+		Actor:      ownerActor,
+		Permission: PermUsersResetPassword,
+		Resource:   UserResource("usr-viewer"),
+	}); !decOwner.Allowed {
+		t.Fatalf("owner should be allowed on target user: %+v", decOwner)
+	}
+
+	// ResolveUserFromPath works with PathValue and raw URL path fallback
+	reqFallback := httptest.NewRequest(http.MethodPost, "/api/v1/users/usr-123/password-reset", nil)
+	if got := ResolveUserFromPath(reqFallback); got.Kind != ResourceKindUser || got.ID != "usr-123" {
+		t.Fatalf("ResolveUserFromPath fallback = %+v, want user/usr-123", got)
+	}
+	reqPathVal := httptest.NewRequest(http.MethodPost, "/api/v1/users/usr-456/password-reset", nil)
+	reqPathVal.SetPathValue("id", "usr-456")
+	if got := ResolveUserFromPath(reqPathVal); got.Kind != ResourceKindUser || got.ID != "usr-456" {
+		t.Fatalf("ResolveUserFromPath PathValue = %+v, want user/usr-456", got)
 	}
 }

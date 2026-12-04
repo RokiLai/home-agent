@@ -333,6 +333,16 @@ func (s *Service) List() ([]FileRecord, Usage) {
 	return files, Usage{QuotaBytes: s.quota, UsedBytes: s.used, ReservedBytes: s.reserved}
 }
 
+func (s *Service) GetRecord(id string) (FileRecord, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	record, ok := s.state.Files[id]
+	if !ok {
+		return FileRecord{}, ErrNotFound
+	}
+	return record, nil
+}
+
 func (s *Service) OpenFile(id string) (*os.File, FileRecord, error) {
 	s.mu.RLock()
 	record, ok := s.state.Files[id]

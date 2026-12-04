@@ -68,7 +68,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: homeagent-agent <claim|join|daemon|service|info|version|apply-keys> [flags]")
+	fmt.Fprintln(os.Stderr, "usage: homeagent-agent <claim|daemon|service|info|version|apply-keys> [flags]")
 	os.Exit(2)
 }
 
@@ -301,54 +301,9 @@ func claim(args []string) error {
 	return nil
 }
 
-// join 向 HomeAgent 控制平面服务端注册本机设备、生成本地公私钥对并拉取安装管理员 SSH 凭据。
-func join(args []string) error {
-	fs := flag.NewFlagSet("join", flag.ContinueOnError)
-	server := fs.String("server", os.Getenv("HOMEAGENT_SERVER"), "HomeAgent server URL")
-	token := fs.String("token", os.Getenv("HOMEAGENT_JOIN_TOKEN"), "join token")
-	sshUser := fs.String("ssh-user", "", "SSH user (defaults to current user)")
-	sshPort := fs.Int("ssh-port", 22, "SSH port")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if *server == "" || *token == "" {
-		return errors.New("--server and --token (or environment equivalents) are required")
-	}
-	d, privateKey, err := localDevice(*sshUser, *sshPort)
-	if err != nil {
-		return err
-	}
-	if err := ensureDeviceKey(privateKey); err != nil {
-		return err
-	}
-	pub, err := os.ReadFile(privateKey + ".pub")
-	if err != nil {
-		return err
-	}
-	d.PublicKey = strings.TrimSpace(string(pub))
-	client := &http.Client{Timeout: 10 * time.Second}
-	adminKey, err := getAdminKey(client, strings.TrimRight(*server, "/"), *token)
-	if err != nil {
-		return err
-	}
-	if err := installAdminKey(adminKey); err != nil {
-		return err
-	}
-	b, _ := json.Marshal(d)
-	req, _ := http.NewRequest("POST", strings.TrimRight(*server, "/")+"/api/v1/devices/register", bytes.NewReader(b))
-	req.Header.Set("Authorization", "Bearer "+*token)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := client.Do(req)
-	if err != nil {
-		return fmt.Errorf("register: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return fmt.Errorf("register: HTTP %d: %s", resp.StatusCode, bytes.TrimSpace(body))
-	}
-	fmt.Println("registered", d.ID)
-	return nil
+// join 旧版基于 HOMEAGENT_JOIN_TOKEN 的注册子命令已停用，统一迁移至 claim 认领流程。
+func join(_ []string) error {
+	return errors.New("subcommand 'join' has been retired: /api/v1/bootstrap/admin-key and /api/v1/devices/register now require an Owner session; migrate using 'homeagent-agent claim --server <url> --claim-token <token>' (legacy HOMEAGENT_JOIN_TOKEN is accepted by POST /api/v1/devices/claim to exchange for a per-device token)")
 }
 
 // runDaemon 启动 Agent 守护进程，监听操作系统信号并维持与服务端的 SSE 长连接和 IPv6 地址变动监听。
@@ -1309,26 +1264,6 @@ func ensureDeviceKey(path string) error {
 		return fmt.Errorf("ssh-keygen: %w: %s", err, bytes.TrimSpace(out))
 	}
 	return nil
-}
-
-func getAdminKey(client *http.Client, server, token string) (string, error) {
-	req, _ := http.NewRequest("GET", server+"/api/v1/bootstrap/admin-key", nil)
-	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		return "", fmt.Errorf("admin key: HTTP %d", resp.StatusCode)
-	}
-	var body struct {
-		PublicKey string `json:"public_key"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-		return "", err
-	}
-	return body.PublicKey, nil
 }
 
 func installAdminKey(key string) error {

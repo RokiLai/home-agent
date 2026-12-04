@@ -1,7 +1,8 @@
 import { apiFetch } from './api.js';
+import { state } from './state.js';
 import { escapeHTML } from './utils.js';
 
-const endpoint = '/api/v1/file-access-tokens';
+const getEndpoint = () => `${state.serverHost}/api/v1/file-access-tokens`;
 const labels = { active: '有效', expired: '已过期', revoked: '已撤销', account_invalid: '账户失效' };
 let generation = 0;
 let busy = false;
@@ -20,7 +21,7 @@ async function request(url, options) {
 }
 
 async function refresh(epoch) {
-  const result = await request(endpoint);
+  const result = await request(getEndpoint());
   if (epoch !== generation || !element('fileTokensDialog').open) return;
   if (!Array.isArray(result.tokens)) throw new Error('令牌列表响应无效。');
   element('fileTokensList').innerHTML = result.tokens.length ? result.tokens.map(token => {
@@ -59,7 +60,7 @@ export function initFileAccessTokens() {
     event.preventDefault(); if (busy) return;
     const epoch = generation; setBusy(true); resetSecret(); message('');
     try {
-      const result = await request(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: element('fileTokenName').value.trim(), expires_in_days: Number(element('fileTokenDays').value) }) });
+      const result = await request(getEndpoint(), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: element('fileTokenName').value.trim(), expires_in_days: Number(element('fileTokenDays').value) }) });
       if (epoch !== generation || !dialog.open) return;
       if (typeof result.token !== 'string' || !result.token.startsWith('agt_file_')) throw new Error('创建响应无效，请检查令牌列表。');
       element('fileTokenSecret').textContent = result.token; element('fileTokenSecretPanel').hidden = false;
@@ -69,14 +70,31 @@ export function initFileAccessTokens() {
   });
   element('fileTokenCopy').addEventListener('click', async () => {
     const epoch = generation;
-    try { await navigator.clipboard.writeText(element('fileTokenSecret').textContent); if (epoch === generation && dialog.open) message('已复制令牌。'); }
-    catch { if (epoch === generation && dialog.open) message('复制失败，请手动选择复制。'); }
+    const secret = element('fileTokenSecret').textContent;
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      try { await navigator.clipboard.writeText(secret); if (epoch === generation && dialog.open) message('已复制令牌。'); }
+      catch { if (epoch === generation && dialog.open) message('复制失败，请手动选择复制。'); }
+      return;
+    }
+    const ta = document.createElement('textarea');
+    ta.value = secret;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    dialog.appendChild(ta);
+    ta.focus();
+    ta.select();
+    let copied = false;
+    try { copied = document.execCommand('copy'); } catch { copied = false; }
+    dialog.removeChild(ta);
+    if (epoch === generation && dialog.open) {
+      message(copied ? '已复制令牌。' : '复制失败，请手动选择复制。');
+    }
   });
   element('fileTokensList').addEventListener('click', async event => {
     const button = event.target.closest('button[data-token-id]');
     if (!button || busy || !dialog.contains(button) || !window.confirm(`撤销“${button.dataset.tokenName}”？使用此令牌的快捷指令将无法继续访问；已生成的下载链接仍有效。`)) return;
     const epoch = generation; setBusy(true); button.disabled = true; message('');
-    try { await request(`${endpoint}/${encodeURIComponent(button.dataset.tokenId)}`, { method: 'DELETE' }); if (epoch === generation && dialog.open) { message('已撤销。'); await refresh(epoch); } }
+    try { await request(`${getEndpoint()}/${encodeURIComponent(button.dataset.tokenId)}`, { method: 'DELETE' }); if (epoch === generation && dialog.open) { message('已撤销。'); await refresh(epoch); } }
     catch (error) { if (epoch === generation && dialog.open) { button.disabled = false; message(error.message); } }
     finally { setBusy(false); }
   });

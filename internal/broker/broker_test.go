@@ -100,3 +100,55 @@ func TestBrokerReplayRetainedEventsAndRequiresResyncWhenMissing(t *testing.T) {
 		t.Fatal("missing event must require full resync")
 	}
 }
+
+func TestBrokerCloseClientThenReconnectThenOldUnsubscribeNoPanic(t *testing.T) {
+	b := New()
+	_, unsubA := b.Subscribe("dev-1")
+	b.CloseClient("dev-1")
+
+	chB, unsubB := b.Subscribe("dev-1")
+	defer unsubB()
+
+	// Must not panic with close of closed channel when old SSE connection runs deferred unsubscribe.
+	unsubA()
+
+	if n := b.Publish("dev-1", Event{Type: "ping", Data: `{"ok":true}`}); n != 1 {
+		t.Fatalf("expected active reconnect subscriber to receive event, got count=%d", n)
+	}
+	select {
+	case ev := <-chB:
+		if ev.Type != "ping" {
+			t.Fatalf("unexpected event on chB: %+v", ev)
+		}
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("timeout waiting for event on chB")
+	}
+}
+
+func TestBrokerPublishIfConnectedDoesNotPolluteOfflineHistory(t *testing.T) {
+	b := New()
+	if n := b.PublishIfConnected("dev-offline", Event{Type: "command", Data: `{"id":1}`, ID: "cmd-1"}); n != 0 {
+		t.Fatalf("offline PublishIfConnected = %d, want 0", n)
+	}
+	if len(b.history["dev-offline"]) != 0 || b.sequence["dev-offline"] != 0 {
+		t.Fatalf("offline PublishIfConnected polluted history/seq: hist=%+v seq=%d", b.history["dev-offline"], b.sequence["dev-offline"])
+	}
+
+	b.Publish("dev-offline", Event{Type: "ping", Data: `{"seq":1}`})
+	ch, unsub := b.Subscribe("dev-offline")
+	defer unsub()
+	if n := b.PublishIfConnected("dev-offline", Event{Type: "command", Data: `{"id":2}`, ID: "cmd-2"}); n != 1 {
+		t.Fatalf("connected PublishIfConnected = %d, want 1", n)
+	}
+	select {
+	case ev := <-ch:
+		if ev.ID != "cmd-2" {
+			t.Fatalf("unexpected event: %+v", ev)
+		}
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("timeout waiting for connected event")
+	}
+	if hist, ok := b.Replay("dev-offline", "dev-offline:00000000000000000001"); !ok || len(hist) != 1 || hist[0].ID != "cmd-2" {
+		t.Fatalf("connected history mismatch: ok=%v hist=%+v", ok, hist)
+	}
+}

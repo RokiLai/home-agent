@@ -52,7 +52,10 @@ type Coordinator struct {
 	logger    *slog.Logger
 
 	mu               sync.Mutex
+	started          bool
 	running          bool
+	baseCtx          context.Context
+	runCancel        context.CancelFunc
 	stopCh           chan struct{}
 	doneCh           chan struct{}
 	watcher          *networkaddr.Watcher
@@ -116,70 +119,129 @@ func NewCoordinator(cfg Config, collector *Collector, publisher ddns.DNSPublishe
 
 // Start 启动后台协调器，包含初始同步、事件监听与定期轮询。
 func (c *Coordinator) Start(ctx context.Context) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	c.mu.Lock()
-	if c.running || !c.cfg.Enabled {
+	if c.started {
 		c.mu.Unlock()
 		return
 	}
-	c.running = true
-	c.stopCh = make(chan struct{})
-	c.doneCh = make(chan struct{})
+	c.started = true
+	c.baseCtx = ctx
+	if !c.cfg.Enabled {
+		c.mu.Unlock()
+		return
+	}
+	c.startRunLocked()
 	c.mu.Unlock()
+}
 
-	c.logger.Info("starting_server_ipv6_coordinator", "interface", c.cfg.Interface, "records", c.cfg.Records)
+func (c *Coordinator) startRunLocked() {
+	if c.running {
+		return
+	}
+	baseCtx := c.baseCtx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	runCtx, runCancel := context.WithCancel(baseCtx)
+	stopCh := make(chan struct{})
+	doneCh := make(chan struct{})
+	interval := c.cfg.Interval
+	if interval <= 0 {
+		interval = 30 * time.Second
+	}
+	iface := c.cfg.Interface
+	records := append([]string(nil), c.cfg.Records...)
 
-	// 启动网络事件监听 Watcher
+	c.running = true
+	c.runCancel = runCancel
+	c.stopCh = stopCh
+	c.doneCh = doneCh
+
+	c.logger.Info("starting_server_ipv6_coordinator", "interface", iface, "records", records)
+
+	// 启动网络事件监听 Watcher；Start 仅同步 wg.Add(1) 后异步运行，不会反向等待 c.mu。
 	if c.collector != nil && c.collector.provider != nil {
-		watchInterface := c.cfg.Interface
 		c.watcher = networkaddr.NewWatcher(networkaddr.WatcherConfig{
-			Interface:         watchInterface,
+			Interface:         iface,
 			DebounceDuration:  c.cfg.Debounce,
-			HeartbeatInterval: c.cfg.Interval * 2,
-			PollInterval:      c.cfg.Interval,
+			HeartbeatInterval: interval * 2,
+			PollInterval:      interval,
 			Provider:          c.collector.provider,
 			OnSnapshot: func(snapshot []networkaddr.ReportedIPv6Address, changed bool) {
+				if runCtx.Err() != nil {
+					return
+				}
 				if changed {
-					c.logger.Info("server_interface_address_changed_triggering_reconcile", "interface", watchInterface)
-					_ = c.Reconcile(context.Background())
+					c.logger.Info("server_interface_address_changed_triggering_reconcile", "interface", iface)
+					_ = c.Reconcile(runCtx)
 				}
 			},
 		})
 		c.watcher.Start()
 	}
 
-	go c.loop(ctx)
+	go c.loop(runCtx, stopCh, doneCh, interval)
+}
+
+func (c *Coordinator) stopRunLocked() (*networkaddr.Watcher, chan struct{}) {
+	if !c.running {
+		return nil, nil
+	}
+	watcher := c.watcher
+	runCancel := c.runCancel
+	stopCh := c.stopCh
+	doneCh := c.doneCh
+	c.watcher = nil
+	c.runCancel = nil
+	c.stopCh = nil
+	c.doneCh = nil
+	c.running = false
+	if stopCh != nil {
+		close(stopCh)
+	}
+	if runCancel != nil {
+		runCancel()
+	}
+	return watcher, doneCh
+}
+
+func waitCoordinatorStop(watcher *networkaddr.Watcher, doneCh chan struct{}) {
+	if watcher != nil {
+		watcher.Stop()
+	}
+	if doneCh != nil {
+		<-doneCh
+	}
 }
 
 // Stop 停止后台协调器。
 func (c *Coordinator) Stop() {
 	c.mu.Lock()
-	if !c.running {
-		c.mu.Unlock()
-		return
-	}
-	c.running = false
-	close(c.stopCh)
-	if c.watcher != nil {
-		c.watcher.Stop()
-	}
+	c.started = false
+	watcher, doneCh := c.stopRunLocked()
 	c.mu.Unlock()
 
-	<-c.doneCh
-	c.logger.Info("server_ipv6_coordinator_stopped")
+	waitCoordinatorStop(watcher, doneCh)
+	if doneCh != nil {
+		c.logger.Info("server_ipv6_coordinator_stopped")
+	}
 }
 
-func (c *Coordinator) loop(ctx context.Context) {
-	defer close(c.doneCh)
+func (c *Coordinator) loop(ctx context.Context, stopCh <-chan struct{}, doneCh chan struct{}, interval time.Duration) {
+	defer close(doneCh)
 
 	// 启动立即执行一次协调
 	_ = c.Reconcile(ctx)
 
-	ticker := time.NewTicker(c.cfg.Interval)
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
 	for {
 		select {
-		case <-c.stopCh:
+		case <-stopCh:
 			return
 		case <-ctx.Done():
 			return
@@ -424,28 +486,50 @@ func (c *Coordinator) GetStatus(ctx context.Context) StatusView {
 	}
 
 	state, err := c.store.Load()
-	if err != nil || state == nil || len(state.Records) == 0 {
+	if err != nil {
+		view.Status = StatusPending
+		view.LastError = err.Error()
+		return view
+	}
+	if state == nil || len(state.Records) == 0 {
 		view.Status = StatusPending
 		return view
 	}
 
-	// 按最严重状态聚合所有受管域名，不能以首条记录代表整体结果。
+	// 按最严重状态聚合所有受管域名，避免后续正常记录覆盖先前失败记录的错误与状态。
 	priority := map[RecordStatus]int{
 		StatusDisabled: 0, StatusSynced: 1, StatusPending: 2, StatusSyncing: 3,
 		StatusVerifying: 4, StatusWaitingAddress: 5, StatusFailed: 6, StatusBlocked: 7,
 	}
+	bestPriority := -1
 	for _, rec := range c.cfg.Records {
-		if rs := state.Records[rec]; rs != nil {
-			if priority[rs.Status] >= priority[view.Status] {
-				view.Status = rs.Status
-			}
-			view.CurrentAddress = rs.ConfirmedAddress
-			if view.CurrentAddress == "" {
-				view.CurrentAddress = rs.DesiredAddress
-			}
-			view.LastSuccessTime = rs.LastSuccessTime
+		rs := state.Records[rec]
+		if rs == nil {
+			continue
+		}
+		p := priority[rs.Status]
+		if p > bestPriority {
+			bestPriority = p
+			view.Status = rs.Status
+			view.LastError = rs.LastError
+		} else if p == bestPriority && view.LastError == "" && rs.LastError != "" {
 			view.LastError = rs.LastError
 		}
+		addr := rs.ConfirmedAddress
+		if addr == "" {
+			addr = rs.DesiredAddress
+		}
+		if p == bestPriority && addr != "" {
+			view.CurrentAddress = addr
+		} else if view.CurrentAddress == "" && addr != "" {
+			view.CurrentAddress = addr
+		}
+		if rs.LastSuccessTime != nil && (view.LastSuccessTime == nil || rs.LastSuccessTime.After(*view.LastSuccessTime)) {
+			view.LastSuccessTime = rs.LastSuccessTime
+		}
+	}
+	if bestPriority < 0 {
+		view.Status = StatusPending
 	}
 
 	return view
@@ -513,31 +597,19 @@ func (c *Coordinator) UpdateConfig(ctx context.Context, newCfg Config) error {
 	c.cfg.Records = newCfg.Records
 	c.cfg.Version = newCfg.Version
 
-	// 动态管理 Watcher
-	if c.running {
+	// 动态管理 Watcher 与后台循环（Wait 必须在释放 c.mu 之后执行，防止与 OnSnapshot->Reconcile 死锁）。
+	var stopWatcher *networkaddr.Watcher
+	var stopDone chan struct{}
+	if c.started {
 		if !newCfg.Enabled {
-			if c.watcher != nil {
-				c.watcher.Stop()
-				c.watcher = nil
-			}
-		} else if c.watcher == nil && c.collector != nil && c.collector.provider != nil {
-			c.watcher = networkaddr.NewWatcher(networkaddr.WatcherConfig{
-				Interface:         c.cfg.Interface,
-				DebounceDuration:  c.cfg.Debounce,
-				HeartbeatInterval: c.cfg.Interval * 2,
-				PollInterval:      c.cfg.Interval,
-				Provider:          c.collector.provider,
-				OnSnapshot: func(snapshot []networkaddr.ReportedIPv6Address, changed bool) {
-					if changed {
-						_ = c.Reconcile(context.Background())
-					}
-				},
-			})
-			c.watcher.Start()
+			stopWatcher, stopDone = c.stopRunLocked()
+		} else if !c.running {
+			c.startRunLocked()
 		}
 	}
 	c.mu.Unlock()
 
+	waitCoordinatorStop(stopWatcher, stopDone)
 	return c.Reconcile(ctx)
 }
 
