@@ -53,6 +53,7 @@ import (
 	"homeagent/internal/store/consul"
 	"homeagent/internal/store/filestore"
 	"homeagent/internal/store/mysqlstore"
+	"homeagent/internal/upgradeplan"
 	"homeagent/internal/version"
 	"homeagent/internal/versionstatus"
 	"homeagent/internal/wol"
@@ -682,6 +683,26 @@ func serve(c config) error {
 		return fmt.Errorf("initialize server upgrade operations: %w", err)
 	}
 
+	upgradePlans := upgradeplan.NewService()
+	commandService.SetOnExpired(func(c command.Command) {
+		if c.Kind != command.KindUpgrade || c.DeviceID == "" {
+			return
+		}
+		for attempt := 0; attempt < 3; attempt++ {
+			activePlan, planErr := upgradePlans.GetActivePlanByDevice(c.DeviceID)
+			if planErr != nil || !activePlan.MatchesCommand(string(c.ID)) {
+				return
+			}
+			_, tErr := upgradePlans.TransitionStage(activePlan.PlanID, activePlan.Revision, upgradeplan.StageFailed, "command_timeout")
+			if tErr == nil || errors.Is(tErr, upgradeplan.ErrInvalidPlanTransition) || errors.Is(tErr, upgradeplan.ErrPlanNotFound) {
+				return
+			}
+			if !errors.Is(tErr, upgradeplan.ErrPlanConflict) {
+				return
+			}
+		}
+	})
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go runCommandExpiryLoop(ctx, commandService, logger)
@@ -743,6 +764,7 @@ func serve(c config) error {
 		PrefixStateService:       prefixStateSvc,
 		DDNSService:              ddnsSvc,
 		Commands:                 commandService,
+		UpgradePlans:             upgradePlans,
 		DeliveryRepo:             deliveryRepo,
 		CommandTimeouts:          commandTimeouts,
 		Health:                   healthSvc,
@@ -1330,6 +1352,6 @@ func openFileAccess(path string, sm *auth.SessionManager) (*fileaccess.Service, 
 		if err != nil {
 			return fileaccess.User{}, fileaccess.ErrUnavailable
 		}
-		return fileaccess.User{ID: u.ID, Version: u.SessionVersion, Active: u.Status == auth.UserStatusActive}, nil
+		return fileaccess.User{ID: u.ID, Version: u.SessionVersion, Active: u.Status == auth.UserStatusActive && u.Role != auth.RoleViewer}, nil
 	}, time.Now)
 }

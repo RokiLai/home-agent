@@ -264,3 +264,150 @@ func TestFileShareRealHTTPProtocol(t *testing.T) {
 		t.Fatalf("download security headers=%v", downloadResp.Header)
 	}
 }
+
+func TestFileShareRBACAndOwnershipIsolation(t *testing.T) {
+	h, sm, _ := newFileShareAPI(t)
+	owner, err := sm.AuthenticateUser("owner", "StrongPass123!")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownerCookie := sessionCookieFor(t, sm, "owner", "StrongPass123!")
+
+	admin1, err := sm.CreateUser("admin1", "AdminPass123!", auth.RoleAdmin, owner.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin2, err := sm.CreateUser("admin2", "AdminPass123!", auth.RoleAdmin, owner.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	viewer, err := sm.CreateUser("viewer1", "ViewerPass123!", auth.RoleViewer, owner.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin1Cookie := sessionCookieFor(t, sm, admin1.Username, "AdminPass123!")
+	admin2Cookie := sessionCookieFor(t, sm, admin2.Username, "AdminPass123!")
+	viewerCookie := sessionCookieFor(t, sm, viewer.Username, "ViewerPass123!")
+
+	// Owner uploads a file and creates a link
+	upOwner := uploadRequest(t, "/api/v1/files", "owner-doc.txt", "owner-content")
+	upOwner.AddCookie(ownerCookie)
+	wUpOwner := httptest.NewRecorder()
+	h.ServeHTTP(wUpOwner, upOwner)
+	if wUpOwner.Code != http.StatusCreated {
+		t.Fatalf("owner upload=%d %s", wUpOwner.Code, wUpOwner.Body.String())
+	}
+	var ownerFile fileshare.FileRecord
+	_ = json.Unmarshal(wUpOwner.Body.Bytes(), &ownerFile)
+
+	linkOwnerReq := httptest.NewRequest(http.MethodPost, "/api/v1/files/"+ownerFile.ID+"/links", strings.NewReader(`{"expires_in_seconds":3600}`))
+	linkOwnerReq.AddCookie(ownerCookie)
+	wLinkOwner := httptest.NewRecorder()
+	h.ServeHTTP(wLinkOwner, linkOwnerReq)
+	if wLinkOwner.Code != http.StatusCreated {
+		t.Fatalf("owner create link=%d", wLinkOwner.Code)
+	}
+	var ownerLink struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal(wLinkOwner.Body.Bytes(), &ownerLink)
+
+	// Viewer: read allowed (list & download), writes/shares/deletes forbidden (403)
+	reqViewerList := httptest.NewRequest(http.MethodGet, "/api/v1/files", nil)
+	reqViewerList.AddCookie(viewerCookie)
+	wViewerList := httptest.NewRecorder()
+	h.ServeHTTP(wViewerList, reqViewerList)
+	if wViewerList.Code != http.StatusOK {
+		t.Fatalf("viewer list=%d, want 200", wViewerList.Code)
+	}
+
+	reqViewerDownload := httptest.NewRequest(http.MethodGet, "/api/v1/files/"+ownerFile.ID+"/download", nil)
+	reqViewerDownload.AddCookie(viewerCookie)
+	wViewerDownload := httptest.NewRecorder()
+	h.ServeHTTP(wViewerDownload, reqViewerDownload)
+	if wViewerDownload.Code != http.StatusOK {
+		t.Fatalf("viewer download=%d, want 200", wViewerDownload.Code)
+	}
+
+	reqViewerUpload := uploadRequest(t, "/api/v1/files", "viewer.txt", "forbidden")
+	reqViewerUpload.AddCookie(viewerCookie)
+	wViewerUpload := httptest.NewRecorder()
+	h.ServeHTTP(wViewerUpload, reqViewerUpload)
+	if wViewerUpload.Code != http.StatusForbidden {
+		t.Fatalf("viewer upload=%d, want 403", wViewerUpload.Code)
+	}
+
+	for _, tc := range []struct{ method, path, body string }{
+		{http.MethodPost, "/api/v1/files/" + ownerFile.ID + "/links", `{"expires_in_seconds":3600}`},
+		{http.MethodGet, "/api/v1/files/" + ownerFile.ID + "/links", ""},
+		{http.MethodDelete, "/api/v1/files/" + ownerFile.ID + "/links/" + ownerLink.ID, ""},
+		{http.MethodDelete, "/api/v1/files/" + ownerFile.ID, ""},
+	} {
+		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+		req.AddCookie(viewerCookie)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("viewer %s %s=%d, want 403", tc.method, tc.path, w.Code)
+		}
+	}
+
+	// Admin1 uploads own file and manages links on own file
+	upAdmin1 := uploadRequest(t, "/api/v1/files", "admin1-doc.txt", "admin1-content")
+	upAdmin1.AddCookie(admin1Cookie)
+	wUpAdmin1 := httptest.NewRecorder()
+	h.ServeHTTP(wUpAdmin1, upAdmin1)
+	if wUpAdmin1.Code != http.StatusCreated {
+		t.Fatalf("admin1 upload=%d %s", wUpAdmin1.Code, wUpAdmin1.Body.String())
+	}
+	var admin1File fileshare.FileRecord
+	_ = json.Unmarshal(wUpAdmin1.Body.Bytes(), &admin1File)
+
+	reqAdmin1Link := httptest.NewRequest(http.MethodPost, "/api/v1/files/"+admin1File.ID+"/links", strings.NewReader(`{"expires_in_seconds":3600}`))
+	reqAdmin1Link.AddCookie(admin1Cookie)
+	wAdmin1Link := httptest.NewRecorder()
+	h.ServeHTTP(wAdmin1Link, reqAdmin1Link)
+	if wAdmin1Link.Code != http.StatusCreated {
+		t.Fatalf("admin1 create own link=%d", wAdmin1Link.Code)
+	}
+	var admin1Link struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal(wAdmin1Link.Body.Bytes(), &admin1Link)
+
+	// Admin2 cannot manage or delete Owner's or Admin1's files/links
+	for _, tc := range []struct{ method, path, body string }{
+		{http.MethodPost, "/api/v1/files/" + ownerFile.ID + "/links", `{"expires_in_seconds":3600}`},
+		{http.MethodGet, "/api/v1/files/" + ownerFile.ID + "/links", ""},
+		{http.MethodDelete, "/api/v1/files/" + ownerFile.ID + "/links/" + ownerLink.ID, ""},
+		{http.MethodDelete, "/api/v1/files/" + ownerFile.ID, ""},
+		{http.MethodPost, "/api/v1/files/" + admin1File.ID + "/links", `{"expires_in_seconds":3600}`},
+		{http.MethodGet, "/api/v1/files/" + admin1File.ID + "/links", ""},
+		{http.MethodDelete, "/api/v1/files/" + admin1File.ID + "/links/" + admin1Link.ID, ""},
+		{http.MethodDelete, "/api/v1/files/" + admin1File.ID, ""},
+	} {
+		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+		req.AddCookie(admin2Cookie)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("admin2 %s %s=%d, want 403", tc.method, tc.path, w.Code)
+		}
+	}
+
+	// Owner can manage and delete Admin1's file
+	reqOwnerListLinks := httptest.NewRequest(http.MethodGet, "/api/v1/files/"+admin1File.ID+"/links", nil)
+	reqOwnerListLinks.AddCookie(ownerCookie)
+	wOwnerListLinks := httptest.NewRecorder()
+	h.ServeHTTP(wOwnerListLinks, reqOwnerListLinks)
+	if wOwnerListLinks.Code != http.StatusOK {
+		t.Fatalf("owner list admin1 links=%d, want 200", wOwnerListLinks.Code)
+	}
+	reqOwnerDel := httptest.NewRequest(http.MethodDelete, "/api/v1/files/"+admin1File.ID, nil)
+	reqOwnerDel.AddCookie(ownerCookie)
+	wOwnerDel := httptest.NewRecorder()
+	h.ServeHTTP(wOwnerDel, reqOwnerDel)
+	if wOwnerDel.Code != http.StatusNoContent {
+		t.Fatalf("owner delete admin1 file=%d, want 204", wOwnerDel.Code)
+	}
+}

@@ -736,7 +736,8 @@ func (d *Daemon) postAck(ctx context.Context, bodyBytes []byte) error {
 		d.log.Warn("ack_endpoint_returned_non_200", "status", resp.StatusCode)
 		return fmt.Errorf("ack status: %d", resp.StatusCode)
 	}
-	if id, ok := decoded["command_id"].(string); ok && id != "" {
+	status, _ := decoded["status"].(string)
+	if id, ok := decoded["command_id"].(string); ok && id != "" && status != "accepted" {
 		_ = d.ledger.confirm(id)
 	}
 	return nil

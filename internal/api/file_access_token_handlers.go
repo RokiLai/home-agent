@@ -15,6 +15,7 @@ type fileCredentialKey struct{}
 type fileCredential struct {
 	raw    string
 	userID string
+	role   auth.Role
 }
 
 func fileTokenUserLookup(sm *auth.SessionManager) func(string) (fileaccess.User, error) {
@@ -26,17 +27,21 @@ func fileTokenUserLookup(sm *auth.SessionManager) func(string) (fileaccess.User,
 		if err != nil {
 			return fileaccess.User{}, fileaccess.ErrUnavailable
 		}
-		return fileaccess.User{ID: u.ID, Version: u.SessionVersion, Active: u.Status == auth.UserStatusActive}, nil
+		return fileaccess.User{ID: u.ID, Version: u.SessionVersion, Active: u.Status == auth.UserStatusActive && u.Role != auth.RoleViewer}, nil
 	}
 }
-func fileActorID(r *http.Request) string {
+func fileActor(r *http.Request) (string, auth.Role, bool) {
 	if c, ok := r.Context().Value(fileCredentialKey{}).(fileCredential); ok {
-		return c.userID
+		return c.userID, c.role, true
 	}
 	if a := auth.GetActorFromContext(r.Context()); a != nil {
-		return a.UserID
+		return a.UserID, a.Role, true
 	}
-	return ""
+	return "", "", false
+}
+func fileActorID(r *http.Request) string {
+	id, _, _ := fileActor(r)
+	return id
 }
 func (s *Server) fileCommitGuard(r *http.Request) func(func() error) error {
 	c, ok := r.Context().Value(fileCredentialKey{}).(fileCredential)
@@ -111,16 +116,37 @@ func (s *Server) fileCredentialBoundary(mux *http.ServeMux) http.Handler {
 			s.fileCredentialError(w, err)
 			return
 		}
+		var role auth.Role
+		if s.SessionManager != nil {
+			u, lookupErr := s.SessionManager.GetUser(user.ID)
+			if errors.Is(lookupErr, auth.ErrUserNotFound) {
+				s.fileCredentialError(w, fileaccess.ErrUnauthorized)
+				return
+			}
+			if lookupErr != nil {
+				s.fileCredentialError(w, fileaccess.ErrUnavailable)
+				return
+			}
+			if u.Role == auth.RoleViewer {
+				writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
+				return
+			}
+			role = u.Role
+		}
 		_, pattern := mux.Handler(r)
 		if !allowed[pattern] {
 			writeJSON(w, 403, map[string]string{"error": "forbidden"})
 			return
 		}
-		mux.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), fileCredentialKey{}, fileCredential{raw: raw, userID: user.ID})))
+		mux.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), fileCredentialKey{}, fileCredential{raw: raw, userID: user.ID, role: role})))
 	})
 }
 func (s *Server) createFileAccessToken(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	if actor := auth.GetActorFromContext(r.Context()); actor != nil && actor.Role == auth.RoleViewer {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
+		return
+	}
 	if s.FileAccess == nil {
 		s.fileCredentialError(w, fileaccess.ErrUnavailable)
 		return

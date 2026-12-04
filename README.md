@@ -46,7 +46,7 @@ homeagent-server serve --listen :8080
 homeagent-agent claim --claim-token "<claim-token>"
 homeagent-agent service install
 ```
-> 💡 若连接自建私有服务端，可在 claim 时附加 `--server "https://<your-server-domain>"` 参数。此外，在 Web 控制台的“添加设备”弹窗中也支持复制全自动一步接入命令。
+> 💡 若连接自建私有服务端，可在 claim 时附加 `--server "https://<your-server-domain>"` 参数。此外，在 Web 控制台的“添加设备”弹窗中也支持复制全自动一步接入命令。旧版 `homeagent-agent join` 已停用，存量 `HOMEAGENT_JOIN_TOKEN` 环境请迁移执行 `homeagent-agent claim --server <url> --claim-token <HOMEAGENT_JOIN_TOKEN>`。
 
 ---
 

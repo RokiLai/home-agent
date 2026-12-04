@@ -127,6 +127,15 @@ func TestConsoleInformationArchitecturePhase3(t *testing.T) {
 	}
 }
 
+func TestUIBatch3Contracts(t *testing.T) {
+	t.Parallel()
+	cmd := exec.Command("node", "--test", "testdata/ui-batch3.test.mjs")
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("UI batch 3 contract tests failed: %v\n%s", err, output)
+	}
+}
+
 func TestBrowserLayoutAndAccessibility(t *testing.T) {
 	t.Parallel()
 	var authMu sync.Mutex

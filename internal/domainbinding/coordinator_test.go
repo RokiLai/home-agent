@@ -2,6 +2,7 @@ package domainbinding
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -277,5 +278,185 @@ func TestCoordinatorReconcilesMultipleBindingsConcurrentlyAndIsolatesFailures(t 
 		if b.RuntimeState != RuntimeSynced || b.LastAppliedIPv6 != "2001:db8::2" {
 			t.Fatalf("binding %s state=%s applied=%s, want synced/2001:db8::2", b.FQDN, b.RuntimeState, b.LastAppliedIPv6)
 		}
+	}
+}
+
+type failingObserveProvider struct {
+	failOnce bool
+	observed bool
+}
+
+func (p *failingObserveProvider) Observe(context.Context, ObserveRequest) (RecordObservation, error) {
+	if !p.observed {
+		p.observed = true
+		return RecordObservation{Exists: true, RecordID: "obs-rec-1", IPv6: "2001:db8::1", TTL: 300, Proxied: true}, nil
+	}
+	return RecordObservation{}, errors.New("temporary cloudflare outage")
+}
+
+func (p *failingObserveProvider) Apply(context.Context, ApplyRequest) (RecordObservation, error) {
+	panic("observing binding must not apply")
+}
+
+func TestCoordinatorObservingErrorPreservesProviderRecordID(t *testing.T) {
+	repository, err := filestore.OpenControlPlane(filepath.Join(t.TempDir(), "control-plane.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider := &failingObserveProvider{}
+	service := NewService(store.NewControlPlaneService(repository), nil)
+	service.AttachProvider(provider)
+
+	binding, err := service.Create(context.Background(), CreateCommand{SourceType: SourceServer, SourceID: LocalServerSourceID, FQDN: "obs.rokilai.online"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if binding.ProviderRecordID != "obs-rec-1" {
+		t.Fatalf("expected obs-rec-1, got %+v", binding)
+	}
+
+	coordinator := NewCoordinator(service, provider, fixedResolver{address: "2001:db8::2"})
+	if err := coordinator.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	list, err := service.List(context.Background(), SourceServer, LocalServerSourceID)
+	if err != nil || len(list) != 1 {
+		t.Fatal(err)
+	}
+	if list[0].ProviderRecordID != "obs-rec-1" || list[0].RuntimeState != RuntimeFailed {
+		t.Fatalf("transient Observe error must preserve ProviderRecordID: %+v", list[0])
+	}
+}
+
+type nonRetryableProvider struct {
+	applies int
+}
+
+type nonRetryableErr struct{}
+
+func (nonRetryableErr) Error() string    { return "forbidden" }
+func (nonRetryableErr) Category() string { return "permission" }
+func (nonRetryableErr) CanRetry() bool   { return false }
+
+func (p *nonRetryableProvider) Observe(context.Context, ObserveRequest) (RecordObservation, error) {
+	return RecordObservation{}, nil
+}
+
+func (p *nonRetryableProvider) Apply(context.Context, ApplyRequest) (RecordObservation, error) {
+	p.applies++
+	return RecordObservation{}, nonRetryableErr{}
+}
+
+func TestCoordinatorNonRetryableFailureDoesNotLoopEveryRunOnce(t *testing.T) {
+	repository, err := filestore.OpenControlPlane(filepath.Join(t.TempDir(), "control-plane.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := NewService(store.NewControlPlaneService(repository), nil)
+	if _, err := service.Create(context.Background(), CreateCommand{SourceType: SourceServer, SourceID: LocalServerSourceID, FQDN: "perm.rokilai.online"}); err != nil {
+		t.Fatal(err)
+	}
+	provider := &nonRetryableProvider{}
+	coordinator := NewCoordinator(service, provider, fixedResolver{address: "2001:db8::2"})
+
+	for i := 0; i < 3; i++ {
+		if err := coordinator.RunOnce(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if provider.applies != 1 {
+		t.Fatalf("non-retryable Apply was called %d times, want 1", provider.applies)
+	}
+}
+
+type midDeleteRetryProvider struct {
+	mu          sync.Mutex
+	calls       int
+	seenIDs     []string
+	observedCNAME bool
+}
+
+func (p *midDeleteRetryProvider) Observe(context.Context, ObserveRequest) (RecordObservation, error) {
+	return RecordObservation{Exists: true, RecordID: "old-aaaa-id", RecordType: RecordTypeAAAA, IPv6: "2001:db8::1", TTL: 120}, nil
+}
+
+func (p *midDeleteRetryProvider) Apply(_ context.Context, req ApplyRequest) (RecordObservation, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.calls++
+	p.seenIDs = append(p.seenIDs, req.ProviderRecordID)
+	if p.calls == 1 {
+		return RecordObservation{RecordDeleted: true}, classifiedTestError{}
+	}
+	return RecordObservation{Exists: true, RecordID: "new-cname-id", RecordType: RecordTypeCNAME, Content: req.EffectiveContent(), TTL: 120}, nil
+}
+
+func TestCoordinatorMidApplyRecordDeletedClearsProviderRecordID(t *testing.T) {
+	repository, err := filestore.OpenControlPlane(filepath.Join(t.TempDir(), "control-plane.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	ctrl := store.NewControlPlaneService(repository)
+	service := NewService(ctrl, nil)
+	service.AttachProvider(&midDeleteRetryProvider{})
+
+	binding, err := service.Create(context.Background(), CreateCommand{
+		SourceType: SourceServer,
+		SourceID:   LocalServerSourceID,
+		FQDN:       "swap.rokilai.online",
+		RecordType: RecordTypeCNAME,
+		TargetFQDN: "target.rokilai.online",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	enabled, err := service.Enable(context.Background(), EnableCommand{
+		BindingID:                  binding.BindingID,
+		ExpectedRevision:           binding.Revision,
+		PublisherDisabledConfirmed: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if enabled.ProviderRecordID != "old-aaaa-id" {
+		t.Fatalf("expected old-aaaa-id before Apply, got %+v", enabled)
+	}
+
+	provider := &midDeleteRetryProvider{}
+	coordinator := NewCoordinator(service, provider, fixedResolver{})
+	if err := coordinator.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	list, err := service.List(context.Background(), SourceServer, LocalServerSourceID)
+	if err != nil || len(list) != 1 {
+		t.Fatal(err)
+	}
+	if list[0].ProviderRecordID != "" {
+		t.Fatalf("mid-apply delete must clear ProviderRecordID, got %q", list[0].ProviderRecordID)
+	}
+
+	// Backdate task NextAttemptAt by re-queueing or directly advancing task schedule in repo so retry runs immediately.
+	snap, err := repository.Load(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, task := range snap.Tasks {
+		task.NextAttemptAt = now.Add(-time.Second)
+	}
+	if _, err := repository.Commit(context.Background(), snap.Revision, snap); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := coordinator.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(provider.seenIDs) != 2 || provider.seenIDs[0] != "old-aaaa-id" || provider.seenIDs[1] != "" {
+		t.Fatalf("unexpected ProviderRecordID progression across retry: %v", provider.seenIDs)
+	}
+	list, _ = service.List(context.Background(), SourceServer, LocalServerSourceID)
+	if list[0].RuntimeState != RuntimeSynced || list[0].ProviderRecordID != "new-cname-id" {
+		t.Fatalf("expected retry to converge to synced/new-cname-id, got %+v", list[0])
 	}
 }

@@ -181,8 +181,10 @@ export async function fetchDevices() {
         state.currentDetailSection
       ]) : '';
       if (curFingerprint !== state.lastDetailFingerprint) {
-        state.lastDetailFingerprint = curFingerprint;
-        renderDeviceDetailView(state.currentDetailDeviceId, state.currentDetailSection, { isPolling: true });
+        const rendered = renderDeviceDetailView(state.currentDetailDeviceId, state.currentDetailSection, { isPolling: true });
+        if (rendered !== false) {
+          state.lastDetailFingerprint = curFingerprint;
+        }
       }
     }
     renderGitHubDeviceMatrix((id, checked) => handleToggleGitHubSync(id, checked, () => {
@@ -215,8 +217,11 @@ export async function handleSyncAll() {
     }
 
     const data = await res.json();
-    showToast(`全网同步触发成功 (版本: ${data.version || '最新'})`);
-    addLog('success', `全网同步成功下发至各设备，最新版本号: ${data.version}`);
+    const versionText = data.version
+      ? `版本: ${data.version}`
+      : `已下发 ${Array.isArray(data.commands) ? data.commands.length : (Array.isArray(data.results) ? data.results.length : 0)} 台设备`;
+    showToast(`全网同步触发成功 (${versionText})`);
+    addLog('success', data.version ? `全网同步成功下发至各设备，最新版本号: ${data.version}` : `全网同步已下发至设备 (${versionText})`);
     await fetchDevices();
   } catch (err) {
     console.error('Failed to trigger sync all:', err);
@@ -258,11 +263,13 @@ export async function handleUpgradeAll() {
       body: JSON.stringify({ snapshot_id: agent.snapshot_id, device_ids: deviceIDs })
     });
 
-    if (!res.ok && res.status !== 409) {
-      throw new Error(`HTTP ${res.status}`);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      if (!(res.status === 409 && Array.isArray(data.device_results) && !data.error)) {
+        throw new Error(data.message || data.error || `HTTP ${res.status}`);
+      }
     }
 
-    const data = await res.json();
     const summary = summarizeUpgradeAllResponse(data);
     showToast(`升级分发：成功 ${summary.dispatched}，跳过 ${summary.skipped}，失败 ${summary.failed}`);
     addLog(summary.failed > 0 ? 'warn' : 'success', `全网升级分发完成：成功 ${summary.dispatched}，跳过 ${summary.skipped}，失败 ${summary.failed}`);
@@ -577,6 +584,24 @@ export function attachDeviceCardEvents() {
     });
   });
 
+  // GitHub Sync Toggle on Device Cards
+  document.querySelectorAll('.gh-sync-check').forEach(checkbox => {
+    checkbox.addEventListener('change', async (e) => {
+      const target = e.target;
+      const devID = target.dataset.id;
+      const enabled = Boolean(target.checked);
+      target.disabled = true;
+      const ok = await handleToggleGitHubSync(devID, enabled, async () => {
+        await fetchDevices();
+        await fetchGitHubStatus();
+      });
+      if (!ok) {
+        target.checked = !enabled;
+      }
+      target.disabled = false;
+    });
+  });
+
   // View Health Modal
   document.querySelectorAll('.btn-view-health').forEach(btn => {
     btn.addEventListener('click', (e) => {
@@ -663,7 +688,10 @@ export function renderHealthEventsTimeline(events) {
   }).join('');
 }
 
+let healthModalSeq = 0;
+
 export async function openHealthModal(deviceID, triggerEl) {
+  const reqSeq = ++healthModalSeq;
   const d = state.devices.find(dev => dev.id === deviceID);
   if (!d) return;
 
@@ -777,15 +805,18 @@ export async function openHealthModal(deviceID, triggerEl) {
   if (timeline) {
     timeline.innerHTML = `<div class="text-muted">正在加载历史变动记录...</div>`;
     try {
-      const res = await apiFetch(`${state.serverHost}/api/v1/devices/${d.id}/health/events?limit=10`);
+      const res = await apiFetch(`${state.serverHost}/api/v1/devices/${encodeURIComponent(d.id)}/health/events?limit=10`);
+      if (reqSeq !== healthModalSeq) return;
       if (res.ok) {
         const data = await res.json();
+        if (reqSeq !== healthModalSeq) return;
         const events = data.events || [];
         timeline.innerHTML = renderHealthEventsTimeline(events);
       } else {
         timeline.innerHTML = `<div class="text-muted">无法拉取历史记录</div>`;
       }
     } catch (e) {
+      if (reqSeq !== healthModalSeq) return;
       timeline.innerHTML = `<div class="text-muted">加载历史异常: ${escapeHTML(e.message)}</div>`;
     }
   }
@@ -798,8 +829,12 @@ export async function openDeviceShareModal(deviceId, hostname) {
   const modal = document.getElementById('deviceShareModal');
   const title = document.getElementById('shareModalDeviceTitle');
   const userSelect = document.getElementById('shareTargetUserSelect');
-  const grantsList = document.getElementById('deviceGrantsList');
+  const alert = document.getElementById('shareModalAlert');
 
+  if (alert) {
+    alert.classList.add('hidden');
+    alert.innerText = '';
+  }
   if (title) title.innerText = `${hostname || deviceId} (${deviceId})`;
   if (modal) modal.classList.remove('hidden');
 
@@ -811,8 +846,13 @@ export async function openDeviceShareModal(deviceId, hostname) {
       if (uRes.ok) {
         const uData = await uRes.json();
         const users = uData.users || [];
-        userSelect.innerHTML = `<option value="">请选择目标用户...</option>` +
-          users.map(u => `<option value="${escapeHTML(u.id)}">${escapeHTML(u.username)} (${u.role})</option>`).join('');
+        const candidates = users.filter(u => u.id !== state.currentUser?.id);
+        if (candidates.length === 0 && state.currentUser?.role && state.currentUser.role !== 'owner') {
+          userSelect.innerHTML = `<option value="">仅 Owner 可获取全量用户列表</option>`;
+        } else {
+          userSelect.innerHTML = `<option value="">请选择目标用户...</option>` +
+            users.map(u => `<option value="${escapeHTML(u.id)}">${escapeHTML(u.username)} (${escapeHTML(u.role)})</option>`).join('');
+        }
       }
     } catch (_) {
       userSelect.innerHTML = `<option value="">无法加载用户列表</option>`;
@@ -854,7 +894,7 @@ async function refreshDeviceGrants(deviceId) {
             <span class="font-mono font-medium text-xs">${escapeHTML(g.user_id)}</span>
             <span class="badge badge-secondary ml-2">${levelTextMap[g.level] || g.level}</span>
           </div>
-          <button class="btn btn-xs btn-danger-ghost" onclick="window.handleRevokeGrant('${escapeHTML(g.device_id)}', '${escapeHTML(g.user_id)}')">撤销</button>
+          <button class="btn btn-xs btn-danger-ghost" data-device-id="${escapeHTML(g.device_id)}" data-user-id="${escapeHTML(g.user_id)}" onclick="window.handleRevokeGrant(this.dataset.deviceId, this.dataset.userId)">撤销</button>
         </div>
       `;
     }).join('');
@@ -985,8 +1025,9 @@ export async function handleTransferSubmit(e) {
 
   if (!confirm(`确认将设备所有权转移给用户 [${newOwnerId}]？\n\n转移后原所有者将默认失去该设备的管理权限。`)) return;
 
+  const targetDeviceId = state.currentTransferDeviceId;
   try {
-    const res = await apiFetch(`${state.serverHost}/api/v1/devices/${state.currentTransferDeviceId}/transfer`, {
+    const res = await apiFetch(`${state.serverHost}/api/v1/devices/${encodeURIComponent(targetDeviceId)}/transfer`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ new_owner_id: newOwnerId })
@@ -1007,7 +1048,7 @@ export async function handleTransferSubmit(e) {
 
     closeDeviceTransferModal();
     showToast('设备所有权已成功转移');
-    addLog('info', `设备 [${state.currentTransferDeviceId}] 所有权已转移至用户 [${newOwnerId}]`);
+    addLog('info', `设备 [${targetDeviceId}] 所有权已转移至用户 [${newOwnerId}]`);
     await fetchDevices();
     renderDevices();
   } catch (err) {
@@ -1070,17 +1111,54 @@ export async function handleDetailSync(deviceId, hostname) {
   }
 }
 
+let deviceDomainBindingsSeq = 0;
+let deviceDetailGrantsSeq = 0;
+
+export async function loadDeviceDetailGrants(deviceId) {
+  const container = document.getElementById('deviceDetailGrantsList');
+  if (!container || !deviceId) return;
+  const reqSeq = ++deviceDetailGrantsSeq;
+  try {
+    const res = await apiFetch(`${state.serverHost}/api/v1/devices/${encodeURIComponent(deviceId)}/grants`);
+    if (reqSeq !== deviceDetailGrantsSeq || container.dataset?.deviceId !== deviceId) return;
+    if (!res.ok) {
+      container.innerHTML = `<p class="text-muted font-sm">无法加载共享授权清单（HTTP ${res.status}）</p>`;
+      return;
+    }
+    const data = await res.json();
+    if (reqSeq !== deviceDetailGrantsSeq || container.dataset?.deviceId !== deviceId) return;
+    const grants = Array.isArray(data.grants) ? data.grants : [];
+    if (grants.length === 0) {
+      container.innerHTML = '<p class="text-muted font-sm">当前设备未向其他用户共享授权。</p>';
+      return;
+    }
+    const levelTextMap = { read: '只读 (Read)', operate: '操作 (Operate)', manage: '管理 (Manage)' };
+    container.innerHTML = `<div class="shared-users-list">${grants.map(g => `
+      <div class="shared-user-row" style="display:flex; justify-content:space-between; padding:6px 0; border-bottom:1px solid var(--border-color);">
+        <span class="font-mono text-xs">${escapeHTML(g.username || g.user_id)}</span>
+        <span class="badge badge-secondary font-sm">${escapeHTML(levelTextMap[g.level] || g.level || 'read')}</span>
+      </div>
+    `).join('')}</div>`;
+  } catch (err) {
+    if (reqSeq !== deviceDetailGrantsSeq || container.dataset?.deviceId !== deviceId) return;
+    container.innerHTML = `<p class="text-muted font-sm">加载共享授权失败: ${escapeHTML(err.message)}</p>`;
+  }
+}
+
 export async function loadDeviceDomainBindings(deviceId) {
   const panel = document.getElementById('deviceDomainBindings');
   if (!panel) return;
+  const reqSeq = ++deviceDomainBindingsSeq;
   try {
     const response = await apiFetch(`${state.serverHost}/api/v1/devices/${encodeURIComponent(deviceId)}/domain-bindings`);
     const data = await response.json();
+    if (reqSeq !== deviceDomainBindingsSeq || panel.dataset?.deviceId !== deviceId) return;
     if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
     panel.dataset.revision = String(data.revision || 0);
     const list = document.getElementById('deviceDomainBindingList');
     if (list) list.innerHTML = renderDeviceDomainBindingRows(deviceId, data.bindings || []);
   } catch (error) {
+	if (reqSeq !== deviceDomainBindingsSeq || panel.dataset?.deviceId !== deviceId) return;
 	const list = document.getElementById('deviceDomainBindingList');
 	if (list) list.textContent = `域名状态暂不可用：${error.message}`;
   }
@@ -1112,9 +1190,9 @@ export function renderDeviceDomainBindingRows(deviceId, bindings) {
       : '';
     const enableLabel = binding.config_state === 'observing' ? '确认接管' : '重新启用';
     const primaryAction = binding.config_state === 'disabled' || binding.config_state === 'observing'
-      ? `<button class="btn btn-primary" onclick="enableDeviceDomainBinding('${deviceId}', '${binding.binding_id}', ${binding.revision})">${enableLabel}</button>`
-      : `<button class="btn btn-secondary" onclick="disableDeviceDomainBinding('${deviceId}', '${binding.binding_id}', ${binding.revision})">禁用</button>`;
-    return `<div class="detail-row"><div><div class="domain-binding-title"><strong>${escapeHTML(binding.fqdn)}</strong>${typeBadge}${proxyBadge}</div>${targetLine}<div class="text-muted font-sm">${escapeHTML(binding.config_state)} / ${escapeHTML(binding.runtime_state)}</div>${errorLine}</div><div class="detail-actions">${primaryAction}<button class="btn btn-danger" onclick="deleteDeviceDomainBinding('${deviceId}', '${binding.binding_id}', ${binding.revision})">删除</button></div></div>`;
+      ? `<button class="btn btn-primary" data-device-id="${escapeHTML(deviceId)}" data-binding-id="${escapeHTML(binding.binding_id)}" data-revision="${escapeHTML(String(binding.revision))}" onclick="enableDeviceDomainBinding(this.dataset.deviceId, this.dataset.bindingId, Number(this.dataset.revision))">${enableLabel}</button>`
+      : `<button class="btn btn-secondary" data-device-id="${escapeHTML(deviceId)}" data-binding-id="${escapeHTML(binding.binding_id)}" data-revision="${escapeHTML(String(binding.revision))}" onclick="disableDeviceDomainBinding(this.dataset.deviceId, this.dataset.bindingId, Number(this.dataset.revision))">禁用</button>`;
+    return `<div class="detail-row"><div><div class="domain-binding-title"><strong>${escapeHTML(binding.fqdn)}</strong>${typeBadge}${proxyBadge}</div>${targetLine}<div class="text-muted font-sm">${escapeHTML(binding.config_state)} / ${escapeHTML(binding.runtime_state)}</div>${errorLine}</div><div class="detail-actions">${primaryAction}<button class="btn btn-danger" data-device-id="${escapeHTML(deviceId)}" data-binding-id="${escapeHTML(binding.binding_id)}" data-revision="${escapeHTML(String(binding.revision))}" onclick="deleteDeviceDomainBinding(this.dataset.deviceId, this.dataset.bindingId, Number(this.dataset.revision))">删除</button></div></div>`;
   }).join('');
 }
 
@@ -1240,4 +1318,5 @@ if (typeof window !== 'undefined') {
 	window.enableDeviceDomainBinding = enableDeviceDomainBinding;
 	window.disableDeviceDomainBinding = disableDeviceDomainBinding;
 	window.deleteDeviceDomainBinding = deleteDeviceDomainBinding;
+	window.loadDeviceDetailGrants = loadDeviceDetailGrants;
 }

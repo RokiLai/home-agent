@@ -107,3 +107,53 @@ func TestCommandLedgerPersistsLastEventID(t *testing.T) {
 		t.Fatalf("last event id %q", got)
 	}
 }
+
+func TestPostAckAcceptedDoesNotPrematurelyConfirmLedger(t *testing.T) {
+	var statuses []string
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		s, _ := body["status"].(string)
+		statuses = append(statuses, s)
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"success":true}`)), Header: make(http.Header)}, nil
+	})}
+
+	ledger, err := openCommandLedger(filepath.Join(t.TempDir(), "ledger.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &Daemon{
+		cfg:             Config{ServerURL: "http://server.invalid", DeviceID: "dev", Token: "token", HTTPClient: client},
+		log:             slog.New(slog.NewTextHandler(io.Discard, nil)),
+		activeServerURL: "http://server.invalid",
+		ledger:          ledger,
+	}
+
+	if _, execute, err := ledger.begin("cmd-2phase", "upgrade", `{}`); err != nil || !execute {
+		t.Fatalf("begin: execute=%v err=%v", execute, err)
+	}
+	if started, err := ledger.start("cmd-2phase"); err != nil || !started {
+		t.Fatalf("start: started=%v err=%v", started, err)
+	}
+
+	ctx := context.WithValue(context.Background(), commandIDContextKey{}, "cmd-2phase")
+	d.sendAccepted(ctx, "upgrade")
+
+	// Phase-1 accepted must keep ledger non-confirmed (interrupted() still returns side_effect_started).
+	interrupted := ledger.interrupted()
+	if len(interrupted) != 1 || interrupted[0].CommandID != "cmd-2phase" || interrupted[0].Stage != "side_effect_started" {
+		t.Fatalf("accepted ACK must not confirm ledger early; interrupted=%+v", interrupted)
+	}
+
+	if err := d.sendAck(ctx, "upgrade", "succeeded", 0, "", ""); err != nil {
+		t.Fatalf("terminal sendAck failed: %v", err)
+	}
+	if got := ledger.interrupted(); len(got) != 0 {
+		t.Fatalf("terminal ACK should confirm ledger; remaining interrupted=%+v", got)
+	}
+	if len(statuses) != 2 || statuses[0] != "accepted" || statuses[1] != "succeeded" {
+		t.Fatalf("unexpected ACK sequence: %v", statuses)
+	}
+}

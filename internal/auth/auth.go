@@ -94,19 +94,28 @@ func ExtractBearerToken(r *http.Request) string {
 	return ""
 }
 
-// ResolveDeviceFromPath 从 URL 路径中提取设备 ID
-func ResolveDeviceFromPath(r *http.Request) ResourceRef {
-	deviceID := r.PathValue("id")
-	if deviceID == "" {
+func extractCollectionIDFromPath(r *http.Request, pathParam, collection string) string {
+	id := r.PathValue(pathParam)
+	if id == "" {
 		parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
 		for i, p := range parts {
-			if p == "devices" && i+1 < len(parts) {
-				deviceID = parts[i+1]
+			if p == collection && i+1 < len(parts) {
+				id = parts[i+1]
 				break
 			}
 		}
 	}
-	return DeviceResource(deviceID)
+	return id
+}
+
+// ResolveDeviceFromPath 从 URL 路径中提取设备 ID
+func ResolveDeviceFromPath(r *http.Request) ResourceRef {
+	return DeviceResource(extractCollectionIDFromPath(r, "id", "devices"))
+}
+
+// ResolveUserFromPath 从 URL 路径中提取用户 ID
+func ResolveUserFromPath(r *http.Request) ResourceRef {
+	return UserResource(extractCollectionIDFromPath(r, "id", "users"))
 }
 
 // RequireAdmin 返回仅允许有效用户 Session 访问的基础中间件（向下兼容）
@@ -224,39 +233,51 @@ func RequireDevice(authorizer DeviceAuthorizer) func(http.Handler) http.Handler 
 
 // RequireAdminOrDevice 允许用户 Session 或持有匹配该设备的 Device Token 访问
 func RequireAdminOrDevice(sm *SessionManager, authorizer DeviceAuthorizer) func(http.Handler) http.Handler {
+	return RequirePermissionOrDevice(sm, nil, authorizer, "", nil)
+}
+
+// RequirePermissionOrDevice 允许具备指定权限的用户 Session 或持有匹配该设备的 Device Token 访问
+func RequirePermissionOrDevice(sm *SessionManager, authorizer *Authorizer, deviceAuthorizer DeviceAuthorizer, perm Permission, resolveResource func(r *http.Request) ResourceRef) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			// 先尝试管理员/用户会话鉴权
-			sessToken := ExtractSessionToken(r)
-			if sessToken != "" {
-				if session, err := sm.ValidateSession(sessToken); err == nil {
-					actor := Actor{
-						UserID:   session.UserID,
-						Username: session.Username,
-						Role:     Role(session.Role),
+			if sm != nil {
+				sessToken := ExtractSessionToken(r)
+				if sessToken != "" {
+					if session, err := sm.ValidateSession(sessToken); err == nil {
+						actor := Actor{
+							UserID:   session.UserID,
+							Username: session.Username,
+							Role:     Role(session.Role),
+						}
+						if authorizer != nil {
+							resource := GlobalResource()
+							if resolveResource != nil {
+								resource = resolveResource(r)
+							}
+							decision := authorizer.Authorize(AuthorizationRequest{
+								Actor:      actor,
+								Permission: perm,
+								Resource:   resource,
+							})
+							if !decision.Allowed {
+								writeAuthError(w, decision.StatusCode, decision.ErrorCode, decision.ReasonCode)
+								return
+							}
+						}
+						ctx := context.WithValue(r.Context(), sessionContextKey, session)
+						ctx = context.WithValue(ctx, actorContextKey, actor)
+						next.ServeHTTP(w, r.WithContext(ctx))
+						return
 					}
-					ctx := context.WithValue(r.Context(), sessionContextKey, session)
-					ctx = context.WithValue(ctx, actorContextKey, actor)
-					next.ServeHTTP(w, r.WithContext(ctx))
-					return
 				}
 			}
 
 			// 尝试 Device Token 鉴权
 			devToken := ExtractBearerToken(r)
-			if devToken != "" {
-				deviceID := r.PathValue("id")
-				if deviceID == "" {
-					parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
-					for i, p := range parts {
-						if p == "devices" && i+1 < len(parts) {
-							deviceID = parts[i+1]
-							break
-						}
-					}
-				}
-
-				if err := authorizer.AuthorizeDevice(devToken, deviceID); err != nil {
+			if devToken != "" && deviceAuthorizer != nil {
+				deviceID := extractCollectionIDFromPath(r, "id", "devices")
+				if err := deviceAuthorizer.AuthorizeDevice(devToken, deviceID); err != nil {
 					if errors.Is(err, ErrDeviceMismatch) {
 						writeAuthError(w, http.StatusForbidden, "forbidden", "Device token mismatch")
 						return

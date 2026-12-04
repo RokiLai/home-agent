@@ -32,15 +32,24 @@ function escapeHTML(value) {
   return String(value ?? '').replace(/[&<>'"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));
 }
 
+let commandsUpdatedListener = null;
+
+export function setCommandsUpdatedListener(fn) {
+  commandsUpdatedListener = typeof fn === 'function' ? fn : null;
+}
+
 export async function fetchCommands() {
   const body = document.getElementById('commandsTableBody');
   if (!body) return;
   try {
-    const res = await apiFetch('/api/v1/commands?limit=100');
+    const res = await apiFetch(`${state.serverHost}/api/v1/commands?limit=100`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     const commands = data.commands || [];
     state.recentCommands = commands;
+    if (commandsUpdatedListener) {
+      commandsUpdatedListener(commands);
+    }
     document.getElementById('commandCount').textContent = `${commands.length} 条`;
     body.innerHTML = commands.length ? commands.map(c => `<tr>
       <td data-label="时间">${escapeHTML(new Date(c.created_at).toLocaleString())}</td>

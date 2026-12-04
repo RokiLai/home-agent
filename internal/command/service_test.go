@@ -170,3 +170,84 @@ func TestUpdateProgress(t *testing.T) {
 		t.Fatalf("unexpected progress on command: %+v", updated.Progress)
 	}
 }
+
+type expireFaultRepo struct {
+	command.Repository
+	failID  command.ID
+	ordered []command.Command
+}
+
+func (r *expireFaultRepo) ListExpired(time.Time, int) ([]command.Command, error) {
+	return append([]command.Command(nil), r.ordered...), nil
+}
+
+func (r *expireFaultRepo) Transition(id command.ID, rev uint64, t command.Transition) (command.Command, error) {
+	if id == r.failID {
+		return command.Command{}, command.ErrInvalidTransition
+	}
+	return r.Repository.Transition(id, rev, t)
+}
+
+func TestExpireContinuesPastInvalidTransitionAndInvokesOnExpired(t *testing.T) {
+	repo, err := commandfile.Open(filepath.Join(t.TempDir(), "commands.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock := &fixedClock{now: time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)}
+	baseSvc := command.NewService(repo, clock)
+
+	c1, _, err := baseSvc.Create(command.CreateRequest{
+		Kind:          command.KindSSHKeys,
+		DeviceID:      "dev-invalid",
+		RequestedBy:   command.Actor{Type: "admin", ID: "a"},
+		TimeoutPolicy: command.TimeoutPolicy{Accept: time.Second, Finish: time.Minute},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c1, err = baseSvc.StartDispatch(c1.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	c2, _, err := baseSvc.Create(command.CreateRequest{
+		Kind:          command.KindUpgrade,
+		DeviceID:      "dev-valid",
+		RequestedBy:   command.Actor{Type: "admin", ID: "a"},
+		TimeoutPolicy: command.TimeoutPolicy{Accept: time.Second, Finish: time.Minute},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c2, err = baseSvc.StartDispatch(c2.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	clock.now = clock.now.Add(5 * time.Second)
+	faultRepo := &expireFaultRepo{
+		Repository: repo,
+		failID:     c1.ID,
+		ordered:    []command.Command{c1, c2},
+	}
+	svc := command.NewService(faultRepo, clock)
+	var expiredIDs []command.ID
+	svc.SetOnExpired(func(c command.Command) {
+		expiredIDs = append(expiredIDs, c.ID)
+	})
+
+	n, err := svc.Expire(10)
+	if err != nil {
+		t.Fatalf("Expire returned unexpected error: %v", err)
+	}
+	if n != 1 {
+		t.Fatalf("expired count = %d, want 1", n)
+	}
+	if len(expiredIDs) != 1 || expiredIDs[0] != c2.ID {
+		t.Fatalf("onExpired invoked with %v, want [%s]", expiredIDs, c2.ID)
+	}
+	got2, err := svc.Get(c2.ID)
+	if err != nil || got2.Status != command.StatusTimedOut {
+		t.Fatalf("c2 status = %s err=%v, want timed_out", got2.Status, err)
+	}
+}

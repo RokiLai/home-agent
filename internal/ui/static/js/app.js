@@ -4,15 +4,15 @@ import { state } from './state.js';
 import { showToast, spinRefresh, copyToClipboard, addLog } from './utils.js';
 import { setupRouter, openMobileSidebar, closeMobileSidebar } from './router.js';
 import { checkAuthStatus, handleLogin, handleLogout, handleChangePassword } from './auth.js';
-import { fetchOrRefreshClaimToken, updateInstallCommand } from './onboarding.js';
-import { initSettingsForm, saveSettingsForm, clearSettingsToken, switchSettingsSection } from './settings.js';
+import { fetchOrRefreshClaimToken, updateInstallCommand, ensureInstallCommandReady } from './onboarding.js';
+import { initSettingsForm, refreshSettingsData, saveSettingsForm, clearSettingsToken, switchSettingsSection } from './settings.js';
 import { openRenameModal, closeRenameModal, saveRenameDevice, closeIpModal, closeAllDropdowns, closeAllModals, closeActiveModal } from './modals.js';
 import { fetchGitHubStatus, startGitHubDeviceFlow, closeGithubDeviceModal, handleDisconnectGitHub } from './github.js';
-import { fetchDevices, handleSyncAll, handleUpgradeAll } from './devices/actions.js';
+import { fetchDevices, handleSyncAll, handleUpgradeAll, closeDeviceShareModal, closeDeviceTransferModal } from './devices/actions.js';
 import { renderDevices, renderDeviceDetailView, renderDashboardFocus } from './devices/render.js';
-import { fetchCommands } from './commands.js';
+import { fetchCommands, setCommandsUpdatedListener } from './commands.js';
 import { fetchUsersList } from './users.js';
-import { fetchFiles, initFileShare, loadFileSettings } from './files.js?v=3';
+import { fetchFiles, initFileShare, loadFileSettings } from './files.js';
 
 let polling;
 
@@ -69,9 +69,11 @@ export function bindEventListeners() {
 
   // Auth Actions
   if (loginForm) loginForm.addEventListener('submit', (e) => handleLogin(e, async () => {
+    refreshSettingsData();
     await polling.refresh({ force: true });
     await fetchFiles();
     await loadFileSettings().catch(() => {});
+    void ensureInstallCommandReady();
   }));
   if (btnLogout) btnLogout.addEventListener('click', handleLogout);
 
@@ -113,22 +115,30 @@ export function bindEventListeners() {
 
   // Claim Token refresh button
   if (btnRefreshClaimToken) {
-    btnRefreshClaimToken.addEventListener('click', () => {
-      fetchOrRefreshClaimToken();
-      showToast('已重新生成 Claim Token');
+    btnRefreshClaimToken.addEventListener('click', async () => {
+      const ok = await fetchOrRefreshClaimToken();
+      if (ok) {
+        showToast('已重新生成 Claim Token');
+      } else {
+        showToast('生成 Claim Token 失败，请检查权限或重试');
+      }
     });
   }
 
   // Copy command buttons
+  const copyCommandText = (el) => {
+    const text = el ? el.innerText.trim() : '';
+    if (!state.currentClaimToken || !text || text.includes('正在生成') || text.includes('只读访客') || text.includes('无法生成')) {
+      showToast('安装命令尚未就绪，请先生成接入凭据');
+      return;
+    }
+    copyToClipboard(text, '安装命令已复制');
+  };
   if (copyCommandBtn) {
-    copyCommandBtn.addEventListener('click', () => {
-      copyToClipboard(installCode ? installCode.innerText : '', '安装命令已复制');
-    });
+    copyCommandBtn.addEventListener('click', () => copyCommandText(installCode));
   }
   if (dashboardCopyBtn) {
-    dashboardCopyBtn.addEventListener('click', () => {
-      copyToClipboard(dashboardInstallPreviewCode ? dashboardInstallPreviewCode.innerText : '', '安装命令已复制');
-    });
+    dashboardCopyBtn.addEventListener('click', () => copyCommandText(dashboardInstallPreviewCode));
   }
 
   // Settings Page Actions
@@ -163,6 +173,8 @@ export function bindEventListeners() {
     if (e.key === 'Escape') {
       closeAllDropdowns();
       closeActiveModal();
+      closeDeviceShareModal();
+      closeDeviceTransferModal();
       closeMobileSidebar();
       if (typeof window !== 'undefined' && typeof window.closeChangePasswordModal === 'function') {
         window.closeChangePasswordModal();
@@ -213,6 +225,13 @@ export function bindEventListeners() {
 }
 
 export async function init() {
+  setCommandsUpdatedListener(() => {
+    if (state.currentPage === 'dashboard') {
+      renderDashboardFocus();
+    } else if (state.currentPage === 'deviceDetail' && state.currentDetailDeviceId && state.currentDetailSection === 'commands') {
+      renderDeviceDetailView(state.currentDetailDeviceId, 'commands', { isPolling: true });
+    }
+  });
   polling ||= startPolling({ state, fetchDevices, fetchGitHubStatus, fetchCommands, fetchUsersList });
   setupRouter((page, route) => {
     void polling.refresh();
@@ -220,6 +239,9 @@ export async function init() {
       renderDeviceDetailView(route.deviceId, route.section);
     } else if (page === 'dashboard') {
       renderDashboardFocus();
+      if (state.isAuthenticated) {
+        void ensureInstallCommandReady();
+      }
     } else if (page === 'files') {
       fetchFiles();
     } else if (page === 'settings' && route) {
@@ -231,9 +253,11 @@ export async function init() {
 
   const ok = await checkAuthStatus();
   if (ok) {
+    refreshSettingsData();
     void polling.refresh({ force: true });
     fetchFiles();
     loadFileSettings().catch(() => {});
+    void ensureInstallCommandReady();
   }
 }
 

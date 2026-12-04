@@ -415,3 +415,47 @@ test('unchanged device display retains DOM; filters, operations and relative tim
     Object.assign(state, savedState); globalThis.document = originalDocument; Date.now = originalNow;
   }
 });
+
+test('device detail buttons keep hostnames out of inline onclick JS strings', async () => {
+  const { renderDeviceDetailView } = await import('../static/js/devices/render.js');
+  const { state } = await import('../static/js/state.js');
+  const savedState = { ...state };
+  const originalDocument = globalThis.document;
+  const container = element({ id: 'deviceDetailContainer' });
+  const title = element({ id: 'deviceDetailTitle' });
+  const badge = element({ id: 'deviceDetailBadge' });
+  globalThis.document = {
+    getElementById(id) {
+      if (id === 'deviceDetailContainer') return container;
+      if (id === 'deviceDetailTitle') return title;
+      if (id === 'deviceDetailBadge') return badge;
+      return null;
+    },
+    querySelectorAll() { return []; }
+  };
+  try {
+    const dev = {
+      id: "dev_'1",
+      hostname: "a');alert(1);//",
+      os: 'linux',
+      arch: 'amd64',
+      ssh_user: 'root',
+      ssh_port: 22,
+      addresses: ['192.0.2.10']
+    };
+    state.devices = [dev];
+
+    renderDeviceDetailView(dev.id, 'ssh', { resetInputs: true });
+    assert.match(container.innerHTML, /data-device-hostname="a&#039;\);alert\(1\);\/\/"/);
+    assert.match(container.innerHTML, /onclick="handleDetailSync\(this\.dataset\.deviceId, this\.dataset\.deviceHostname\)"/);
+    assert.doesNotMatch(container.innerHTML, /onclick="[^"]*alert\(1\)/);
+
+    renderDeviceDetailView(dev.id, 'settings', { resetInputs: true });
+    assert.match(container.innerHTML, /onclick="handleDetailShutdown\(this\.dataset\.deviceId, this\.dataset\.deviceHostname\)"/);
+    assert.match(container.innerHTML, /onclick="handleDetailRemove\(this\.dataset\.deviceId, this\.dataset\.deviceHostname\)"/);
+    assert.doesNotMatch(container.innerHTML, /onclick="[^"]*alert\(1\)/);
+  } finally {
+    Object.assign(state, savedState);
+    globalThis.document = originalDocument;
+  }
+});

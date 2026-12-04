@@ -59,9 +59,11 @@ export function switchSettingsSection(sectionName) {
   if (section === 'version' || section === 'about' || section === 'all') {
     loadVersionStatus();
   }
+  if (section === 'general' || section === 'network' || section === 'all') {
+    loadServerDomainBindings();
+  }
   if (section === 'network' || section === 'all') {
     loadServerNetworkSettings();
-	loadServerDomainBindings();
   }
   if (section === 'files' || section === 'all') {
     loadFileSettings().catch(() => {});
@@ -69,7 +71,7 @@ export function switchSettingsSection(sectionName) {
   if ((section === 'users' || section === 'all') && state.currentUser && state.currentUser.role === 'owner') {
     fetchUsersList();
   }
-  if (section === 'github' || section === 'all') {
+  if ((section === 'github' || section === 'all') && (!state.currentUser || !state.currentUser.role || state.currentUser.role === 'owner')) {
     fetchGitHubStatus();
   }
 }
@@ -81,9 +83,12 @@ export function initSettingsForm() {
   }
 
   initServerNetworkEvents();
-  loadServerNetworkSettings();
-	loadServerDomainBindings();
   initVersionStatusEvents();
+}
+
+export function refreshSettingsData() {
+  loadServerNetworkSettings();
+  loadServerDomainBindings();
   loadVersionStatus();
 }
 
@@ -104,11 +109,11 @@ function renderDomainBindingRows(bindings) {
       ? `<div class="text-danger font-sm">${escapeHTML(binding.last_error)}</div>`
       : '';
     const primaryAction = binding.config_state === 'observing' || binding.config_state === 'disabled'
-      ? `<button type="button" class="btn btn-primary" onclick="enableServerDomainBinding('${binding.binding_id}', ${binding.revision})">${binding.config_state === 'observing' ? '确认接管' : '重新启用'}</button>`
+      ? `<button type="button" class="btn btn-primary" data-binding-id="${escapeHTML(binding.binding_id)}" data-revision="${escapeHTML(String(binding.revision))}" onclick="enableServerDomainBinding(this.dataset.bindingId, Number(this.dataset.revision))">${binding.config_state === 'observing' ? '确认接管' : '重新启用'}</button>`
       : binding.config_state === 'enabled'
-        ? `<button type="button" class="btn btn-secondary" onclick="disableServerDomainBinding('${binding.binding_id}', ${binding.revision})">禁用</button>`
+        ? `<button type="button" class="btn btn-secondary" data-binding-id="${escapeHTML(binding.binding_id)}" data-revision="${escapeHTML(String(binding.revision))}" onclick="disableServerDomainBinding(this.dataset.bindingId, Number(this.dataset.revision))">禁用</button>`
         : '';
-    return `<div class="detail-row"><div><div class="domain-binding-title"><strong>${escapeHTML(binding.fqdn)}</strong>${typeBadge}${proxyBadge}</div>${targetLine}<div class="text-muted font-sm">${escapeHTML(binding.config_state)} / ${escapeHTML(binding.runtime_state)}</div>${errorLine}</div><div class="detail-actions">${primaryAction}<button type="button" class="btn btn-danger" onclick="deleteServerDomainBinding('${binding.binding_id}', ${binding.revision})">删除</button></div></div>`;
+    return `<div class="detail-row"><div><div class="domain-binding-title"><strong>${escapeHTML(binding.fqdn)}</strong>${typeBadge}${proxyBadge}</div>${targetLine}<div class="text-muted font-sm">${escapeHTML(binding.config_state)} / ${escapeHTML(binding.runtime_state)}</div>${errorLine}</div><div class="detail-actions">${primaryAction}<button type="button" class="btn btn-danger" data-binding-id="${escapeHTML(binding.binding_id)}" data-revision="${escapeHTML(String(binding.revision))}" onclick="deleteServerDomainBinding(this.dataset.bindingId, Number(this.dataset.revision))">删除</button></div></div>`;
   }).join('');
 }
 
@@ -268,9 +273,14 @@ function checkedAtText(value) {
   return value ? new Date(value).toLocaleString() : '-';
 }
 
+let lastValidVersionStatus = null;
+
 export function renderVersionStatus(data) {
   const server = data?.server || {};
   const agent = data?.agent || {};
+  if (data && (server.current_version || server.status === 'available' || agent.status === 'available')) {
+    lastValidVersionStatus = data;
+  }
   const setText = (id, value) => {
     const el = document.getElementById(id);
     if (el) el.textContent = value;
@@ -287,10 +297,13 @@ export function renderVersionStatus(data) {
   setText('agentUpdateSummary', `可升级 ${summary.update_available || 0}，离线 ${summary.offline || 0}，制品不可用 ${summary.artifact_unavailable || 0}`);
   setText('agentBatchVersionSummary', agent.latest_version ? `Agent ${agent.latest_version} · 可升级 ${summary.update_available || 0}` : 'Agent 版本不可用');
 
+  const isNonOwner = Boolean(state.currentUser && state.currentUser.role && state.currentUser.role !== 'owner');
   const upgradeBtn = document.getElementById('serverUpgradeBtn');
   if (upgradeBtn) {
-    upgradeBtn.disabled = server.update_state !== 'update_available' || server.status !== 'available' || server.upgrade_supported !== true;
-    upgradeBtn.title = server.upgrade_supported === true ? '' : '尚未安装独立恢复监督器，服务端自升级保持禁用';
+    upgradeBtn.disabled = isNonOwner || server.update_state !== 'update_available' || server.status !== 'available' || server.upgrade_supported !== true;
+    upgradeBtn.title = isNonOwner
+      ? '仅所有者 (Owner) 可执行服务端自升级'
+      : (server.upgrade_supported === true ? '' : '尚未安装独立恢复监督器，服务端自升级保持禁用');
   }
   const releaseLink = document.getElementById('serverReleaseLink');
   if (releaseLink) {
@@ -310,7 +323,12 @@ export async function loadVersionStatus(force = false) {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     renderVersionStatus(await res.json());
   } catch (err) {
-    renderVersionStatus({ server: { status: 'error', error_message: err.message }, agent: { status: 'error', error_message: err.message } });
+    if (lastValidVersionStatus) {
+      renderVersionStatus(lastValidVersionStatus);
+      showToast(String(err.message || '').includes('429') ? '版本检查过于频繁，请稍后再试' : `检查更新失败：${err.message}`);
+    } else {
+      renderVersionStatus({ server: { status: 'error', error_message: err.message }, agent: { status: 'error', error_message: err.message } });
+    }
   } finally {
     refreshBtn.disabled = false;
     refreshBtn.textContent = '检查更新';
@@ -396,7 +414,6 @@ function initServerNetworkEvents() {
       redetectBtn.disabled = true;
       redetectBtn.textContent = '探测中...';
       try {
-        await detectServerNetwork();
         await detectServerNetwork(true);
       } finally {
         redetectBtn.disabled = false;

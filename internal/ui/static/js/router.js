@@ -66,9 +66,13 @@ export function parseRoute(hashString) {
     if (parts.length >= 2) {
       const rawSection = parts[2] || 'overview';
       const section = validDetailSections.has(rawSection) ? rawSection : 'overview';
+      let deviceId = parts[1];
+      try {
+        deviceId = decodeURIComponent(parts[1]);
+      } catch (_) {}
       return {
         page: 'deviceDetail',
-        deviceId: decodeURIComponent(parts[1]),
+        deviceId,
         section
       };
     }
@@ -176,7 +180,7 @@ export function switchPage(pageName, routeParams = {}) {
     currentPageDesc.innerText = pageMeta[pageName].desc;
   }
 
-  if (pageName === 'onboarding' && (!state.currentClaimToken || (state.claimTokenExpiresAt && new Date() > state.claimTokenExpiresAt))) {
+  if (pageName === 'onboarding' && state.isAuthenticated && state.currentUser?.role !== 'viewer' && (!state.currentClaimToken || (state.claimTokenExpiresAt && new Date() > state.claimTokenExpiresAt))) {
     fetchOrRefreshClaimToken();
   }
 

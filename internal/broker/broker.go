@@ -54,8 +54,10 @@ func (b *Broker) Subscribe(deviceID string) (<-chan Event, func()) {
 			defer b.mu.Unlock()
 
 			if subs, ok := b.subscribers[deviceID]; ok {
-				delete(subs, ch)
-				close(ch)
+				if _, present := subs[ch]; present {
+					delete(subs, ch)
+					close(ch)
+				}
 				if len(subs) == 0 {
 					delete(b.subscribers, deviceID)
 				}
@@ -71,7 +73,21 @@ func (b *Broker) Subscribe(deviceID string) (<-chan Event, func()) {
 func (b *Broker) Publish(deviceID string, event Event) int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	return b.publishLocked(deviceID, event)
+}
 
+// PublishIfConnected 仅在设备当前存在活跃订阅连接时写入历史并推送，避免离线恢复写入保留历史。
+func (b *Broker) PublishIfConnected(deviceID string, event Event) int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	if len(b.subscribers[deviceID]) == 0 {
+		return 0
+	}
+	return b.publishLocked(deviceID, event)
+}
+
+func (b *Broker) publishLocked(deviceID string, event Event) int {
 	if event.Timestamp == 0 {
 		event.Timestamp = time.Now().Unix()
 	}

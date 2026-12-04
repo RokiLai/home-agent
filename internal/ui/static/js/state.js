@@ -17,6 +17,8 @@ export const state = {
   claimTokenExpiresAt: null,
   claimCountdownTimer: null,
   isAuthenticated: false,
+  authEpoch: 0,
+  claimTokenRequestSeq: 0,
   currentUser: { id: '', username: '', role: 'owner', permissions: [] },
   usersList: [],
   wakingDevices: new Set(),

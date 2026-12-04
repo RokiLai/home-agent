@@ -95,6 +95,10 @@ export function copyToClipboard(text, msg) {
   }
 }
 
+if (typeof window !== 'undefined') {
+  window.copyToClipboard = copyToClipboard;
+}
+
 export function execFallbackCopy(text, msg) {
   const ta = document.createElement('textarea');
   ta.value = text;

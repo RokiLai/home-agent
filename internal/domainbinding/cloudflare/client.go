@@ -189,18 +189,20 @@ func (client *Client) Apply(ctx context.Context, request domainbinding.ApplyRequ
 		if listErr != nil {
 			return domainbinding.RecordObservation{}, listErr
 		}
+		deletedExisting := false
 		if len(existing) > 0 {
 			if request.ReplaceExistingType && len(existing) == 1 && isManagedRecordType(existing[0].Type) && !strings.EqualFold(existing[0].Type, string(recordType)) {
 				if err := client.deleteRecord(ctx, existing[0].ID); err != nil {
 					return domainbinding.RecordObservation{}, err
 				}
+				deletedExisting = true
 			} else {
 				return domainbinding.RecordObservation{}, &Error{Kind: ErrorRecordConflict, Message: "record appeared before create"}
 			}
 		}
 		payload := map[string]any{"type": string(recordType), "name": request.FQDN, "content": desiredContent, "ttl": normalizedTTL(request.TTL), "proxied": request.Proxied}
 		if err := client.call(ctx, http.MethodPost, "/zones/"+url.PathEscape(client.zoneID)+"/dns_records", payload, &applied); err != nil {
-			return domainbinding.RecordObservation{}, err
+			return domainbinding.RecordObservation{RecordDeleted: deletedExisting}, err
 		}
 	} else {
 		existing, listErr := client.listRecords(ctx, request.FQDN)
@@ -227,7 +229,7 @@ func (client *Client) Apply(ctx context.Context, request domainbinding.ApplyRequ
 			}
 			payload := map[string]any{"type": string(recordType), "name": request.FQDN, "content": desiredContent, "ttl": normalizedTTL(request.TTL), "proxied": request.Proxied}
 			if err := client.call(ctx, http.MethodPost, "/zones/"+url.PathEscape(client.zoneID)+"/dns_records", payload, &applied); err != nil {
-				return domainbinding.RecordObservation{}, err
+				return domainbinding.RecordObservation{RecordDeleted: true}, err
 			}
 		} else {
 			return domainbinding.RecordObservation{}, &Error{Kind: ErrorRecordIdentity, Message: "record identity changed before update"}
@@ -241,16 +243,16 @@ func (client *Client) Apply(ctx context.Context, request domainbinding.ApplyRequ
 		defer timer.Stop()
 		select {
 		case <-ctx.Done():
-			return domainbinding.RecordObservation{}, ctx.Err()
+			return observation(applied), ctx.Err()
 		case <-timer.C:
 		}
 	}
 	var reread record
 	if err := client.call(ctx, http.MethodGet, "/zones/"+url.PathEscape(client.zoneID)+"/dns_records/"+url.PathEscape(applied.ID), nil, &reread); err != nil {
-		return domainbinding.RecordObservation{}, err
+		return observation(applied), err
 	}
 	if !strings.EqualFold(reread.Type, string(recordType)) || !recordContentMatches(recordType, reread.Content, desiredContent) || reread.TTL != applied.TTL || reread.Proxied != applied.Proxied {
-		return domainbinding.RecordObservation{}, &Error{Kind: ErrorRecordIdentity, Message: "record changed after apply"}
+		return observation(reread), &Error{Kind: ErrorRecordIdentity, Message: "record changed after apply"}
 	}
 	if reread.Proxied {
 		return observation(reread), nil

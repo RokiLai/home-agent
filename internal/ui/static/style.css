@@ -3,14 +3,19 @@
   --bg-sidebar: #0f172a;
   --bg-card: #111827;
   --bg-card-hover: #1f293d;
+  --bg-hover: var(--bg-card-hover);
+  --bg-surface: var(--bg-card);
   --bg-input: #0b1120;
   --border-color: #1e293b;
   --border-hover: #4f46e5;
 
   --text-primary: #f8fafc;
+  --text-main: var(--text-primary);
   --text-secondary: #94a3b8;
   --text-muted: #64748b;
 
+  --radius-sm: 6px;
+  --indigo: #6366f1;
   --primary: #6366f1;
   --primary-hover: #4f46e5;
   --primary-glow: rgba(99, 102, 241, 0.2);

@@ -38,6 +38,42 @@ const statuses = {
 
 let revision = 0;
 
+function clearNodeChildren(el) {
+  if (!el) return;
+  if (typeof el.replaceChildren === 'function') {
+    el.replaceChildren();
+  } else {
+    el.innerHTML = '';
+    if (Array.isArray(el.children)) el.children = [];
+  }
+}
+
+export function clearRouterMonitorView() {
+  revision++;
+  if (typeof document === 'undefined' || typeof document.getElementById !== 'function') return;
+  const checks = document.getElementById('routerMonitorChecks');
+  const cards = document.getElementById('routerMonitorCards');
+  const pipeline = document.getElementById('routerMonitorPipeline');
+  const updated = document.getElementById('routerMonitorUpdated');
+  const overviewMode = document.getElementById('routerMonitorOverviewMode');
+  const overviewReceived = document.getElementById('routerMonitorOverviewReceived');
+  const overviewSuccess = document.getElementById('routerMonitorOverviewSuccess');
+  const timeline = document.getElementById('routerMonitorTimeline');
+  const recoveryNotice = document.getElementById('routerMonitorRecoveryNotice');
+  clearNodeChildren(checks);
+  clearNodeChildren(cards);
+  clearNodeChildren(pipeline);
+  if (updated) updated.textContent = '';
+  if (overviewMode) overviewMode.textContent = '-';
+  if (overviewReceived) overviewReceived.textContent = '-';
+  if (overviewSuccess) overviewSuccess.textContent = '-';
+  clearNodeChildren(timeline);
+  if (recoveryNotice) {
+    recoveryNotice.textContent = '';
+    recoveryNotice.className = 'badge badge-secondary';
+  }
+}
+
 function formatTimestamp(ts) {
   if (!ts || ts.startsWith('0001-')) return '无数据';
   try {
@@ -67,14 +103,21 @@ export async function openRouterMonitor() {
   refresh.onclick = openRouterMonitor;
 
   function clearView() {
-    checks.replaceChildren();
-    if (cards) cards.replaceChildren();
-    if (pipeline) pipeline.replaceChildren();
-    updated.textContent = '';
+    clearNodeChildren(checks);
+    clearNodeChildren(cards);
+    clearNodeChildren(pipeline);
+    if (updated) updated.textContent = '';
     if (overviewMode) overviewMode.textContent = '-';
     if (overviewReceived) overviewReceived.textContent = '-';
     if (overviewSuccess) overviewSuccess.textContent = '-';
+    clearNodeChildren(timeline);
+    if (recoveryNotice) {
+      recoveryNotice.textContent = '';
+      recoveryNotice.className = 'badge badge-secondary';
+    }
   }
+
+  const timeline = document.getElementById('routerMonitorTimeline');
 
   if (!state.isAuthenticated) {
     status.textContent = '请先登录';
@@ -94,7 +137,7 @@ export async function openRouterMonitor() {
   refresh.disabled = true;
 
   try {
-    const response = await apiFetch('/api/v1/router-monitor');
+    const response = await apiFetch(`${state.serverHost}/api/v1/router-monitor`);
     if (!response.ok) throw new Error('status unavailable');
     const view = await response.json();
     if (request !== revision || state.currentPage !== 'routerMonitor') return;
@@ -291,14 +334,16 @@ export async function openRouterMonitor() {
     }
 
     // 恢复区域事件时间线渲染
-    const timeline = document.getElementById('routerMonitorTimeline');
     if (timeline) {
       timeline.replaceChildren();
     }
     try {
-      const eventsRes = await apiFetch('/api/v1/router-monitor/events');
+      const eventsRes = await apiFetch(`${state.serverHost}/api/v1/router-monitor/events`);
+      if (request !== revision || state.currentPage !== 'routerMonitor') return;
       if (eventsRes.ok) {
         const eventsData = await eventsRes.json();
+        if (request !== revision || state.currentPage !== 'routerMonitor') return;
+        if (timeline) timeline.replaceChildren();
         if (eventsData && eventsData.items && eventsData.items.length > 0) {
           if (recoveryNotice) {
             recoveryNotice.textContent = `已接入 (${eventsData.items.length} 条记录)`;
@@ -336,6 +381,7 @@ export async function openRouterMonitor() {
         }
       }
     } catch {
+      if (request !== revision || state.currentPage !== 'routerMonitor') return;
       if (recoveryNotice) {
         recoveryNotice.textContent = '事件读取失败';
         recoveryNotice.className = 'badge badge-danger';

@@ -410,7 +410,7 @@ export function createDeviceCardHTML(d) {
             <span class="detail-label">GitHub 凭据同步</span>
             <div style="display:flex; align-items:center; gap:6px; justify-content:flex-end;">
               <label class="github-sync-toggle" title="为该设备自动生成并注入 GitHub SSH 密钥与 gh 凭据">
-                <input type="checkbox" class="gh-sync-check" data-id="${escapeHTML(d.id)}" ${ghSyncChecked}>
+                <input type="checkbox" class="gh-sync-check" data-id="${escapeHTML(d.id)}" ${ghSyncChecked} ${state.currentUser?.role && state.currentUser.role !== 'owner' ? 'disabled' : ''}>
                 <span style="font-size:0.75rem; font-weight:600; color: ${d.github_sync_enabled ? 'var(--emerald)' : 'var(--text-muted)'};">
                   ${d.github_sync_enabled ? '已启用' : '已禁用'}
                 </span>
@@ -579,15 +579,26 @@ export function renderDeviceDetailView(deviceId, section = 'overview', options =
     }
   });
 
-  // Snapshot active inputs inside container before any DOM update
+  // Snapshot active inputs inside container ONLY when staying on the same device & section
+  if (!container.dataset) container.dataset = {};
+  const prevDeviceId = container.dataset.renderedDeviceId || '';
+  const prevSection = container.dataset.renderedSection || '';
+  const isSameContext = prevDeviceId === deviceId && prevSection === section;
+
   const preservedInputs = new Map();
   const activeEl = document.activeElement;
-  const isInputFocused = activeEl && container.contains && container.contains(activeEl) && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA');
+  const isInputFocused = isSameContext && activeEl && container.contains && container.contains(activeEl) && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA');
 
-  if (!options.resetInputs && typeof container.querySelectorAll === 'function') {
+  if (!options.resetInputs && isSameContext && typeof container.querySelectorAll === 'function') {
     container.querySelectorAll('input, textarea').forEach(el => {
-      if (el.id && (el.value || el === activeEl)) {
+      const isCheckable = el.type === 'checkbox' || el.type === 'radio';
+      const isDirty = isCheckable
+        ? Boolean(el.checked) !== Boolean(el.defaultChecked)
+        : el.value !== (el.defaultValue ?? '');
+      if (el.id && (el === activeEl || isDirty)) {
         preservedInputs.set(el.id, {
+          isCheckable,
+          checked: Boolean(el.checked),
           value: el.value,
           isFocused: el === activeEl,
           selectionStart: el.selectionStart,
@@ -597,29 +608,58 @@ export function renderDeviceDetailView(deviceId, section = 'overview', options =
     });
   }
 
-  // If this render is triggered by background polling and user is actively interacting with an input:
+  // If this render is triggered by background polling and user is actively interacting with or edited an input:
   if (options.isPolling && (isInputFocused || preservedInputs.size > 0 || isSSHPortSaving(deviceId))) {
-    return;
+    return false;
   }
 
   if (section === 'health') {
     const reasons = (device.health && device.health.reasons) || [];
-    const metrics = (device.health && device.health.metrics) || {};
-    const cpu = metrics.cpu_usage !== undefined ? `${metrics.cpu_usage}%` : '未上报';
-    const mem = metrics.mem_usage !== undefined ? `${metrics.mem_usage}%` : '未上报';
-    const sampledAt = metrics.sampled_at ? new Date(metrics.sampled_at).toLocaleString() : '未上报';
+    const facts = (device.health && device.health.facts) || device.runtime || null;
+    const metrics = (device.health && device.health.metrics) || null;
+    let cpu = '未上报';
+    if (facts && (facts.logical_cpu_count || (facts.load_1 !== undefined && facts.load_1 !== null))) {
+      cpu = `${facts.logical_cpu_count || '-'} 核` + (facts.load_1 !== undefined && facts.load_1 !== null ? ` · Load ${Number(facts.load_1).toFixed(2)}` : '');
+    } else if (metrics && metrics.cpu_usage !== undefined) {
+      cpu = `${metrics.cpu_usage}%`;
+    }
+
+    let mem = '未上报';
+    if (facts && Number.isFinite(facts.memory_total_bytes) && Number.isFinite(facts.memory_available_bytes)
+      && facts.memory_total_bytes > 0 && facts.memory_available_bytes >= 0 && facts.memory_available_bytes <= facts.memory_total_bytes) {
+      const ratio = Math.round(((facts.memory_total_bytes - facts.memory_available_bytes) / facts.memory_total_bytes) * 100);
+      const totalMiB = Math.round(facts.memory_total_bytes / (1024 * 1024));
+      const usedMiB = totalMiB - Math.round(facts.memory_available_bytes / (1024 * 1024));
+      mem = `${ratio}% (${usedMiB} / ${totalMiB} MiB)`;
+    } else if (metrics && metrics.mem_usage !== undefined) {
+      mem = `${metrics.mem_usage}%`;
+    }
+
+    let disk = '';
+    if (facts && Number.isFinite(facts.disk_total_bytes) && Number.isFinite(facts.disk_available_bytes)
+      && facts.disk_total_bytes > 0 && facts.disk_available_bytes >= 0 && facts.disk_available_bytes <= facts.disk_total_bytes) {
+      const ratio = Math.round(((facts.disk_total_bytes - facts.disk_available_bytes) / facts.disk_total_bytes) * 100);
+      const totalGiB = (facts.disk_total_bytes / (1024 * 1024 * 1024)).toFixed(1);
+      const usedGiB = ((facts.disk_total_bytes - facts.disk_available_bytes) / (1024 * 1024 * 1024)).toFixed(1);
+      disk = `${ratio}% (${usedGiB} / ${totalGiB} GiB)`;
+    }
+
+    const rawSampledAt = facts?.observed_at || metrics?.sampled_at;
+    const sampledAt = rawSampledAt ? new Date(rawSampledAt).toLocaleString() : '未上报';
 
     container.innerHTML = `
       <div class="detail-section-health">
         <div class="card mb-3">
           <div class="card-header"><strong>当前健康原因与诊断</strong></div>
           <div class="card-body">
-            ${reasons.length === 0 ? '<p class="text-success">设备当前各项指标与健康结论正常。</p>' : reasons.map(r => `
+            ${reasons.length === 0 ? '<p class="text-success">设备当前各项指标与健康结论正常。</p>' : reasons.map(r => {
+              const suggestion = r.suggested_action || r.suggestion;
+              return `
               <div class="reason-item mb-2" style="border-left: 3px solid var(--amber); padding-left: 10px;">
                 <div style="font-weight: 600;">${escapeHTML(r.summary)}</div>
-                ${r.suggestion ? `<div class="text-muted font-sm">${escapeHTML(r.suggestion)}</div>` : ''}
-              </div>
-            `).join('')}
+                ${suggestion ? `<div class="text-muted font-sm">${escapeHTML(suggestion)}</div>` : ''}
+              </div>`;
+            }).join('')}
           </div>
         </div>
 		<div class="card mb-3 domain-bindings-panel" id="deviceDomainBindings" data-device-id="${escapeHTML(device.id)}" data-revision="0">
@@ -632,7 +672,7 @@ export function renderDeviceDetailView(deviceId, section = 'overview', options =
 				<option value="CNAME">CNAME</option>
 			  </select>
 			  <input id="deviceDomainBindingInput" class="form-control" style="flex:1; min-width:180px;" placeholder="例如 mbp.rokilai.online">
-			  <button class="btn btn-primary" onclick="createDeviceDomainBinding('${escapeHTML(device.id)}')">预检并添加</button>
+			  <button class="btn btn-primary" data-device-id="${escapeHTML(device.id)}" onclick="createDeviceDomainBinding(this.dataset.deviceId)">预检并添加</button>
 			</div>
 			<div id="deviceDomainBindingCnameFields" style="display:none; gap:8px; margin-top:8px; align-items:center; flex-wrap:wrap;">
 			  <input id="deviceDomainBindingTargetInput" class="form-control" style="flex:1; min-width:180px;" placeholder="CNAME 目标域名，例如 rokilai.online" value="rokilai.online">
@@ -646,8 +686,9 @@ export function renderDeviceDetailView(deviceId, section = 'overview', options =
         <div class="card">
           <div class="card-header"><strong>运行指标与采样时间</strong></div>
           <div class="card-body detail-grid">
-            <div><span class="text-muted">CPU 使用率:</span> <strong>${escapeHTML(cpu)}</strong></div>
+            <div><span class="text-muted">CPU / 负载:</span> <strong>${escapeHTML(cpu)}</strong></div>
             <div><span class="text-muted">内存使用率:</span> <strong>${escapeHTML(mem)}</strong></div>
+            ${disk ? `<div><span class="text-muted">磁盘使用率:</span> <strong>${escapeHTML(disk)}</strong></div>` : ''}
             <div><span class="text-muted">采样时间:</span> <span>${escapeHTML(sampledAt)}</span></div>
           </div>
         </div>
@@ -662,7 +703,8 @@ export function renderDeviceDetailView(deviceId, section = 'overview', options =
     const portArg = device.ssh_port && device.ssh_port !== 22 ? `-p ${device.ssh_port} ` : '';
     const primaryIP = (device.addresses && device.addresses[0]) || device.hostname || '127.0.0.1';
     const sshCmd = `ssh ${portArg}${device.ssh_user || 'root'}@${primaryIP}`;
-    const shared = device.shared_users || [];
+    const shared = Array.isArray(device.shared_users) ? device.shared_users : [];
+    const hasGrantLoader = typeof window !== 'undefined' && typeof window.loadDeviceDetailGrants === 'function';
 
     container.innerHTML = `
       <div class="detail-section-ssh">
@@ -680,26 +722,29 @@ export function renderDeviceDetailView(deviceId, section = 'overview', options =
             </div>
           </div>
           <div class="card-footer mt-3" style="display:flex; justify-content:flex-end;">
-            <button class="btn btn-primary btn-sm btn-detail-sync" onclick="handleDetailSync('${escapeHTML(device.id)}', '${escapeHTML(device.hostname || '')}')">立即同步公钥</button>
+            <button class="btn btn-primary btn-sm btn-detail-sync" data-device-id="${escapeHTML(device.id)}" data-device-hostname="${escapeHTML(device.hostname || '')}" onclick="handleDetailSync(this.dataset.deviceId, this.dataset.deviceHostname)">立即同步公钥</button>
           </div>
         </div>
         <div class="card">
           <div class="card-header"><strong>设备共享与访问授权</strong></div>
-          <div class="card-body">
-            ${shared.length === 0 ? '<p class="text-muted font-sm">当前设备未向其他用户共享授权。</p>' : `
+          <div class="card-body" id="deviceDetailGrantsList" data-device-id="${escapeHTML(device.id)}">
+            ${shared.length > 0 ? `
               <div class="shared-users-list">
                 ${shared.map(u => `
                   <div class="shared-user-row" style="display:flex; justify-content:space-between; padding:6px 0; border-bottom:1px solid var(--border-color);">
                     <span>${escapeHTML(u.username || u.user_id)}</span>
-                    <span class="badge badge-secondary font-sm">${escapeHTML(u.permission || 'view')}</span>
+                    <span class="badge badge-secondary font-sm">${escapeHTML(u.permission || u.level || 'view')}</span>
                   </div>
                 `).join('')}
               </div>
-            `}
+            ` : (hasGrantLoader ? '<p class="text-muted font-sm">正在加载共享授权…</p>' : '<p class="text-muted font-sm">当前设备未向其他用户共享授权。</p>')}
           </div>
         </div>
       </div>
     `;
+    if (shared.length === 0 && hasGrantLoader) {
+      window.loadDeviceDetailGrants(device.id);
+    }
   } else if (section === 'network') {
     const addresses = device.addresses || [];
     const ipv4List = addresses.filter(a => !a.includes(':'));
@@ -713,13 +758,13 @@ export function renderDeviceDetailView(deviceId, section = 'overview', options =
             <div style="grid-column: 1 / -1;">
               <span class="text-muted">IPv4 地址:</span>
               <div class="ip-display-box mt-1" style="display:flex; flex-wrap:wrap; gap:6px;">
-                ${ipv4List.length ? ipv4List.map(ip => `<span class="ip-chip btn-copy-ip" data-ip="${escapeHTML(ip)}" onclick="copyToClipboard('${escapeHTML(ip)}', '已复制 IPv4')">${escapeHTML(ip)}</span>`).join('') : '<span class="text-muted">无 IPv4 地址</span>'}
+                ${ipv4List.length ? ipv4List.map(ip => `<span class="ip-chip btn-copy-ip" data-ip="${escapeHTML(ip)}" onclick="copyToClipboard(this.dataset.ip, '已复制 IPv4')">${escapeHTML(ip)}</span>`).join('') : '<span class="text-muted">无 IPv4 地址</span>'}
               </div>
             </div>
             <div style="grid-column: 1 / -1;">
               <span class="text-muted">IPv6 地址:</span>
               <div class="ip-display-box mt-1" style="display:flex; flex-wrap:wrap; gap:6px;">
-                ${ipv6List.length ? ipv6List.map(ip => `<span class="ip-chip ip-v6-chip btn-copy-ip" data-ip="${escapeHTML(ip)}" onclick="copyToClipboard('${escapeHTML(ip)}', '已复制 IPv6')">${escapeHTML(ip)}</span>`).join('') : '<span class="text-muted">无 IPv6 地址</span>'}
+                ${ipv6List.length ? ipv6List.map(ip => `<span class="ip-chip ip-v6-chip btn-copy-ip" data-ip="${escapeHTML(ip)}" onclick="copyToClipboard(this.dataset.ip, '已复制 IPv6')">${escapeHTML(ip)}</span>`).join('') : '<span class="text-muted">无 IPv6 地址</span>'}
               </div>
             </div>
             <div><span class="text-muted">物理 MAC:</span> <span class="font-mono">${escapeHTML(device.mac || '未上报')}</span></div>
@@ -797,14 +842,14 @@ export function renderDeviceDetailView(deviceId, section = 'overview', options =
                 <div style="font-weight:600;">远程关闭设备</div>
                 <div class="text-muted font-sm">通过 Agent 发送系统关机信号，关机后将断开连接。</div>
               </div>
-              <button class="btn btn-warning btn-detail-shutdown" onclick="handleDetailShutdown('${escapeHTML(device.id)}', '${escapeHTML(device.hostname || '')}')">远程关机</button>
+              <button class="btn btn-warning btn-detail-shutdown" data-device-id="${escapeHTML(device.id)}" data-device-hostname="${escapeHTML(device.hostname || '')}" onclick="handleDetailShutdown(this.dataset.deviceId, this.dataset.deviceHostname)">远程关机</button>
             </div>
             <div class="danger-zone-row" style="border-top:1px solid var(--border-color); padding-top:12px;">
               <div>
                 <div style="font-weight:600; color:var(--rose);">移除此设备</div>
                 <div class="text-muted font-sm">从控制平面注销该受管节点，注销后设备凭据将失效。</div>
               </div>
-              <button class="btn btn-danger btn-detail-remove" onclick="handleDetailRemove('${escapeHTML(device.id)}', '${escapeHTML(device.hostname || '')}')">移除此设备</button>
+              <button class="btn btn-danger btn-detail-remove" data-device-id="${escapeHTML(device.id)}" data-device-hostname="${escapeHTML(device.hostname || '')}" onclick="handleDetailRemove(this.dataset.deviceId, this.dataset.deviceHostname)">移除此设备</button>
             </div>
           </div>
         </div>
@@ -836,11 +881,18 @@ export function renderDeviceDetailView(deviceId, section = 'overview', options =
     `;
   }
 
+  container.dataset.renderedDeviceId = deviceId;
+  container.dataset.renderedSection = section;
+
   if (preservedInputs.size > 0) {
     preservedInputs.forEach((saved, id) => {
       const el = document.getElementById(id);
       if (el) {
-        el.value = saved.value;
+        if (saved.isCheckable) {
+          el.checked = saved.checked;
+        } else {
+          el.value = saved.value;
+        }
         if (saved.isFocused) {
           el.focus?.();
           if (typeof saved.selectionStart === 'number' && typeof saved.selectionEnd === 'number') {
@@ -850,4 +902,5 @@ export function renderDeviceDetailView(deviceId, section = 'overview', options =
       }
     });
   }
+  return true;
 }

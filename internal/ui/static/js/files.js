@@ -49,9 +49,9 @@ export function renderFileList(data) {
       <td>${escapeHTML(formatDate(file.created_at))}</td>
       <td>${escapeHTML(formatDate(file.expires_at))}</td>
       <td><div class="file-actions">
-        <button class="btn btn-icon btn-secondary" title="下载文件" aria-label="下载 ${escapeHTML(file.name)}" onclick="window.downloadFile('${escapeHTML(file.id)}')">&#8595;</button>
-        <button class="btn btn-icon btn-secondary" title="管理限时链接" aria-label="管理 ${escapeHTML(file.name)} 的限时链接" onclick="window.openFileLinks('${escapeHTML(file.id)}', '${escapeHTML(file.name)}')">&#128279;</button>
-        <button class="btn btn-icon btn-danger-ghost" title="删除文件" aria-label="删除 ${escapeHTML(file.name)}" onclick="window.deleteFile('${escapeHTML(file.id)}', '${escapeHTML(file.name)}')">&#128465;</button>
+        <button class="btn btn-icon btn-secondary" title="下载文件" aria-label="下载 ${escapeHTML(file.name)}" data-file-id="${escapeHTML(file.id)}" onclick="window.downloadFile(this.dataset.fileId)">&#8595;</button>
+        <button class="btn btn-icon btn-secondary" title="管理限时链接" aria-label="管理 ${escapeHTML(file.name)} 的限时链接" data-file-id="${escapeHTML(file.id)}" data-file-name="${escapeHTML(file.name)}" onclick="window.openFileLinks(this.dataset.fileId, this.dataset.fileName)">&#128279;</button>
+        <button class="btn btn-icon btn-danger-ghost" title="删除文件" aria-label="删除 ${escapeHTML(file.name)}" data-file-id="${escapeHTML(file.id)}" data-file-name="${escapeHTML(file.name)}" onclick="window.deleteFile(this.dataset.fileId, this.dataset.fileName)">&#128465;</button>
       </div></td>
     </tr>`).join('');
 }
@@ -116,10 +116,12 @@ export function uploadSelectedFile() {
   const data = new FormData(); data.append('file', file);
   const xhr = new XMLHttpRequest();
   xhr.open('POST', `${state.serverHost}/api/v1/files`);
-  xhr.withCredentials = true;
+  xhr.withCredentials = !state.serverHost;
   uploadInProgress = true;
   uploadRetryAvailable = false;
   setUploadButton('上传中 0%', true);
+  if (bar) bar.style.width = '0%';
+  if (text) text.innerText = '';
   if (progress) progress.classList.remove('hidden');
   xhr.upload.addEventListener('progress', event => {
     if (!event.lengthComputable) return;
@@ -134,6 +136,9 @@ export function uploadSelectedFile() {
   });
   xhr.addEventListener('loadend', async () => {
     uploadInProgress = false;
+    if (progress) progress.classList.add('hidden');
+    if (bar) bar.style.width = '0%';
+    if (text) text.innerText = '';
     if (xhr.status === 201) {
       let uploadedFile = null;
       try { uploadedFile = JSON.parse(xhr.responseText); } catch (_) {}
@@ -177,7 +182,7 @@ function renderLinks(links) {
   if (!list) return;
   list.innerHTML = links.length ? links.map(link => `
     <div class="file-link-row"><span>有效至 ${escapeHTML(formatDate(link.expires_at))}${link.revoked_at ? '（已撤销）' : ''}</span>
-    ${link.revoked_at ? '' : `<button class="btn btn-secondary btn-sm" onclick="window.revokeFileLink('${escapeHTML(link.id)}')">撤销</button>`}</div>`).join('') : '<p class="text-muted">尚未创建限时链接</p>';
+    ${link.revoked_at ? '' : `<button class="btn btn-secondary btn-sm" data-link-id="${escapeHTML(link.id)}" onclick="window.revokeFileLink(this.dataset.linkId)">撤销</button>`}</div>`).join('') : '<p class="text-muted">尚未创建限时链接</p>';
 }
 
 async function loadLinks() {

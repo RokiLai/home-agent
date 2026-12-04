@@ -4,15 +4,26 @@ import { escapeHTML, showToast, addLog } from './utils.js';
 import { canOpenModal, requestOpenModal, requestCloseModal } from './modals.js';
 
 export async function fetchGitHubStatus() {
+  const githubLoading = document.getElementById('githubLoading');
+  const githubConnected = document.getElementById('githubConnected');
+  const githubDisconnected = document.getElementById('githubDisconnected');
   try {
     const res = await apiFetch(`${state.serverHost}/api/v1/github/status`);
-    if (!res.ok) return;
+    if (!res.ok) {
+      if (githubLoading) githubLoading.classList.add('hidden');
+      if (res.status === 403) {
+        if (githubConnected) githubConnected.classList.add('hidden');
+        if (githubDisconnected) githubDisconnected.classList.remove('hidden');
+      }
+      return;
+    }
 
     const data = await res.json();
     state.latestGitHubData = data;
     renderGitHubStatus(data);
     renderDashboardGitHubBrief(data);
   } catch (err) {
+    if (githubLoading) githubLoading.classList.add('hidden');
     console.error('Fetch GitHub status error:', err);
   }
 }
@@ -139,10 +150,12 @@ export async function handleToggleGitHubSync(deviceID, enabled, onRefresh) {
     if (onRefresh) {
       await onRefresh();
     }
+    return true;
   } catch (err) {
     console.error('Failed to toggle github sync:', err);
     showToast(`设置失败: ${err.message}`);
     addLog('warn', `更新 GitHub 权限失败: ${err.message}`);
+    return false;
   }
 }
 

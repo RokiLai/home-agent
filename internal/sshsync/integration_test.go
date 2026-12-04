@@ -2,6 +2,7 @@ package sshsync
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -81,5 +82,37 @@ func TestSSHPathOptionQuotesSpacesAndSpecialCharacters(t *testing.T) {
 	}
 	if _, err := sshPathOption("UserKnownHostsFile", "bad\npath"); err == nil {
 		t.Fatal("expected newline path to be rejected")
+	}
+}
+
+func TestSyncDeviceRejectsDangerousSSHUser(t *testing.T) {
+	dir := t.TempDir()
+	binDir := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(binDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(dir, "ssh-invoked")
+	sshScript := filepath.Join(binDir, "ssh")
+	if err := os.WriteFile(sshScript, []byte("#!/bin/sh\ntouch \""+marker+"\"\nexit 1\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	regPath := filepath.Join(dir, "devices.json")
+	dirtyJSON := `{"devices":[{"id":"dirty-dev","hostname":"dirty","os":"linux","arch":"amd64","ssh_user":"-oProxyCommand=id","ssh_port":22,"public_key":"ssh-ed25519 AAAA","addresses":["198.51.100.10"]}],"grants":[]}`
+	if err := os.WriteFile(regPath, []byte(dirtyJSON), 0600); err != nil {
+		t.Fatal(err)
+	}
+	r, err := registry.Open(regPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &Controller{Registry: r, ACLPath: filepath.Join(dir, "acl.yaml"), KnownHosts: filepath.Join(dir, "known_hosts")}
+	result := c.SyncDevice(context.Background(), "dirty-dev")
+	if result.Error == "" || !strings.Contains(result.Error, "invalid ssh_user") {
+		t.Fatalf("expected invalid ssh_user error, got %#v", result)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("ssh binary must never be executed for invalid ssh_user")
 	}
 }

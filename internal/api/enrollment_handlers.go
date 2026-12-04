@@ -118,6 +118,30 @@ func (s *Server) deleteEnrollmentToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	actor := auth.GetActorFromContext(r.Context())
+	if actor != nil && actor.Role != auth.RoleOwner {
+		var tokens []*auth.ClaimToken
+		if s.ControlPlane != nil {
+			tokens, _ = s.ControlPlane.ListClaimTokens(r.Context())
+		} else {
+			tokens = s.EnrollmentManager.ListActiveTokens()
+		}
+		owned := false
+		for _, t := range tokens {
+			if t.ID == tokenID && (t.CreatedByUserID == actor.UserID || t.OwnerUserID == actor.UserID) {
+				owned = true
+				break
+			}
+		}
+		if !owned {
+			writeJSON(w, http.StatusNotFound, map[string]string{
+				"error":   "not_found",
+				"message": "Claim token not found",
+			})
+			return
+		}
+	}
+
 	if s.ControlPlane != nil {
 		_ = s.ControlPlane.RevokeClaimToken(r.Context(), tokenID)
 	} else {

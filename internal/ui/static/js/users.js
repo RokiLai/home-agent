@@ -45,14 +45,14 @@ export function renderUsersTable(users) {
       const toggleActionClass = u.status === 'active' ? 'btn-danger-ghost' : 'btn-success-ghost';
       actionButtons = `
         <div class="table-actions">
-          <button class="btn btn-xs btn-secondary" onclick="window.openResetUserPasswordModal('${u.id}', '${escapeHTML(u.username)}')">重置密码</button>
-          <select class="select-role-inline" onchange="window.handleRoleChange('${u.id}', this.value)">
+          <button class="btn btn-xs btn-secondary" data-user-id="${escapeHTML(u.id)}" data-username="${escapeHTML(u.username)}" onclick="window.openResetUserPasswordModal(this.dataset.userId, this.dataset.username)">重置密码</button>
+          <select class="select-role-inline" data-user-id="${escapeHTML(u.id)}" onchange="window.handleRoleChange(this.dataset.userId, this.value)">
             <option value="owner" ${u.role === 'owner' ? 'selected' : ''}>所有者</option>
             <option value="admin" ${u.role === 'admin' ? 'selected' : ''}>管理员</option>
             <option value="viewer" ${u.role === 'viewer' ? 'selected' : ''}>只读访客</option>
           </select>
-          <button class="btn btn-xs ${toggleActionClass}" onclick="window.handleToggleUserStatus('${u.id}', '${u.status}')">${toggleActionText}</button>
-          <button class="btn btn-xs btn-danger-ghost" onclick="window.handleDeleteUser('${u.id}', '${escapeHTML(u.username)}')">删除</button>
+          <button class="btn btn-xs ${toggleActionClass}" data-user-id="${escapeHTML(u.id)}" data-status="${escapeHTML(u.status)}" onclick="window.handleToggleUserStatus(this.dataset.userId, this.dataset.status)">${toggleActionText}</button>
+          <button class="btn btn-xs btn-danger-ghost" data-user-id="${escapeHTML(u.id)}" data-username="${escapeHTML(u.username)}" onclick="window.handleDeleteUser(this.dataset.userId, this.dataset.username)">删除</button>
         </div>
       `;
     } else if (isSelf) {

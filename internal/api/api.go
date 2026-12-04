@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -124,12 +125,20 @@ type Server struct {
 	version            int64
 	wakeRateLimit      sync.Map
 	versionRefreshRate sync.Map
+	uiHandler          http.Handler
 }
 
 // Handler 构建并返回包含所有 REST API、SSE 控制流及 Web UI 的 HTTP 请求多路复用路由处理器。
 func (s *Server) Handler() http.Handler {
 	if s.UpgradePlans == nil {
 		s.UpgradePlans = upgradeplan.NewService()
+	}
+	if s.Commands != nil {
+		s.Commands.SetOnExpired(func(c command.Command) {
+			if c.Kind == command.KindUpgrade {
+				s.terminateActiveUpgradePlanForCommand(c.DeviceID, c.ID, upgradeplan.StageFailed, "command_timeout")
+			}
+		})
 	}
 	if s.Commands != nil && s.Registry != nil {
 		s.recoverCommandProjections()
@@ -185,11 +194,11 @@ func (s *Server) Handler() http.Handler {
 		requireDevice = func(next http.Handler) http.Handler { return auth.Bearer(s.Token, next) }
 	}
 
-	var requireAdminOrDevice func(http.Handler) http.Handler
-	if s.SessionManager != nil && s.Registry != nil {
-		requireAdminOrDevice = auth.RequireAdminOrDevice(s.SessionManager, s.Registry)
-	} else {
-		requireAdminOrDevice = func(next http.Handler) http.Handler { return auth.Bearer(s.Token, next) }
+	requirePermOrDevice := func(perm auth.Permission, resResolver func(r *http.Request) auth.ResourceRef) func(http.Handler) http.Handler {
+		if s.SessionManager != nil && s.Registry != nil {
+			return auth.RequirePermissionOrDevice(s.SessionManager, s.Authorizer, s.Registry, perm, resResolver)
+		}
+		return func(next http.Handler) http.Handler { return auth.Bearer(s.Token, next) }
 	}
 
 	requireLoopbackOr := func(base func(http.Handler) http.Handler) func(http.Handler) http.Handler {
@@ -200,7 +209,7 @@ func (s *Server) Handler() http.Handler {
 					return
 				}
 				bearer := auth.ExtractBearerToken(r)
-				if s.Token != "" && bearer != "" && bearer == s.Token {
+				if s.Token != "" && len(bearer) == len(s.Token) && subtle.ConstantTimeCompare([]byte(bearer), []byte(s.Token)) == 1 {
 					next.ServeHTTP(w, r)
 					return
 				}
@@ -223,7 +232,9 @@ func (s *Server) Handler() http.Handler {
 	}
 
 	// Web Dashboard UI routes
-	mux.Handle("GET /static/", http.StripPrefix("/static/", ui.Handler()))
+	uiHandler := ui.Handler()
+	s.uiHandler = uiHandler
+	mux.Handle("GET /static/", http.StripPrefix("/static/", uiHandler))
 	mux.HandleFunc("GET /{$}", s.indexPage)
 	mux.HandleFunc("GET /dashboard", s.indexPage)
 
@@ -245,11 +256,11 @@ func (s *Server) Handler() http.Handler {
 	// User Management routes (Multi-User RBAC Protected)
 	mux.Handle("GET /api/v1/users", requirePerm(auth.PermUsersRead, nil)(http.HandlerFunc(s.listUsers)))
 	mux.Handle("POST /api/v1/users", requirePerm(auth.PermUsersCreate, nil)(http.HandlerFunc(s.createUser)))
-	mux.Handle("PATCH /api/v1/users/{id}", requirePerm(auth.PermUsersUpdateRole, nil)(http.HandlerFunc(s.updateUserRole)))
-	mux.Handle("POST /api/v1/users/{id}/disable", requirePerm(auth.PermUsersDisable, nil)(http.HandlerFunc(s.disableUser)))
-	mux.Handle("POST /api/v1/users/{id}/enable", requirePerm(auth.PermUsersDisable, nil)(http.HandlerFunc(s.enableUser)))
-	mux.Handle("POST /api/v1/users/{id}/password-reset", requirePerm(auth.PermUsersResetPassword, nil)(http.HandlerFunc(s.resetUserPassword)))
-	mux.Handle("DELETE /api/v1/users/{id}", requirePerm(auth.PermUsersDelete, nil)(http.HandlerFunc(s.deleteUser)))
+	mux.Handle("PATCH /api/v1/users/{id}", requirePerm(auth.PermUsersUpdateRole, auth.ResolveUserFromPath)(http.HandlerFunc(s.updateUserRole)))
+	mux.Handle("POST /api/v1/users/{id}/disable", requirePerm(auth.PermUsersDisable, auth.ResolveUserFromPath)(http.HandlerFunc(s.disableUser)))
+	mux.Handle("POST /api/v1/users/{id}/enable", requirePerm(auth.PermUsersDisable, auth.ResolveUserFromPath)(http.HandlerFunc(s.enableUser)))
+	mux.Handle("POST /api/v1/users/{id}/password-reset", requirePerm(auth.PermUsersResetPassword, auth.ResolveUserFromPath)(http.HandlerFunc(s.resetUserPassword)))
+	mux.Handle("DELETE /api/v1/users/{id}", requirePerm(auth.PermUsersDelete, auth.ResolveUserFromPath)(http.HandlerFunc(s.deleteUser)))
 
 	// Enrollment / Claim Token Management (RBAC Protected)
 	mux.Handle("POST /api/v1/enrollment-tokens", requirePerm(auth.PermDevicesClaimTokenCreate, nil)(http.HandlerFunc(s.createEnrollmentToken)))
@@ -258,8 +269,8 @@ func (s *Server) Handler() http.Handler {
 
 	// Device Claim (Claim Token Header Protected)
 	mux.HandleFunc("POST /api/v1/devices/claim", s.claimDevice)
-	// Legacy Register (Legacy compatibility / Claim Token)
-	mux.HandleFunc("POST /api/v1/devices/register", s.register)
+	// Legacy Register (Owner session protected; legacy HOMEAGENT_JOIN_TOKEN migration uses POST /api/v1/devices/claim)
+	mux.Handle("POST /api/v1/devices/register", requirePerm(auth.PermInstanceSettingsManage, nil)(http.HandlerFunc(s.register)))
 
 	// Device Sharing & Transfer routes
 	mux.Handle("GET /api/v1/devices/{id}/grants", requirePerm(auth.PermDevicesShare, auth.ResolveDeviceFromPath)(http.HandlerFunc(s.listDeviceGrants)))
@@ -342,10 +353,10 @@ func (s *Server) Handler() http.Handler {
 	}
 	mux.Handle("PUT /api/v1/devices/{id}/facts", requireDevice(http.HandlerFunc(s.putDeviceFacts)))
 
-	// IPv6 & DDNS Control Plane routes (Admin or Device)
-	mux.Handle("PUT /api/v1/devices/{id}/network-state", requireAdminOrDevice(http.HandlerFunc(s.putDeviceNetworkState)))
-	mux.Handle("GET /api/v1/devices/{id}/network-state", requireAdminOrDevice(http.HandlerFunc(s.getDeviceNetworkState)))
-	mux.Handle("GET /api/v1/devices/{id}/ipv6", requireLoopbackOr(requireAdminOrDevice)(http.HandlerFunc(s.getDeviceIPv6Text)))
+	// IPv6 & DDNS Control Plane routes (Permissioned Admin or Device)
+	mux.Handle("PUT /api/v1/devices/{id}/network-state", requirePermOrDevice(auth.PermDevicesUpdate, auth.ResolveDeviceFromPath)(http.HandlerFunc(s.putDeviceNetworkState)))
+	mux.Handle("GET /api/v1/devices/{id}/network-state", requirePermOrDevice(auth.PermDevicesRead, auth.ResolveDeviceFromPath)(http.HandlerFunc(s.getDeviceNetworkState)))
+	mux.Handle("GET /api/v1/devices/{id}/ipv6", requireLoopbackOr(requirePermOrDevice(auth.PermDevicesRead, auth.ResolveDeviceFromPath))(http.HandlerFunc(s.getDeviceIPv6Text)))
 	mux.Handle("GET /api/v1/devices/{id}/domain-bindings", requirePerm(auth.PermDevicesRead, auth.ResolveDeviceFromPath)(http.HandlerFunc(s.listDeviceDomainBindings)))
 	mux.Handle("POST /api/v1/devices/{id}/domain-bindings/preflight", requirePerm(auth.PermDevicesUpdate, auth.ResolveDeviceFromPath)(http.HandlerFunc(s.preflightDeviceDomainBinding)))
 	mux.Handle("POST /api/v1/devices/{id}/domain-bindings", requirePerm(auth.PermDevicesUpdate, auth.ResolveDeviceFromPath)(http.HandlerFunc(s.createDeviceDomainBinding)))
@@ -421,10 +432,18 @@ func (s *Server) putDeviceFacts(w http.ResponseWriter, r *http.Request) {
 	d.AgentVersion = req.AgentVersion
 	d.OS = req.OS
 	d.Arch = req.Arch
-	if req.SSHUser != "" && !strings.HasSuffix(req.SSHUser, "$") {
-		d.SSHUser = req.SSHUser
-	} else if strings.HasSuffix(req.SSHUser, "$") && s.Log != nil {
-		s.Log.Warn("rejected_machine_account_ssh_user", "device_id", d.ID, "ssh_user", req.SSHUser)
+	if req.SSHUser != "" {
+		if strings.HasSuffix(req.SSHUser, "$") {
+			if s.Log != nil {
+				s.Log.Warn("rejected_machine_account_ssh_user", "device_id", d.ID, "ssh_user", req.SSHUser)
+			}
+		} else {
+			if err := device.ValidateSSHUser(req.SSHUser); err != nil {
+				http.Error(w, "invalid ssh_user", http.StatusBadRequest)
+				return
+			}
+			d.SSHUser = req.SSHUser
+		}
 	}
 	if req.SSHPort < 0 || req.SSHPort > 65535 {
 		http.Error(w, "invalid ssh_port", http.StatusBadRequest)
@@ -577,14 +596,17 @@ func normalizeProtocols(in []int) []int {
 	return out
 }
 
-func (s *Server) indexPage(w http.ResponseWriter, _ *http.Request) {
-	content, err := ui.GetIndexHTML()
-	if err != nil {
-		http.Error(w, "internal server error", http.StatusInternalServerError)
-		return
+func (s *Server) indexPage(w http.ResponseWriter, r *http.Request) {
+	handler := s.uiHandler
+	if handler == nil {
+		handler = ui.Handler()
 	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = w.Write(content)
+	req := r.Clone(r.Context())
+	urlCopy := *r.URL
+	urlCopy.Path = "/"
+	urlCopy.RawPath = ""
+	req.URL = &urlCopy
+	handler.ServeHTTP(w, req)
 }
 
 func (s *Server) adminKey(w http.ResponseWriter, _ *http.Request) {
@@ -697,6 +719,17 @@ func (s *Server) patchDevice(w http.ResponseWriter, r *http.Request) {
 	if req.MAC != nil && strings.TrimSpace(*req.MAC) != "" {
 		if _, _, err := wol.ParseAndValidateMAC(*req.MAC); err != nil {
 			http.Error(w, "invalid MAC address: "+err.Error(), 400)
+			return
+		}
+	}
+
+	if req.GitHubSyncEnabled != nil && s.SessionManager != nil {
+		actor := auth.GetActorFromContext(r.Context())
+		if actor == nil || !auth.RoleHasPermission(actor.Role, auth.PermGitHubManage) {
+			writeJSON(w, http.StatusForbidden, map[string]string{
+				"error":   "forbidden",
+				"message": "GitHub sync management requires owner permission",
+			})
 			return
 		}
 	}
@@ -1016,6 +1049,30 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid JSON request", 400)
 		return
 	}
+	d.DeviceTokenHash = ""
+	d.GitHubSyncEnabled = false
+	d.GitHubStatus = ""
+	d.GitHubKeyID = 0
+	d.GitHubFingerprint = ""
+	d.GitHubUpdatedAt = time.Time{}
+	d.SyncStatus = ""
+	d.AppliedVersion = 0
+	d.AppliedHash = ""
+	d.SyncError = ""
+	d.SyncUpdatedAt = time.Time{}
+	d.UpgradeTransactionID = ""
+	d.UpgradeFenceRevision = 0
+	d.UpgradeReleaseSequence = 0
+	d.ConfirmedManifestDigest = ""
+	d.RunningBundleDigest = ""
+	d.UpgradeSecurityMode = ""
+	if actor := auth.GetActorFromContext(r.Context()); actor != nil {
+		if actor.Role != auth.RoleOwner || strings.TrimSpace(d.OwnerUserID) == "" {
+			d.OwnerUserID = actor.UserID
+		}
+	} else {
+		d.OwnerUserID = ""
+	}
 	saved, err := s.Registry.Save(d)
 	if err != nil {
 		http.Error(w, err.Error(), 400)
@@ -1330,6 +1387,7 @@ func (s *Server) upgradeDevice(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var plan *upgradeplan.UpgradePlan
+	planCreated := false
 	if s.UpgradePlans != nil {
 		idemKey := r.Header.Get("Idempotency-Key")
 		actor := auth.GetActorFromContext(r.Context())
@@ -1347,7 +1405,7 @@ func (s *Server) upgradeDevice(w http.ResponseWriter, r *http.Request) {
 			bridgeVerPtr = &bv
 		}
 
-		p, _, pErr := s.UpgradePlans.CreatePlan(upgradeplan.CreatePlanRequest{
+		p, created, pErr := s.UpgradePlans.CreatePlan(upgradeplan.CreatePlanRequest{
 			DeviceID:       deviceID,
 			RequestedBy:    actorObj,
 			IdempotencyKey: idemKey,
@@ -1373,31 +1431,52 @@ func (s *Server) upgradeDevice(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		plan = p
+		planCreated = created
 	}
 
 	listeners := 0
 	var cmd command.Command
-	if s.Broker != nil {
+	if s.Broker == nil {
+		if plan != nil && planCreated {
+			if updated, tErr := s.UpgradePlans.TransitionStage(plan.PlanID, plan.Revision, upgradeplan.StageFailed, "broker_unavailable"); tErr == nil {
+				plan = updated
+			}
+		}
+	} else {
 		var dataBytes []byte
 		if s.Commands != nil {
 			cmd, dataBytes, err = s.prepareCommand(r, command.KindUpgrade, deviceID, payload, s.commandTimeout(command.KindUpgrade, 10*time.Minute))
 			if err != nil {
+				if plan != nil && planCreated {
+					_, _ = s.UpgradePlans.TransitionStage(plan.PlanID, plan.Revision, upgradeplan.StageFailed, "command_rejected")
+				}
 				commandHTTPError(w, err)
 				return
 			}
 		} else {
 			dataBytes, _ = json.Marshal(payload)
 		}
-		if dataBytes != nil {
+		if dataBytes == nil {
+			plan = s.reconcileReplayedUpgradePlan(plan, cmd)
+		} else {
+			if s.Commands != nil && plan != nil && cmd.ID != "" {
+				if bound, bErr := s.UpgradePlans.BindCommand(plan.PlanID, plan.Revision, string(cmd.ID)); bErr == nil {
+					plan = bound
+				}
+			}
 			listeners = s.Broker.Publish(deviceID, broker.Event{Type: "upgrade", Data: string(dataBytes), ID: string(cmd.ID)})
 			if s.Commands != nil {
 				cmd, _ = s.finishDispatch(cmd, listeners)
 				if plan != nil {
 					if listeners == 0 {
 						_, _ = s.Commands.Cancel(cmd.ID)
-						_, _ = s.UpgradePlans.TransitionStage(plan.PlanID, plan.Revision, upgradeplan.StageFailed, "delivery_unavailable")
+						if updated, tErr := s.UpgradePlans.TransitionStage(plan.PlanID, plan.Revision, upgradeplan.StageFailed, "delivery_unavailable"); tErr == nil {
+							plan = updated
+						}
 					} else if cmd.Status == command.StatusFailed {
-						_, _ = s.UpgradePlans.TransitionStage(plan.PlanID, plan.Revision, upgradeplan.StageFailed, cmd.ErrorCode)
+						if updated, tErr := s.UpgradePlans.TransitionStage(plan.PlanID, plan.Revision, upgradeplan.StageFailed, cmd.ErrorCode); tErr == nil {
+							plan = updated
+						}
 					}
 				}
 			}
@@ -1555,6 +1634,11 @@ func (s *Server) upgradeAll(w http.ResponseWriter, r *http.Request) {
 	deviceResults := make([]deviceResult, 0, len(devices))
 	skippedCount := 0
 	failedCount := 0
+	idemKey := r.Header.Get("Idempotency-Key")
+	actorObj := command.Actor{Type: "anonymous", ID: "anonymous"}
+	if actor != nil {
+		actorObj = command.Actor{Type: "user", ID: actor.UserID, DisplayName: actor.Username}
+	}
 	for _, d := range devices {
 		if s.Broker == nil {
 			failedCount++
@@ -1577,34 +1661,75 @@ func (s *Server) upgradeAll(w http.ResponseWriter, r *http.Request) {
 			deviceResults = append(deviceResults, deviceResult{DeviceID: d.ID, Status: "failed", Result: "failed", Reason: "artifact_unavailable", ReasonCode: "artifact_unavailable", Message: err.Error()})
 			continue
 		}
+		var plan *upgradeplan.UpgradePlan
+		planCreated := false
 		planID := ""
 		if isV2 && s.UpgradePlans != nil {
-			plan, _, planErr := s.UpgradePlans.CreatePlan(upgradeplan.CreatePlanRequest{
-				DeviceID: d.ID, TargetVersion: payload.TargetVersion,
-				Snapshot: upgradeplan.PlanSnapshot{TargetVersion: payload.TargetVersion, ReleaseID: payload.ReleaseID, ReleaseTag: payload.ReleaseTag, AssetID: payload.AssetID, TargetURL: payload.URL, TargetSHA256: payload.SHA256},
+			reqDigestSum := sha256.Sum256([]byte(fmt.Sprintf("%s|%s|%s|%v", payload.TargetVersion, payload.URL, payload.SHA256, payload.Force)))
+			reqDigest := hex.EncodeToString(reqDigestSum[:])
+			p, created, planErr := s.UpgradePlans.CreatePlan(upgradeplan.CreatePlanRequest{
+				DeviceID:       d.ID,
+				RequestedBy:    actorObj,
+				IdempotencyKey: idemKey,
+				TargetVersion:  payload.TargetVersion,
+				Snapshot: upgradeplan.PlanSnapshot{
+					TargetVersion: payload.TargetVersion,
+					ReleaseID:     payload.ReleaseID,
+					ReleaseTag:    payload.ReleaseTag,
+					AssetID:       payload.AssetID,
+					TargetURL:     payload.URL,
+					TargetSHA256:  payload.SHA256,
+					RequestDigest: reqDigest,
+				},
 			})
 			if planErr != nil {
+				reason := "upgrade_in_progress"
+				if errors.Is(planErr, upgradeplan.ErrIdempotencyConflict) {
+					reason = "idempotency_conflict"
+				}
 				failedCount++
-				deviceResults = append(deviceResults, deviceResult{DeviceID: d.ID, Status: "failed", Result: "failed", Reason: "upgrade_in_progress", ReasonCode: "upgrade_in_progress", Message: planErr.Error()})
+				deviceResults = append(deviceResults, deviceResult{DeviceID: d.ID, Status: "failed", Result: "failed", Reason: reason, ReasonCode: reason, Message: planErr.Error()})
 				continue
 			}
-			planID = plan.PlanID
+			plan = p
+			planCreated = created
+			planID = p.PlanID
 		}
 		dataBytes, _ := json.Marshal(payload)
 		var cmd command.Command
+		replayed := false
 		if s.Commands != nil {
 			cmd, dataBytes, err = s.prepareCommand(r, command.KindUpgrade, d.ID, payload, s.commandTimeout(command.KindUpgrade, 10*time.Minute))
 			if err != nil {
-				if planID != "" {
-					if plan, getErr := s.UpgradePlans.GetPlan(planID); getErr == nil {
-						_, _ = s.UpgradePlans.TransitionStage(planID, plan.Revision, upgradeplan.StageFailed, "command_rejected")
-					}
+				if plan != nil && planCreated {
+					_, _ = s.UpgradePlans.TransitionStage(plan.PlanID, plan.Revision, upgradeplan.StageFailed, "command_rejected")
 				}
 				failedCount++
 				deviceResults = append(deviceResults, deviceResult{DeviceID: d.ID, Status: "failed", Result: "failed", Reason: "command_rejected", ReasonCode: "command_rejected", Message: err.Error(), PlanID: planID})
 				continue
 			}
+			replayed = dataBytes == nil
 			commands = append(commands, cmd)
+		}
+		if replayed {
+			plan = s.reconcileReplayedUpgradePlan(plan, cmd)
+			if cmd.Status == command.StatusCanceled || cmd.Status == command.StatusFailed || cmd.Status == command.StatusTimedOut || cmd.Status == command.StatusInterrupted {
+				reason := cmd.ErrorCode
+				if reason == "" {
+					reason = string(cmd.Status)
+				}
+				failedCount++
+				deviceResults = append(deviceResults, deviceResult{DeviceID: d.ID, Status: "failed", Result: "failed", Reason: reason, ReasonCode: reason, CommandID: string(cmd.ID), PlanID: planID})
+				continue
+			}
+			triggered = append(triggered, d.ID)
+			deviceResults = append(deviceResults, deviceResult{DeviceID: d.ID, Status: "dispatched", Result: "dispatched", CommandID: string(cmd.ID), PlanID: planID})
+			continue
+		}
+		if s.Commands != nil && plan != nil && cmd.ID != "" {
+			if bound, bErr := s.UpgradePlans.BindCommand(plan.PlanID, plan.Revision, string(cmd.ID)); bErr == nil {
+				plan = bound
+			}
 		}
 		count := 0
 		if dataBytes != nil {
@@ -1615,9 +1740,16 @@ func (s *Server) upgradeAll(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if count == 0 {
-			if planID != "" {
-				if plan, getErr := s.UpgradePlans.GetPlan(planID); getErr == nil {
-					_, _ = s.UpgradePlans.TransitionStage(planID, plan.Revision, upgradeplan.StageFailed, "no_active_listener")
+			if s.Commands != nil && cmd.ID != "" {
+				if cancelled, cErr := s.Commands.Cancel(cmd.ID); cErr == nil {
+					commands[len(commands)-1] = cancelled
+				}
+			}
+			if plan != nil {
+				if _, tErr := s.UpgradePlans.TransitionStage(plan.PlanID, plan.Revision, upgradeplan.StageFailed, "no_active_listener"); tErr != nil {
+					if fresh, getErr := s.UpgradePlans.GetPlan(planID); getErr == nil {
+						_, _ = s.UpgradePlans.TransitionStage(planID, fresh.Revision, upgradeplan.StageFailed, "no_active_listener")
+					}
 				}
 			}
 			failedCount++
@@ -1693,13 +1825,16 @@ func (s *Server) deviceEvents(w http.ResponseWriter, r *http.Request) {
 
 	ch, unsubscribe := s.Broker.Subscribe(deviceID)
 	defer unsubscribe()
-	s.recoverQueuedCommands(deviceID)
 
 	// 1. Replay retained events when Last-Event-ID is known; otherwise send a full snapshot.
+	replayedIDs := make(map[string]struct{})
 	lastEventID := r.Header.Get("Last-Event-ID")
 	if replay, ok := s.Broker.Replay(deviceID, lastEventID); ok {
 		var replayedKeySyncHash string
 		for _, ev := range replay {
+			if ev.ID != "" {
+				replayedIDs[ev.ID] = struct{}{}
+			}
 			if ev.Type == "key_sync" {
 				var p sshsync.KeySyncPayload
 				if json.Unmarshal([]byte(ev.Data), &p) == nil && p.Hash != "" {
@@ -1736,6 +1871,9 @@ func (s *Server) deviceEvents(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// Replay 完成后再恢复离线排队命令，避免新恢复事件同时落入 Replay 与 ch 导致重复投递。
+	s.recoverQueuedCommands(deviceID)
+
 	pingInterval := s.PingInterval
 	if pingInterval <= 0 {
 		pingInterval = 30 * time.Second
@@ -1757,6 +1895,12 @@ func (s *Server) deviceEvents(w http.ResponseWriter, r *http.Request) {
 		case ev, ok := <-ch:
 			if !ok {
 				return
+			}
+			if ev.ID != "" {
+				if _, seen := replayedIDs[ev.ID]; seen {
+					delete(replayedIDs, ev.ID)
+					continue
+				}
 			}
 			writeSSEEvent(w, deviceID, ev)
 			flusher.Flush()
@@ -1812,7 +1956,8 @@ func (s *Server) recoverQueuedCommands(deviceID string) {
 	if s.Commands == nil || s.Broker == nil || !s.Broker.IsConnected(deviceID) {
 		return
 	}
-	items, err := s.Commands.QueuedForDevice(deviceID, 32)
+	// 上限 16 与 Broker 单订阅缓冲区对齐，防止一次恢复溢出并污染历史。
+	items, err := s.Commands.QueuedForDevice(deviceID, 16)
 	if err != nil {
 		if s.Log != nil {
 			s.Log.Error("queued_command_recovery_list_failed", "device_id", deviceID, "error", err)
@@ -1825,7 +1970,28 @@ func (s *Server) recoverQueuedCommands(deviceID string) {
 			continue
 		}
 		var envelope map[string]any
-		if err := json.Unmarshal(started.Request, &envelope); err != nil {
+		if started.Kind == command.KindGitHubSync {
+			if s.GitHubSyncService == nil || !s.GitHubSyncService.IsConnected() {
+				_, _ = s.Commands.Cancel(started.ID)
+				continue
+			}
+			if s.Registry != nil {
+				if dev, devErr := s.Registry.Get(deviceID); devErr != nil || !dev.GitHubSyncEnabled {
+					_, _ = s.Commands.Cancel(started.ID)
+					continue
+				}
+			}
+			ghPayload, ghErr := s.GitHubSyncService.ResolveSyncPayload()
+			if ghErr != nil {
+				_, _ = s.Commands.Requeue(started.ID)
+				continue
+			}
+			rawPayload, marshalErr := json.Marshal(ghPayload)
+			if marshalErr != nil || json.Unmarshal(rawPayload, &envelope) != nil {
+				_, _ = s.Commands.Requeue(started.ID)
+				continue
+			}
+		} else if err := json.Unmarshal(started.Request, &envelope); err != nil {
 			_, _ = s.Commands.Requeue(started.ID)
 			continue
 		}
@@ -1837,9 +2003,12 @@ func (s *Server) recoverQueuedCommands(deviceID string) {
 			_, _ = s.Commands.Requeue(started.ID)
 			continue
 		}
-		listeners := s.Broker.Publish(deviceID, broker.Event{Type: sseEventTypeForCommandKind(started.Kind), Data: string(data), ID: string(started.ID)})
+		listeners := s.Broker.PublishIfConnected(deviceID, broker.Event{Type: sseEventTypeForCommandKind(started.Kind), Data: string(data), ID: string(started.ID)})
 		if _, err := s.finishDispatch(started, listeners); err != nil && listeners == 0 {
 			_, _ = s.Commands.Requeue(started.ID)
+		}
+		if listeners == 0 {
+			break
 		}
 	}
 }
@@ -1941,12 +2110,15 @@ func (s *Server) deviceAck(w http.ResponseWriter, r *http.Request) {
 				if len(req.PhaseResult) > 0 {
 					_ = json.Unmarshal(req.PhaseResult, &subResult)
 				}
-				_, _ = s.Commands.Finish(req.CommandID, command.StatusSucceeded, json.RawMessage(`{"status":"converged"}`), "", "")
-				if s.UpgradePlans != nil {
-					if activePlan, pErr := s.UpgradePlans.GetActivePlanByDevice(deviceID); pErr == nil {
-						_, _ = s.UpgradePlans.TransitionStage(activePlan.PlanID, activePlan.Revision, upgradeplan.StageSucceeded, "")
-					}
+				_, finishErr := s.Commands.Finish(req.CommandID, command.StatusSucceeded, json.RawMessage(`{"status":"converged"}`), "", "")
+				if errors.Is(finishErr, command.ErrLateAckAccepted) {
+					writeJSON(w, http.StatusAccepted, map[string]any{"success": true, "status": "accepted_for_audit"})
+					return
+				} else if finishErr != nil {
+					http.Error(w, finishErr.Error(), http.StatusConflict)
+					return
 				}
+				s.terminateActiveUpgradePlanForCommand(deviceID, req.CommandID, upgradeplan.StageSucceeded, "")
 				conf := &upgrade.UpgradeConfirmation{
 					State:         "committed",
 					CommandID:     string(req.CommandID),
@@ -1978,6 +2150,20 @@ func (s *Server) deviceAck(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		commandForProjection = &finished
+		if c.Kind == command.KindUpgrade {
+			if status == command.StatusSucceeded {
+				s.terminateActiveUpgradePlanForCommand(deviceID, req.CommandID, upgradeplan.StageSucceeded, "")
+			} else {
+				reason := req.ErrorCode
+				if reason == "" {
+					reason = req.ErrorMessage
+				}
+				if reason == "" {
+					reason = "upgrade_failed"
+				}
+				s.terminateActiveUpgradePlanForCommand(deviceID, req.CommandID, upgradeplan.StageFailed, reason)
+			}
+		}
 	}
 
 	var projectionErr error
@@ -1991,6 +2177,21 @@ func (s *Server) deviceAck(w http.ResponseWriter, r *http.Request) {
 	case "upgrade":
 		// upgrade ACK: Do NOT overwrite SSH key sync status (AppliedVersion/AppliedHash).
 		// AgentVersion is a runtime fact and is updated only by a subsequent facts report.
+		if commandForProjection == nil {
+			switch req.Status {
+			case "succeeded", "upgraded", "synced":
+				s.terminateActiveUpgradePlanForCommand(deviceID, "", upgradeplan.StageSucceeded, "")
+			case "failed", "error":
+				reason := req.ErrorCode
+				if reason == "" {
+					reason = req.ErrorMessage
+				}
+				if reason == "" {
+					reason = "upgrade_failed"
+				}
+				s.terminateActiveUpgradePlanForCommand(deviceID, "", upgradeplan.StageFailed, reason)
+			}
+		}
 		projectionErr = s.Registry.TouchLastSeen(deviceID)
 	case "shutdown":
 		// shutdown ACK: Do NOT overwrite SSH key sync status.
@@ -2277,7 +2478,91 @@ func (s *Server) cancelCommand(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusConflict)
 		return
 	}
+	if cancelled.Kind == command.KindUpgrade {
+		s.terminateActiveUpgradePlanForCommand(cancelled.DeviceID, cancelled.ID, upgradeplan.StageCanceled, "command_cancelled")
+	}
 	writeJSON(w, 200, cancelled)
+}
+
+func (s *Server) reconcileReplayedUpgradePlan(plan *upgradeplan.UpgradePlan, cmd command.Command) *upgradeplan.UpgradePlan {
+	if s.UpgradePlans == nil || plan == nil || cmd.ID == "" {
+		return plan
+	}
+	if !plan.Stage.Terminal() && !plan.MatchesCommand(string(cmd.ID)) {
+		if bound, err := s.UpgradePlans.BindCommand(plan.PlanID, plan.Revision, string(cmd.ID)); err == nil {
+			plan = bound
+		}
+	}
+	if plan.Stage.Terminal() || !cmd.Terminal() {
+		return plan
+	}
+	switch cmd.Status {
+	case command.StatusSucceeded, command.StatusLegacyUntracked:
+		if updated, err := s.UpgradePlans.TransitionStage(plan.PlanID, plan.Revision, upgradeplan.StageSucceeded, ""); err == nil {
+			plan = updated
+		}
+	case command.StatusCanceled:
+		if updated, err := s.UpgradePlans.CancelPlan(plan.PlanID); err == nil {
+			plan = updated
+		}
+	default:
+		reason := cmd.ErrorCode
+		if reason == "" {
+			reason = string(cmd.Status)
+		}
+		if updated, err := s.UpgradePlans.TransitionStage(plan.PlanID, plan.Revision, upgradeplan.StageFailed, reason); err == nil {
+			plan = updated
+		}
+	}
+	return plan
+}
+
+func (s *Server) terminateActiveUpgradePlanForCommand(deviceID string, cmdID command.ID, stage upgradeplan.PlanStage, reason string) {
+	if s.UpgradePlans == nil || deviceID == "" {
+		return
+	}
+	for attempt := 0; attempt < 3; attempt++ {
+		activePlan, err := s.UpgradePlans.GetActivePlanByDevice(deviceID)
+		if err != nil {
+			return
+		}
+		if cmdID != "" {
+			if !activePlan.MatchesCommand(string(cmdID)) {
+				return
+			}
+		} else if activePlan.HasBoundCommand() {
+			if !s.planMatchesLegacyCommand(activePlan) {
+				return
+			}
+		}
+		if stage == upgradeplan.StageCanceled {
+			_, err = s.UpgradePlans.CancelPlan(activePlan.PlanID)
+		} else {
+			_, err = s.UpgradePlans.TransitionStage(activePlan.PlanID, activePlan.Revision, stage, reason)
+		}
+		if err == nil || errors.Is(err, upgradeplan.ErrInvalidPlanTransition) || errors.Is(err, upgradeplan.ErrPlanNotFound) {
+			return
+		}
+		if !errors.Is(err, upgradeplan.ErrPlanConflict) {
+			return
+		}
+	}
+}
+
+func (s *Server) planMatchesLegacyCommand(plan *upgradeplan.UpgradePlan) bool {
+	if s.Commands == nil || plan == nil {
+		return false
+	}
+	for _, ptr := range []*string{plan.TargetCommandID, plan.BridgeCommandID} {
+		if ptr == nil || *ptr == "" {
+			continue
+		}
+		c, err := s.Commands.Get(command.ID(*ptr))
+		if err == nil && c.Status == command.StatusLegacyUntracked {
+			return true
+		}
+	}
+	return false
 }
 
 // Pull keys fallback endpoint: GET /api/v1/devices/{id}/keys
@@ -2834,7 +3119,7 @@ func (s *Server) pushGitHubSync(deviceID string) error {
 		return err
 	}
 	if s.Commands != nil {
-		_, err = s.dispatchSystemCommand(command.KindGitHubSync, deviceID, payload, map[string]any{"version": payload.Version, "hash": payload.Hash}, fmt.Sprintf("github-sync-%d-%s", payload.Version, payload.Hash), s.commandTimeout(command.KindGitHubSync, 2*time.Minute))
+		_, err = s.dispatchSystemCommand(command.KindGitHubSync, deviceID, payload, map[string]any{"version": payload.Version, "hash": payload.Hash}, "", s.commandTimeout(command.KindGitHubSync, 2*time.Minute))
 		return err
 	}
 	dataBytes, err := json.Marshal(payload)
@@ -2854,7 +3139,7 @@ func (s *Server) pushGitHubRevoke(deviceID, reason string) {
 		Reason:    reason,
 	}
 	if s.Commands != nil {
-		_, _ = s.dispatchSystemCommand(command.KindGitHubRevoke, deviceID, payload, map[string]any{"reason": reason}, "github-revoke-"+reason, s.commandTimeout(command.KindGitHubRevoke, 2*time.Minute))
+		_, _ = s.dispatchSystemCommand(command.KindGitHubRevoke, deviceID, payload, map[string]any{"reason": reason}, "", s.commandTimeout(command.KindGitHubRevoke, 2*time.Minute))
 		return
 	}
 	dataBytes, _ := json.Marshal(payload)
@@ -3587,6 +3872,19 @@ func randomOpaqueToken(size int) (string, error) {
 }
 
 func isLoopbackRequest(r *http.Request) bool {
+	for _, header := range []string{
+		"X-Forwarded-For",
+		"X-Real-IP",
+		"Forwarded",
+		"CF-Connecting-IP",
+		"True-Client-IP",
+		"X-Forwarded-Host",
+		"X-Forwarded-Proto",
+	} {
+		if strings.TrimSpace(r.Header.Get(header)) != "" {
+			return false
+		}
+	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		host = r.RemoteAddr

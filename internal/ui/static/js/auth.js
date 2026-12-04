@@ -1,4 +1,4 @@
-import { openRouterMonitor } from './router-monitor.js';
+import { openRouterMonitor, clearRouterMonitorView } from './router-monitor.js';
 import { state } from './state.js';
 import { apiFetch, setAuthFailureHandler } from './api.js';
 import { showToast, addLog } from './utils.js';
@@ -60,6 +60,16 @@ export function updateRBACVisibility() {
     }
   }
 
+  const settingsSecUsers = document.getElementById('settingsSecUsers');
+  if (settingsSecUsers && settingsSecUsers.classList) {
+    if (isOwner) {
+      settingsSecUsers.classList.remove('hidden');
+    } else {
+      settingsSecUsers.classList.remove('active');
+      settingsSecUsers.classList.add('hidden');
+    }
+  }
+
   // 2. 角色 Badge 标签展示
   const adminRoleBadge = document.getElementById('adminRoleBadge');
   if (adminRoleBadge && state.currentUser) {
@@ -68,13 +78,13 @@ export function updateRBACVisibility() {
     adminRoleBadge.className = 'role-badge role-' + (state.currentUser.role || 'owner');
   }
 
-  // 3. 只读访客 (Viewer) 隐藏危险操作按钮
+  // 3. 只读访客 (Viewer) 隐藏危险操作按钮（保留个人修改密码 #savePasswordBtn）
   const writeActionSelectors = [
     '#btnUpgradeAll',
     '#btnSyncAll',
-    '#btnOnboardingRegenToken',
-    '#btnSaveServerConfig',
-    '#savePasswordBtn'
+    '#btnRefreshClaimToken',
+    '#settingsSaveBtn',
+    '#settingsClearBtn'
   ];
   writeActionSelectors.forEach(sel => {
     const el = document.querySelector(sel);
@@ -90,6 +100,10 @@ export function updateRBACVisibility() {
   });
 }
 
+function bumpAuthEpoch() {
+  state.authEpoch = (state.authEpoch || 0) + 1;
+}
+
 export async function checkAuthStatus() {
   const adminUsernameDisplay = document.getElementById('adminUsernameDisplay');
   const sidebarTokenStatus = document.getElementById('sidebarTokenStatus');
@@ -97,6 +111,7 @@ export async function checkAuthStatus() {
     const res = await fetch(`${state.serverHost}/api/v1/auth/me`, { credentials: 'same-origin' });
     if (res.ok) {
       const data = await res.json();
+      bumpAuthEpoch();
       state.isAuthenticated = true;
       state.currentUser = {
         id: data.user_id || '',
@@ -121,6 +136,7 @@ export async function checkAuthStatus() {
   } catch (e) {
     console.warn('Check auth status failed:', e);
   }
+  bumpAuthEpoch();
   state.isAuthenticated = false;
   showLoginOverlay();
   return false;
@@ -168,6 +184,7 @@ export async function handleLogin(e, onLoginSuccess) {
     }
 
     const data = await res.json();
+    bumpAuthEpoch();
     state.isAuthenticated = true;
     if (data.user) {
       state.currentUser = {
@@ -177,6 +194,23 @@ export async function handleLogin(e, onLoginSuccess) {
         permissions: []
       };
     }
+    try {
+      const meRes = await fetch(`${state.serverHost}/api/v1/auth/me`, { credentials: 'same-origin' });
+      if (meRes.ok) {
+        const meData = await meRes.json();
+        if (meData) {
+          state.currentUser = {
+            id: meData.user_id || state.currentUser.id || '',
+            username: meData.username || state.currentUser.username || username,
+            role: meData.role || state.currentUser.role || 'owner',
+            permissions: meData.permissions || []
+          };
+          if (meData.public_url) {
+            state.publicUrl = meData.public_url;
+          }
+        }
+      }
+    } catch (_) {}
     hideLoginOverlay();
     if (adminUsernameDisplay) {
       adminUsernameDisplay.innerText = (data.user && data.user.username) || username;
@@ -202,14 +236,48 @@ export async function handleLogin(e, onLoginSuccess) {
 }
 
 export async function handleLogout() {
+  bumpAuthEpoch();
+  state.claimTokenRequestSeq = (state.claimTokenRequestSeq || 0) + 1;
   try {
     await fetch(`${state.serverHost}/api/v1/auth/logout`, {
       method: 'POST',
       credentials: 'same-origin'
     });
   } catch (_) {}
+  bumpAuthEpoch();
+  state.claimTokenRequestSeq = (state.claimTokenRequestSeq || 0) + 1;
   state.isAuthenticated = false;
-  state.currentUser = { id: '', username: '', role: 'owner', permissions: [] };
+  state.currentUser = { id: '', username: '', role: '', permissions: [] };
+  state.devices = [];
+  state.usersList = [];
+  state.recentCommands = [];
+  state.currentClaimToken = '';
+  state.claimTokenExpiresAt = null;
+  state.latestGitHubData = null;
+  state.lastDetailFingerprint = '';
+  state.currentDetailDeviceId = '';
+  if (state.claimCountdownTimer) {
+    clearInterval(state.claimCountdownTimer);
+    state.claimCountdownTimer = null;
+  }
+  if (typeof document !== 'undefined' && typeof document.getElementById === 'function') {
+    for (const id of ['usersTableBody', 'filesTableBody', 'deviceContainer', 'deviceDetailContainer', 'commandsTableBody']) {
+      const el = document.getElementById(id);
+      if (el) el.innerHTML = '';
+    }
+    const countdown = document.getElementById('claimTokenCountdown');
+    if (countdown) countdown.textContent = '';
+    const previewCode = document.getElementById('dashboardInstallPreviewCode');
+    if (previewCode) previewCode.innerText = '正在生成安装命令...';
+    const installCode = document.getElementById('installCommandCode');
+    if (installCode) installCode.innerText = '';
+    const secUsers = document.getElementById('settingsSecUsers');
+    if (secUsers && secUsers.classList) {
+      secUsers.classList.remove('active');
+      secUsers.classList.add('hidden');
+    }
+  }
+  clearRouterMonitorView();
   showLoginOverlay();
   showToast('已安全登出');
   addLog('info', '用户已退出登录');

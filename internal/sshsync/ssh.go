@@ -84,6 +84,9 @@ func (c *Controller) SyncDevice(ctx context.Context, id string) Result {
 	if err != nil {
 		return Result{DeviceID: id, Error: err.Error()}
 	}
+	if err := device.ValidateSSHUser(target.SSHUser); err != nil {
+		return Result{DeviceID: id, Error: err.Error()}
+	}
 	policy, err := acl.Load(c.ACLPath)
 	if err != nil {
 		return Result{DeviceID: id, Error: err.Error()}
@@ -111,11 +114,14 @@ func (c *Controller) SyncDevice(ctx context.Context, id string) Result {
 	commandCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	host := net.JoinHostPort(address, strconv.Itoa(target.SSHPort))
+	if net.ParseIP(address) == nil {
+		return Result{DeviceID: id, Address: host, Error: "invalid SSH address"}
+	}
 	knownHostsOption, err := sshPathOption("UserKnownHostsFile", c.KnownHosts)
 	if err != nil {
 		return Result{DeviceID: id, Address: host, Error: err.Error()}
 	}
-	cmd := exec.CommandContext(commandCtx, "ssh", "-T", "-i", c.PrivateKey, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", knownHostsOption, "-p", strconv.Itoa(target.SSHPort), target.SSHUser+"@"+address, "homeagent-agent", "apply-keys")
+	cmd := exec.CommandContext(commandCtx, "ssh", "-T", "-i", c.PrivateKey, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", knownHostsOption, "-p", strconv.Itoa(target.SSHPort), "--", target.SSHUser+"@"+address, "homeagent-agent", "apply-keys")
 	cmd.Stdin = bytes.NewReader(b)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return Result{DeviceID: id, Address: host, Error: fmt.Sprintf("apply keys: %v: %s", err, bytes.TrimSpace(out))}
@@ -152,7 +158,10 @@ func (c *Controller) ensureHostKey(ctx context.Context, address string, port int
 	if lookup.Run() == nil {
 		return nil
 	}
-	cmd := exec.CommandContext(ctx, "ssh-keyscan", "-T", "3", "-p", strconv.Itoa(port), address)
+	if net.ParseIP(address) == nil {
+		return fmt.Errorf("invalid SSH address")
+	}
+	cmd := exec.CommandContext(ctx, "ssh-keyscan", "-T", "3", "-p", strconv.Itoa(port), "--", address)
 	out, err := cmd.Output()
 	if err != nil || len(bytes.TrimSpace(out)) == 0 {
 		return fmt.Errorf("scan SSH host key: %w", err)

@@ -512,3 +512,139 @@ func TestCoordinator_GetStatusAggregatesAllRecords(t *testing.T) {
 		t.Fatalf("expected aggregate failure, got %+v", status)
 	}
 }
+
+type syncAddressProvider struct {
+	mu      sync.Mutex
+	counter int
+	addr    string
+}
+
+func (p *syncAddressProvider) GetAddresses(_ context.Context, _ string) ([]networkaddr.ReportedIPv6Address, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.addr != "" {
+		return []networkaddr.ReportedIPv6Address{{Address: p.addr, Interface: "en0"}}, nil
+	}
+	p.counter++
+	return []networkaddr.ReportedIPv6Address{
+		{Address: "240e:390:1234::" + string(rune('1'+(p.counter%9))), Interface: "en0"},
+	}, nil
+}
+
+func (p *syncAddressProvider) setAddress(addr string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.addr = addr
+}
+
+func TestCoordinatorStopAndDisableNoDeadlockWithWatcher(t *testing.T) {
+	store := NewFileStateStore(t.TempDir())
+	pub := newMockDNSPublisher()
+	prov := &syncAddressProvider{}
+	coord, err := NewCoordinator(Config{
+		Enabled:   true,
+		Interface: "en0",
+		Records:   []string{"hub.example.com"},
+		Interval:  5 * time.Millisecond,
+		Debounce:  2 * time.Millisecond,
+		TTL:       300,
+	}, NewCollector("en0", prov), pub, store, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	coord.Start(ctx)
+	time.Sleep(25 * time.Millisecond)
+
+	done := make(chan error, 1)
+	go func() {
+		if err := coord.UpdateConfig(ctx, Config{
+			Enabled:   false,
+			Interface: "en0",
+			Records:   []string{"hub.example.com"},
+		}); err != nil {
+			done <- err
+			return
+		}
+		coord.Stop()
+		done <- nil
+	}()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("UpdateConfig/Stop failed: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("deadlock waiting for UpdateConfig(Enabled:false) + Stop")
+	}
+}
+
+func TestCoordinatorHotEnableStartsBackgroundLoop(t *testing.T) {
+	store := NewFileStateStore(t.TempDir())
+	pub := newMockDNSPublisher()
+	prov := &syncAddressProvider{addr: "240e:390:1234::10"}
+	coord, err := NewCoordinator(Config{
+		Enabled:   false,
+		Interface: "en0",
+		Records:   []string{"hub.example.com"},
+		Interval:  10 * time.Millisecond,
+		Debounce:  5 * time.Millisecond,
+		TTL:       300,
+	}, NewCollector("en0", prov), pub, store, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	coord.Start(ctx)
+	defer coord.Stop()
+
+	if err := coord.UpdateConfig(ctx, Config{
+		Enabled:   true,
+		Interface: "en0",
+		Records:   []string{"hub.example.com"},
+		Interval:  10 * time.Millisecond,
+		Debounce:  5 * time.Millisecond,
+		TTL:       300,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Change address dynamically and verify the newly started background loop/watcher picks it up automatically.
+	prov.setAddress("240e:390:1234::20")
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		st := coord.GetStatus(ctx)
+		if st.Status == StatusSynced && st.CurrentAddress == "240e:390:1234::20" {
+			return
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	t.Fatalf("hot-enabled background loop did not converge to updated address, status=%+v", coord.GetStatus(ctx))
+}
+
+func TestCoordinatorGetStatusDoesNotMaskFirstRecordFailure(t *testing.T) {
+	store := NewFileStateStore(t.TempDir())
+	if err := store.Save(&PersistedState{Records: map[string]*RecordState{
+		"a.example.com": {Record: "a.example.com", Status: StatusFailed, LastError: "dns failed"},
+		"b.example.com": {Record: "b.example.com", Status: StatusSynced, ConfirmedAddress: "240e:390::1"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	coord, err := NewCoordinator(Config{
+		Enabled:   true,
+		Interface: "en0",
+		Records:   []string{"a.example.com", "b.example.com"},
+	}, NewCollector("en0", &mockAddressProvider{}), newMockDNSPublisher(), store, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	status := coord.GetStatus(context.Background())
+	if status.Status != StatusFailed || status.LastError != "dns failed" {
+		t.Fatalf("subsequent synced record masked failure: %+v", status)
+	}
+}

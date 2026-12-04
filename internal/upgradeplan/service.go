@@ -1,7 +1,7 @@
 package upgradeplan
 
 import (
-	"crypto/sha256"
+	"crypto/rand"
 	"encoding/hex"
 	"fmt"
 	"sort"
@@ -39,8 +39,19 @@ func NewService() *Service {
 }
 
 func generatePlanID() string {
-	sum := sha256.Sum256([]byte(fmt.Sprintf("plan-%d-%d", time.Now().UnixNano(), time.Now().Nanosecond())))
-	return fmt.Sprintf("plan-%s", hex.EncodeToString(sum[:8]))
+	var raw [8]byte
+	if _, err := rand.Read(raw[:]); err == nil {
+		return fmt.Sprintf("plan-%s", hex.EncodeToString(raw[:]))
+	}
+	return fmt.Sprintf("plan-%016x", time.Now().UnixNano())
+}
+
+func cloneNonEmptyStringPtr(ptr *string) *string {
+	if ptr == nil || *ptr == "" {
+		return nil
+	}
+	v := *ptr
+	return &v
 }
 
 // CreatePlan 幂等创建或获取指定设备的 UpgradePlan。
@@ -55,7 +66,8 @@ func (s *Service) CreatePlan(req CreatePlanRequest) (*UpgradePlan, bool, error) 
 				if p.Snapshot.RequestDigest != req.Snapshot.RequestDigest {
 					return nil, false, ErrIdempotencyConflict
 				}
-				return p, false, nil
+				cp := *p
+				return &cp, false, nil
 			}
 		}
 	}
@@ -79,17 +91,8 @@ func (s *Service) CreatePlan(req CreatePlanRequest) (*UpgradePlan, bool, error) 
 		}
 	}
 
-	bridgeCmdID := req.BridgeCommandID
-	if bridgeCmdID == nil && req.BridgeVersion != nil {
-		id := planID + ":bridge"
-		bridgeCmdID = &id
-	}
-
-	targetCmdID := req.TargetCommandID
-	if targetCmdID == nil {
-		id := planID + ":target"
-		targetCmdID = &id
-	}
+	bridgeCmdID := cloneNonEmptyStringPtr(req.BridgeCommandID)
+	targetCmdID := cloneNonEmptyStringPtr(req.TargetCommandID)
 
 	p := &UpgradePlan{
 		PlanID:               planID,
@@ -109,7 +112,8 @@ func (s *Service) CreatePlan(req CreatePlanRequest) (*UpgradePlan, bool, error) 
 	}
 
 	s.plans[planID] = p
-	return p, true, nil
+	cp := *p
+	return &cp, true, nil
 }
 
 // GetPlan 查询指定 Plan。
@@ -185,6 +189,39 @@ func (s *Service) TransitionStage(planID string, expectedRev uint64, newStage Pl
 	p.Stage = newStage
 	if failureReason != "" {
 		p.FailureReason = failureReason
+	}
+	p.UpdatedAt = time.Now().UTC()
+	p.Revision++
+
+	cp := *p
+	return &cp, nil
+}
+
+// BindCommand 将已下发的真实命令 ID 绑定到指定的未终结 UpgradePlan。
+func (s *Service) BindCommand(planID string, expectedRev uint64, cmdID string) (*UpgradePlan, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	p, ok := s.plans[planID]
+	if !ok {
+		return nil, ErrPlanNotFound
+	}
+	if p.Revision != expectedRev {
+		return nil, ErrPlanConflict
+	}
+	if p.Stage.Terminal() {
+		return nil, ErrInvalidPlanTransition
+	}
+	if cmdID == "" || p.MatchesCommand(cmdID) {
+		cp := *p
+		return &cp, nil
+	}
+
+	id := cmdID
+	if p.Stage == StageBridgePending || p.Stage == StageBridgeRunning {
+		p.BridgeCommandID = &id
+	} else {
+		p.TargetCommandID = &id
 	}
 	p.UpdatedAt = time.Now().UTC()
 	p.Revision++

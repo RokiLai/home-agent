@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -16,6 +17,8 @@ import (
 	"homeagent/internal/broker"
 	"homeagent/internal/device"
 	"homeagent/internal/registry"
+	"homeagent/internal/store"
+	"homeagent/internal/store/filestore"
 )
 
 func setupTestServerWithAuth(t *testing.T) (*Server, *auth.SessionManager, *auth.EnrollmentManager, *registry.Registry, *broker.Broker) {
@@ -365,6 +368,92 @@ func TestLegacyJoinTokenMigration(t *testing.T) {
 	h.ServeHTTP(wAck, reqAck)
 	if wAck.Code != http.StatusOK {
 		t.Fatalf("expected 200 on device ack with migrated token, got %d: %s", wAck.Code, wAck.Body.String())
+	}
+}
+
+func TestLegacyJoinTokenMigrationWithControlPlane(t *testing.T) {
+	dir := t.TempDir()
+	cpRepo, err := filestore.OpenControlPlane(filepath.Join(dir, "control-plane.json"))
+	if err != nil {
+		t.Fatalf("open control plane repo: %v", err)
+	}
+	cp := store.NewControlPlaneService(cpRepo)
+
+	s, _, _, r, _ := setupTestServerWithAuth(t)
+	s.ControlPlane = cp
+	r.AttachControlPlane(cp, nil, nil)
+	h := s.Handler()
+
+	claimBody := `{
+		"hostname": "cp-legacy-device",
+		"os": "linux",
+		"arch": "amd64",
+		"ssh_user": "ubuntu",
+		"ssh_port": 22,
+		"public_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILegacyDeviceKeyCP"
+	}`
+
+	// Wrong bearer must still be rejected with 401 when ControlPlane is enabled.
+	reqBad := httptest.NewRequest(http.MethodPost, "/api/v1/devices/claim", strings.NewReader(claimBody))
+	reqBad.Header.Set("Authorization", "Bearer wrong_token")
+	wBad := httptest.NewRecorder()
+	h.ServeHTTP(wBad, reqBad)
+	if wBad.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for wrong token under ControlPlane, got %d: %s", wBad.Code, wBad.Body.String())
+	}
+
+	// Legacy HOMEAGENT_JOIN_TOKEN must still be rejected by Admin / legacy register APIs under ControlPlane.
+	for _, target := range []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodGet, "/api/v1/devices", ""},
+		{http.MethodPost, "/api/v1/devices/register", `{"hostname":"x","os":"linux","arch":"amd64","ssh_user":"root","ssh_port":22,"public_key":"ssh-ed25519 AAAA"}`},
+	} {
+		req := httptest.NewRequest(target.method, target.path, strings.NewReader(target.body))
+		req.Header.Set("Authorization", "Bearer legacy_secret_key")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != http.StatusUnauthorized {
+			t.Fatalf("%s %s with legacy join token = %d, want 401", target.method, target.path, w.Code)
+		}
+	}
+
+	// Legacy HOMEAGENT_JOIN_TOKEN migrates cleanly via POST /api/v1/devices/claim even when ControlPlane is active.
+	reqClaim := httptest.NewRequest(http.MethodPost, "/api/v1/devices/claim", strings.NewReader(claimBody))
+	reqClaim.Header.Set("Authorization", "Bearer legacy_secret_key")
+	wClaim := httptest.NewRecorder()
+	h.ServeHTTP(wClaim, reqClaim)
+	if wClaim.Code != http.StatusOK {
+		t.Fatalf("expected 200 for ControlPlane legacy claim migration, got %d: %s", wClaim.Code, wClaim.Body.String())
+	}
+
+	var res struct {
+		Success        bool   `json:"success"`
+		DeviceID       string `json:"device_id"`
+		DeviceToken    string `json:"device_token"`
+		AdminPublicKey string `json:"admin_public_key"`
+	}
+	if err := json.Unmarshal(wClaim.Body.Bytes(), &res); err != nil {
+		t.Fatal(err)
+	}
+	if !res.Success || res.DeviceID == "" || res.DeviceToken == "" || res.AdminPublicKey != "ssh-ed25519 ADMIN_KEY" {
+		t.Fatalf("unexpected ControlPlane migration claim result: %+v", res)
+	}
+
+	cpDevices, _, err := cp.RegistryState(context.Background())
+	if err != nil || len(cpDevices) != 1 || cpDevices[0].ID != res.DeviceID {
+		t.Fatalf("device not persisted in ControlPlane: %+v err=%v", cpDevices, err)
+	}
+
+	// Returned per-device token works on device endpoints.
+	reqAck := httptest.NewRequest(http.MethodPost, "/api/v1/devices/"+res.DeviceID+"/ack", strings.NewReader(`{}`))
+	reqAck.Header.Set("Authorization", "Bearer "+res.DeviceToken)
+	wAck := httptest.NewRecorder()
+	h.ServeHTTP(wAck, reqAck)
+	if wAck.Code != http.StatusOK {
+		t.Fatalf("expected 200 on device ack with migrated ControlPlane token, got %d: %s", wAck.Code, wAck.Body.String())
 	}
 }
 
