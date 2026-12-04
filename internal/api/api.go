@@ -1698,16 +1698,24 @@ func (s *Server) deviceEvents(w http.ResponseWriter, r *http.Request) {
 	// 1. Replay retained events when Last-Event-ID is known; otherwise send a full snapshot.
 	lastEventID := r.Header.Get("Last-Event-ID")
 	if replay, ok := s.Broker.Replay(deviceID, lastEventID); ok {
+		var replayedKeySyncHash string
 		for _, ev := range replay {
-			if ev.Type != "" {
-				fmt.Fprintf(w, "event: %s\n", ev.Type)
+			if ev.Type == "key_sync" {
+				var p sshsync.KeySyncPayload
+				if json.Unmarshal([]byte(ev.Data), &p) == nil && p.Hash != "" {
+					replayedKeySyncHash = p.Hash
+				}
 			}
-			if ev.ID != "" {
-				fmt.Fprintf(w, "id: %s\n", ev.ID)
-			}
-			fmt.Fprintf(w, "data: %s\n\n", ev.Data)
+			writeSSEEvent(w, deviceID, ev)
 		}
 		flusher.Flush()
+		if payload, err := s.resolveDeviceKeySyncPayload(deviceID); err == nil {
+			if dev, devErr := s.Registry.Get(deviceID); devErr == nil && replayedKeySyncHash != payload.Hash && (dev.AppliedHash == "" || dev.AppliedHash != payload.Hash) {
+				dataBytes, _ := json.Marshal(payload)
+				fmt.Fprintf(w, "event: key_sync\ndata: %s\n\n", dataBytes)
+				flusher.Flush()
+			}
+		}
 	} else {
 		payload, err := s.resolveDeviceKeySyncPayload(deviceID)
 		if err == nil {
@@ -1750,13 +1758,7 @@ func (s *Server) deviceEvents(w http.ResponseWriter, r *http.Request) {
 			if !ok {
 				return
 			}
-			if ev.Type != "" {
-				fmt.Fprintf(w, "event: %s\n", ev.Type)
-			}
-			if ev.ID != "" {
-				fmt.Fprintf(w, "id: %s\n", ev.ID)
-			}
-			fmt.Fprintf(w, "data: %s\n\n", ev.Data)
+			writeSSEEvent(w, deviceID, ev)
 			flusher.Flush()
 		case t := <-pingTicker.C:
 			pingData, _ := json.Marshal(map[string]int64{"timestamp": t.Unix()})
@@ -1764,6 +1766,44 @@ func (s *Server) deviceEvents(w http.ResponseWriter, r *http.Request) {
 			flusher.Flush()
 		}
 	}
+}
+
+// writeSSEEvent 将 Broker 事件格式化为 SSE 帧；非命令的 Broker 内部序列号不作为 id 下发，避免客户端误认作 command_id。
+func writeSSEEvent(w http.ResponseWriter, deviceID string, ev broker.Event) {
+	if ev.Type != "" {
+		fmt.Fprintf(w, "event: %s\n", ev.Type)
+	}
+	if ev.ID != "" && !isBrokerSequenceEventID(deviceID, ev.ID) {
+		fmt.Fprintf(w, "id: %s\n", ev.ID)
+	}
+	fmt.Fprintf(w, "data: %s\n\n", ev.Data)
+}
+
+func isBrokerSequenceEventID(deviceID, eventID string) bool {
+	if deviceID == "" {
+		return false
+	}
+	prefix := deviceID + ":"
+	if !strings.HasPrefix(eventID, prefix) {
+		return false
+	}
+	suffix := eventID[len(prefix):]
+	if len(suffix) != 20 {
+		return false
+	}
+	for i := 0; i < len(suffix); i++ {
+		if suffix[i] < '0' || suffix[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func sseEventTypeForCommandKind(kind command.Kind) string {
+	if kind == command.KindSSHKeys {
+		return "key_sync"
+	}
+	return string(kind)
 }
 
 // recoverQueuedCommands 在设备重连后重新投递仍处于 queued 的任务。
@@ -1797,7 +1837,7 @@ func (s *Server) recoverQueuedCommands(deviceID string) {
 			_, _ = s.Commands.Requeue(started.ID)
 			continue
 		}
-		listeners := s.Broker.Publish(deviceID, broker.Event{Type: string(started.Kind), Data: string(data), ID: string(started.ID)})
+		listeners := s.Broker.Publish(deviceID, broker.Event{Type: sseEventTypeForCommandKind(started.Kind), Data: string(data), ID: string(started.ID)})
 		if _, err := s.finishDispatch(started, listeners); err != nil && listeners == 0 {
 			_, _ = s.Commands.Requeue(started.ID)
 		}
@@ -1838,7 +1878,14 @@ func (s *Server) deviceAck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var commandForProjection *command.Command
-	if req.CommandID != "" && s.Commands != nil {
+	if req.CommandID != "" && isBrokerSequenceEventID(deviceID, string(req.CommandID)) {
+		if req.Status == "accepted" {
+			writeJSON(w, http.StatusOK, map[string]any{"success": true})
+			return
+		}
+		// Non-command broker stream event ACK from an existing agent: skip s.Commands
+		// lookup and project module state normally so the agent can confirm & clear its ledger.
+	} else if req.CommandID != "" && s.Commands != nil {
 		if req.Status != "accepted" && req.Status != "succeeded" && req.Status != "failed" && req.Status != "error" && req.Status != "progress" && req.Status != "synced" && req.Status != "upgraded" {
 			http.Error(w, "invalid ACK status", http.StatusBadRequest)
 			return
@@ -1958,6 +2005,9 @@ func (s *Server) deviceAck(w http.ResponseWriter, r *http.Request) {
 			statusError(w, err)
 			return
 		}
+		if s.Health != nil {
+			go s.Health.EvaluateDevice(context.Background(), deviceID)
+		}
 	}
 	if commandForProjection != nil && commandForProjection.Projection.Status == "pending" {
 		if projectionErr != nil {
@@ -1981,7 +2031,7 @@ func (s *Server) deviceAck(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Self-healing reconcile: check if client hash matches expected server hash
-	if req.Status == "synced" && req.AppliedHash != "" {
+	if (req.Status == "synced" || req.Status == "succeeded") && req.AppliedHash != "" {
 		if req.Module == "ssh_keys" {
 			expected, err := s.resolveDeviceKeySyncPayload(deviceID)
 			if err == nil && req.AppliedHash != expected.Hash && s.Broker != nil {
@@ -2846,7 +2896,7 @@ func (s *Server) dispatchSystemCommand(kind command.Kind, deviceID string, wireP
 	if err != nil {
 		return command.Command{}, err
 	}
-	listeners := s.Broker.Publish(deviceID, broker.Event{Type: string(kind), Data: string(raw), ID: string(c.ID)})
+	listeners := s.Broker.Publish(deviceID, broker.Event{Type: sseEventTypeForCommandKind(kind), Data: string(raw), ID: string(c.ID)})
 	return s.finishDispatch(c, listeners)
 }
 

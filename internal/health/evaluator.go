@@ -227,7 +227,7 @@ func Evaluate(cfg EvaluatorConfig, input EvaluationInput) (HealthSnapshot, []Hea
 					"sync_error": errMsg,
 				},
 			})
-		} else if input.SSHDesired.Hash != "" && (input.Device.AppliedHash != input.SSHDesired.Hash || input.Device.AppliedVersion != input.SSHDesired.Version) {
+		} else if input.SSHDesired.Hash != "" && (input.Device.AppliedHash != input.SSHDesired.Hash || (input.SSHDesired.Version > 0 && input.Device.AppliedVersion != input.SSHDesired.Version)) {
 			driftDuration := now.Sub(input.Device.SyncUpdatedAt)
 			if input.Device.SyncUpdatedAt.IsZero() || driftDuration >= cfg.SSHDriftAfter {
 				reasons = append(reasons, Reason{

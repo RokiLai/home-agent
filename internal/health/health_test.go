@@ -804,3 +804,123 @@ func BenchmarkService_EvaluateAll_100Devices(b *testing.B) {
 		}
 	}
 }
+
+type mockPerDeviceSSHPort struct {
+	globalHash    string
+	perDeviceHash map[string]string
+	calledWith    []string
+}
+
+func (m *mockPerDeviceSSHPort) GetDesiredKeySet(ctx context.Context) (int64, string, bool, error) {
+	return 1, m.globalHash, true, nil
+}
+
+func (m *mockPerDeviceSSHPort) GetDeviceDesiredKeySet(ctx context.Context, deviceID string) (int64, string, bool, error) {
+	m.calledWith = append(m.calledWith, deviceID)
+	return 0, m.perDeviceHash[deviceID], true, nil
+}
+
+func TestEvaluator_SSHKeyDriftZeroDesiredVersionUsesHashOnly(t *testing.T) {
+	cfg := DefaultEvaluatorConfig()
+	now := time.Date(2026, 8, 24, 12, 0, 0, 0, time.UTC)
+	lastSeen := now.Add(-1 * time.Minute)
+
+	// Hash matches while AppliedVersion incremented across pushes -> Healthy
+	snapHealthy, _ := Evaluate(cfg, EvaluationInput{
+		Device: &DeviceFactSummary{
+			ID:             "dev-ssh-hash-match",
+			LastSeenAt:     lastSeen,
+			SyncStatus:     "synced",
+			AppliedVersion: 5,
+			AppliedHash:    "h1",
+			SyncUpdatedAt:  now.Add(-20 * time.Minute),
+		},
+		SSHDesired: &SSHDesiredInfo{
+			Version: 0,
+			Hash:    "h1",
+			Enabled: true,
+		},
+		Now: now,
+	})
+	if snapHealthy.Status != StatusHealthy {
+		t.Fatalf("expected healthy when hash matches with desired version 0, got %s (reasons=%+v)", snapHealthy.Status, snapHealthy.Reasons)
+	}
+	for _, r := range snapHealthy.Reasons {
+		if r.Code == "ssh_key_drift" {
+			t.Fatalf("unexpected ssh_key_drift reason: %+v", r)
+		}
+	}
+
+	// Hash differs after drift window -> Degraded with ssh_key_drift
+	snapDrift, _ := Evaluate(cfg, EvaluationInput{
+		Device: &DeviceFactSummary{
+			ID:             "dev-ssh-hash-drift",
+			LastSeenAt:     lastSeen,
+			SyncStatus:     "synced",
+			AppliedVersion: 5,
+			AppliedHash:    "old-h",
+			SyncUpdatedAt:  now.Add(-20 * time.Minute),
+		},
+		SSHDesired: &SSHDesiredInfo{
+			Version: 0,
+			Hash:    "h1",
+			Enabled: true,
+		},
+		Now: now,
+	})
+	if snapDrift.Status != StatusDegraded {
+		t.Fatalf("expected degraded when hash mismatches, got %s", snapDrift.Status)
+	}
+	if len(snapDrift.Reasons) == 0 || snapDrift.Reasons[0].Code != "ssh_key_drift" {
+		t.Fatalf("expected ssh_key_drift reason, got %+v", snapDrift.Reasons)
+	}
+}
+
+func TestService_EvaluateDeviceUsesDeviceSSHDesiredPort(t *testing.T) {
+	repo, err := NewFileRepository(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 8, 24, 12, 0, 0, 0, time.UTC)
+	devID := "dev-acl-1"
+	sshPort := &mockPerDeviceSSHPort{
+		globalHash:    "global-hash-all-devices",
+		perDeviceHash: map[string]string{devID: "acl-hash-dev-1"},
+	}
+	svc := NewService(ServiceConfig{
+		Config: DefaultEvaluatorConfig(),
+		Repo:   repo,
+		FactsPort: &mockFactsPort100{
+			ids: []string{devID},
+			devices: map[string]*DeviceFactSummary{
+				devID: {
+					ID:             devID,
+					Hostname:       "acl-node",
+					AgentVersion:   "v0.6.0",
+					LastSeenAt:     now.Add(-1 * time.Minute),
+					Connected:      true,
+					SyncStatus:     "synced",
+					AppliedVersion: 9,
+					AppliedHash:    "acl-hash-dev-1",
+					SyncUpdatedAt:  now.Add(-30 * time.Minute),
+				},
+			},
+		},
+		SSHPort:     sshPort,
+		DDNSPort:    &mockDDNSPort{},
+		CmdPort:     &mockCmdPort{},
+		VersionPort: &mockVersionPort{},
+		Clock:       ClockFunc(func() time.Time { return now }),
+	})
+
+	snap, err := svc.EvaluateDevice(context.Background(), devID)
+	if err != nil {
+		t.Fatalf("EvaluateDevice failed: %v", err)
+	}
+	if len(sshPort.calledWith) != 1 || sshPort.calledWith[0] != devID {
+		t.Fatalf("expected GetDeviceDesiredKeySet called with %q, got %v", devID, sshPort.calledWith)
+	}
+	if snap.Status != StatusHealthy {
+		t.Fatalf("expected healthy via DeviceSSHDesiredPort, got %s (reasons=%+v)", snap.Status, snap.Reasons)
+	}
+}

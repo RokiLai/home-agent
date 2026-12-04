@@ -27,7 +27,9 @@ import (
 	"homeagent/internal/fileshare"
 	"homeagent/internal/githubrelease"
 	"homeagent/internal/githubsync"
+	"homeagent/internal/health"
 	"homeagent/internal/registry"
+	"homeagent/internal/sshsync"
 	"homeagent/internal/versionstatus"
 )
 
@@ -742,4 +744,72 @@ func TestCommandExpiryLoopSweepsAndStops(t *testing.T) {
 		t.Fatal("expiry loop ignored cancellation")
 	}
 	runCommandExpiryLoop(context.Background(), nil, logger)
+}
+
+func TestServerHealthAdaptersDeviceDesiredKeySetRespectsACLAndHashOnly(t *testing.T) {
+	dir := t.TempDir()
+	r, err := registry.Open(filepath.Join(dir, "devices.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range []device.Device{
+		{ID: "a", Hostname: "a", OS: "linux", Arch: "amd64", SSHUser: "u", SSHPort: 22, PublicKey: "ssh-ed25519 AAAA_KEY_A"},
+		{ID: "b", Hostname: "b", OS: "linux", Arch: "amd64", SSHUser: "u", SSHPort: 22, PublicKey: "ssh-ed25519 AAAA_KEY_B"},
+	} {
+		if _, err := r.Save(item); err != nil {
+			t.Fatal(err)
+		}
+	}
+	aclPath := filepath.Join(dir, "acl.yaml")
+	if err := os.WriteFile(aclPath, []byte("default_policy: deny\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	adminPub := "ssh-ed25519 AAAA_ADMIN_KEY"
+	adapters := &serverHealthAdapters{
+		reg:      r,
+		aclPath:  aclPath,
+		adminPub: adminPub,
+	}
+
+	ver, hash, enabled, err := adapters.GetDeviceDesiredKeySet(context.Background(), "a")
+	if err != nil {
+		t.Fatalf("GetDeviceDesiredKeySet failed: %v", err)
+	}
+	if ver != 0 || !enabled {
+		t.Fatalf("expected version=0 and enabled=true, got version=%d enabled=%v", ver, enabled)
+	}
+	wantHash := sshsync.ComputeKeySetHash([]sshsync.Key{
+		{DeviceID: "homeagent-admin", PublicKey: adminPub},
+		{DeviceID: "a", PublicKey: "ssh-ed25519 AAAA_KEY_A"},
+	})
+	if hash != wantHash {
+		t.Fatalf("expected ACL-scoped hash %q, got %q", wantHash, hash)
+	}
+
+	if err := r.UpdateSyncStatus("a", "synced", 7, hash, ""); err != nil {
+		t.Fatal(err)
+	}
+	healthRepo, err := health.NewFileRepository(filepath.Join(dir, "health"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	futureNow := time.Now().UTC().Add(30 * time.Minute)
+	cfg := health.DefaultEvaluatorConfig()
+	cfg.StaleAfter = 1 * time.Hour
+	cfg.OfflineAfter = 2 * time.Hour
+	healthSvc := health.NewService(health.ServiceConfig{
+		Config:    cfg,
+		Repo:      healthRepo,
+		FactsPort: adapters,
+		SSHPort:   adapters,
+		Clock:     health.ClockFunc(func() time.Time { return futureNow }),
+	})
+	snap, err := healthSvc.EvaluateDevice(context.Background(), "a")
+	if err != nil {
+		t.Fatalf("EvaluateDevice failed: %v", err)
+	}
+	if snap.Status != health.StatusHealthy {
+		t.Fatalf("expected healthy for device a with ACL hash and version=7, got %s (reasons=%+v)", snap.Status, snap.Reasons)
+	}
 }
