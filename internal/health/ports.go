@@ -59,6 +59,11 @@ type SSHDesiredPort interface {
 	GetDesiredKeySet(ctx context.Context) (version int64, hash string, enabled bool, err error)
 }
 
+// DeviceSSHDesiredPort 提供按设备维度查询 SSH KeySet 期望状态的扩展端口（支持 ACL 隔离）。
+type DeviceSSHDesiredPort interface {
+	GetDeviceDesiredKeySet(ctx context.Context, deviceID string) (version int64, hash string, enabled bool, err error)
+}
+
 // DDNSDeviceState 包含单台设备 DDNS 同步的事实信息。
 type DDNSDeviceState struct {
 	Enabled       bool

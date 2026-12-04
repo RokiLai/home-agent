@@ -611,6 +611,7 @@ func serve(c config) error {
 		reg:           r,
 		broker:        eventBroker,
 		syncer:        syncer,
+		aclPath:       filepath.Join(c.dataDir, "acl.yaml"),
 		adminPub:      pub,
 		devState:      devStateSvc,
 		prefixState:   prefixStateSvc,

@@ -3550,3 +3550,386 @@ func TestSyncAllCommandsUseBatchPolicy(t *testing.T) {
 		t.Fatalf("targets = %v", seen)
 	}
 }
+
+func readSSEFrame(t *testing.T, r *bufio.Reader) (eventType, eventID, data string, hasID bool) {
+	t.Helper()
+	for {
+		line, err := r.ReadString('\n')
+		if err != nil {
+			t.Fatalf("error reading SSE: %v", err)
+		}
+		line = strings.TrimRight(line, "\r\n")
+		if line == "" {
+			if eventType != "" || data != "" || hasID {
+				return eventType, eventID, data, hasID
+			}
+			continue
+		}
+		if strings.HasPrefix(line, "event:") {
+			eventType = strings.TrimSpace(strings.TrimPrefix(line, "event:"))
+		} else if strings.HasPrefix(line, "id:") {
+			hasID = true
+			eventID = strings.TrimSpace(strings.TrimPrefix(line, "id:"))
+		} else if strings.HasPrefix(line, "data:") {
+			data = strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+		}
+	}
+}
+
+func TestBroadcastKeySyncOmitsBrokerSequenceIDOverSSE(t *testing.T) {
+	dir := t.TempDir()
+	r, err := registry.Open(filepath.Join(dir, "devices.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmdRepo, err := commandfile.Open(filepath.Join(dir, "commands.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := broker.New()
+	s := &Server{
+		Registry:       r,
+		Broker:         b,
+		Commands:       command.NewService(cmdRepo, nil),
+		Token:          "test-token",
+		AdminPublicKey: "ssh-ed25519 ADMIN_KEY",
+		PingInterval:   5 * time.Second,
+		Log:            slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+
+	devA := device.Device{ID: "dev-a", Hostname: "dev-a", OS: "linux", Arch: "amd64", SSHUser: "user", SSHPort: 22, PublicKey: "ssh-ed25519 KEY_A", Addresses: []string{"10.0.0.1"}}
+	if _, err := r.Save(devA); err != nil {
+		t.Fatal(err)
+	}
+
+	ts := httptest.NewServer(s.Handler())
+	defer ts.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, "GET", ts.URL+"/api/v1/devices/dev-a/events", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer test-token")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+
+	reader := bufio.NewReader(resp.Body)
+	evType, _, _, hasID := readSSEFrame(t, reader)
+	if evType != "key_sync" || hasID {
+		t.Fatalf("initial snapshot event=%q hasID=%v, want key_sync with no id", evType, hasID)
+	}
+
+	devB := device.Device{ID: "dev-b", Hostname: "dev-b", OS: "linux", Arch: "amd64", SSHUser: "user", SSHPort: 22, PublicKey: "ssh-ed25519 KEY_B", Addresses: []string{"10.0.0.2"}}
+	bJSON, _ := json.Marshal(devB)
+	regReq, _ := http.NewRequest("POST", ts.URL+"/api/v1/devices/register", bytes.NewReader(bJSON))
+	regReq.Header.Set("Authorization", "Bearer test-token")
+	regReq.Header.Set("Content-Type", "application/json")
+	regResp, err := http.DefaultClient.Do(regReq)
+	if err != nil || regResp.StatusCode != 200 {
+		t.Fatalf("register dev-b failed: %v", err)
+	}
+	regResp.Body.Close()
+
+	for {
+		evType, evID, data, hasID := readSSEFrame(t, reader)
+		if evType == "ping" {
+			continue
+		}
+		if evType != "key_sync" {
+			t.Fatalf("unexpected event %q", evType)
+		}
+		if hasID {
+			t.Fatalf("broadcast key_sync must not emit synthetic id line, got id=%q", evID)
+		}
+		var payload sshsync.KeySyncPayload
+		if err := json.Unmarshal([]byte(data), &payload); err != nil {
+			t.Fatalf("unmarshal payload: %v", err)
+		}
+		if len(payload.Keys) != 3 {
+			t.Fatalf("expected 3 keys after dev-b registered, got %+v", payload.Keys)
+		}
+		break
+	}
+}
+
+func TestDeviceAckBrokerSequenceIDCompatibilityAndSelfHealing(t *testing.T) {
+	dir := t.TempDir()
+	r, err := registry.Open(filepath.Join(dir, "devices.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmdRepo, err := commandfile.Open(filepath.Join(dir, "commands.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := broker.New()
+	s := &Server{
+		Registry:       r,
+		Broker:         b,
+		Commands:       command.NewService(cmdRepo, nil),
+		Token:          "secret",
+		AdminPublicKey: "ssh-ed25519 ADMIN_KEY",
+		Log:            slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	h := s.Handler()
+
+	dev := device.Device{
+		ID:             "dev-ack",
+		Hostname:       "dev-ack",
+		OS:             "linux",
+		Arch:           "amd64",
+		SSHUser:        "user",
+		SSHPort:        22,
+		PublicKey:      "ssh-ed25519 KEY_1",
+		SyncStatus:     "synced",
+		AppliedVersion: 2,
+		AppliedHash:    "initial-hash",
+	}
+	if _, err := r.Save(dev); err != nil {
+		t.Fatal(err)
+	}
+
+	expected, err := s.resolveDeviceKeySyncPayload("dev-ack")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ch, unsub := b.Subscribe("dev-ack")
+	defer unsub()
+
+	// 1. Accepted phase with own broker sequence ID -> 200 OK and must NOT clobber AppliedHash/SyncStatus
+	acceptBody := `{"command_id":"dev-ack:00000000000000000001","protocol":1,"ack_mode":"two_phase","module":"ssh_keys","status":"accepted"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/devices/dev-ack/ack", strings.NewReader(acceptBody))
+	req.Header.Set("Authorization", "Bearer secret")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200 on broker seq accepted ACK, got %d: %s", w.Code, w.Body.String())
+	}
+	afterAccept, _ := r.Get("dev-ack")
+	if afterAccept.AppliedHash != "initial-hash" || afterAccept.AppliedVersion != 2 || afterAccept.SyncStatus != "synced" {
+		t.Fatalf("accepted ACK mutated sync state: %+v", afterAccept)
+	}
+
+	// 2. Succeeded phase with own broker sequence ID and matching hash -> 200 OK & projects state
+	okBody := fmt.Sprintf(`{"command_id":"dev-ack:00000000000000000001","protocol":1,"ack_mode":"two_phase","module":"ssh_keys","status":"succeeded","applied_version":3,"applied_hash":%q}`, expected.Hash)
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/devices/dev-ack/ack", strings.NewReader(okBody))
+	req.Header.Set("Authorization", "Bearer secret")
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200 on broker seq succeeded ACK, got %d: %s", w.Code, w.Body.String())
+	}
+	afterOK, _ := r.Get("dev-ack")
+	if afterOK.AppliedHash != expected.Hash || afterOK.AppliedVersion != 3 || afterOK.SyncStatus != "synced" {
+		t.Fatalf("succeeded ACK did not project state: %+v", afterOK)
+	}
+
+	// 3. Succeeded phase with own broker sequence ID and stale hash -> 200 OK & triggers self-healing key_sync
+	staleBody := `{"command_id":"dev-ack:00000000000000000002","protocol":1,"ack_mode":"two_phase","module":"ssh_keys","status":"succeeded","applied_version":4,"applied_hash":"stale-hash"}`
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/devices/dev-ack/ack", strings.NewReader(staleBody))
+	req.Header.Set("Authorization", "Bearer secret")
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200 on stale broker seq succeeded ACK, got %d: %s", w.Code, w.Body.String())
+	}
+	select {
+	case ev := <-ch:
+		if ev.Type != "key_sync" {
+			t.Fatalf("expected self-healing key_sync event, got %+v", ev)
+		}
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("timeout waiting for self-healing key_sync after succeeded ACK")
+	}
+
+	// 4. Broker sequence ID belonging to another device -> 404 Not Found
+	otherBody := `{"command_id":"other:00000000000000000001","protocol":1,"ack_mode":"two_phase","module":"ssh_keys","status":"succeeded","applied_version":1,"applied_hash":"h"}`
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/devices/dev-ack/ack", strings.NewReader(otherBody))
+	req.Header.Set("Authorization", "Bearer secret")
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for foreign device sequence ID, got %d: %s", w.Code, w.Body.String())
+	}
+
+	// 5. Unknown cmd_... -> 404 Not Found
+	unknownCmdBody := `{"command_id":"cmd_deadbeef","protocol":1,"ack_mode":"two_phase","module":"ssh_keys","status":"succeeded","applied_version":1,"applied_hash":"h"}`
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/devices/dev-ack/ack", strings.NewReader(unknownCmdBody))
+	req.Header.Set("Authorization", "Bearer secret")
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for unknown cmd ID, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
+func TestSSEReconnectWithLastEventIDConvergesKeySync(t *testing.T) {
+	dir := t.TempDir()
+	r, err := registry.Open(filepath.Join(dir, "devices.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := broker.New()
+	s := &Server{
+		Registry:       r,
+		Broker:         b,
+		Token:          "test-token",
+		AdminPublicKey: "ssh-ed25519 ADMIN_KEY",
+		PingInterval:   5 * time.Second,
+		Log:            slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+
+	devA := device.Device{ID: "dev-a", Hostname: "dev-a", OS: "linux", Arch: "amd64", SSHUser: "user", SSHPort: 22, PublicKey: "ssh-ed25519 KEY_A"}
+	if _, err := r.Save(devA); err != nil {
+		t.Fatal(err)
+	}
+	oldPayload, err := s.resolveDeviceKeySyncPayload("dev-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.UpdateSyncStatus("dev-a", "synced", 1, oldPayload.Hash, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	// Seed broker history so Last-Event-ID hits Replay returning ([], true)
+	b.Publish("dev-a", broker.Event{Type: "ping", Data: `{"timestamp":1}`})
+	replay, ok := b.Replay("dev-a", "dev-a:00000000000000000001")
+	if !ok || len(replay) != 0 {
+		t.Fatalf("expected empty replay hit, got ok=%v len=%d", ok, len(replay))
+	}
+
+	// Register dev-b while dev-a is disconnected so dev-a's AppliedHash becomes stale
+	devB := device.Device{ID: "dev-b", Hostname: "dev-b", OS: "linux", Arch: "amd64", SSHUser: "user", SSHPort: 22, PublicKey: "ssh-ed25519 KEY_B"}
+	if _, err := r.Save(devB); err != nil {
+		t.Fatal(err)
+	}
+	newPayload, err := s.resolveDeviceKeySyncPayload("dev-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if newPayload.Hash == oldPayload.Hash {
+		t.Fatal("expected desired hash to change after registering dev-b")
+	}
+
+	ts := httptest.NewServer(s.Handler())
+	defer ts.Close()
+
+	// Case 1: Reconnect with valid Last-Event-ID while AppliedHash is stale -> receives converging key_sync snapshot
+	ctx1, cancel1 := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel1()
+	req1, _ := http.NewRequestWithContext(ctx1, "GET", ts.URL+"/api/v1/devices/dev-a/events", nil)
+	req1.Header.Set("Authorization", "Bearer test-token")
+	req1.Header.Set("Last-Event-ID", "dev-a:00000000000000000001")
+	resp1, err := http.DefaultClient.Do(req1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader1 := bufio.NewReader(resp1.Body)
+	evType, _, data, hasID := readSSEFrame(t, reader1)
+	resp1.Body.Close()
+	if evType != "key_sync" || hasID {
+		t.Fatalf("expected converging key_sync without id, got type=%q hasID=%v", evType, hasID)
+	}
+	var gotPayload sshsync.KeySyncPayload
+	if err := json.Unmarshal([]byte(data), &gotPayload); err != nil {
+		t.Fatal(err)
+	}
+	if gotPayload.Hash != newPayload.Hash {
+		t.Fatalf("expected new hash %q, got %q", newPayload.Hash, gotPayload.Hash)
+	}
+
+	// Case 2: Once AppliedHash matches expected hash and Replay hits -> no redundant key_sync
+	if err := r.UpdateSyncStatus("dev-a", "synced", 2, newPayload.Hash, ""); err != nil {
+		t.Fatal(err)
+	}
+	ctx2, cancel2 := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel2()
+	req2, _ := http.NewRequestWithContext(ctx2, "GET", ts.URL+"/api/v1/devices/dev-a/events", nil)
+	req2.Header.Set("Authorization", "Bearer test-token")
+	req2.Header.Set("Last-Event-ID", "dev-a:00000000000000000001")
+	resp2, err := http.DefaultClient.Do(req2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp2.Body.Close()
+
+	// Publish a sentinel event; first frame must be sentinel, not key_sync
+	go func() {
+		deadline := time.Now().Add(time.Second)
+		for time.Now().Before(deadline) {
+			if b.IsConnected("dev-a") {
+				b.Publish("dev-a", broker.Event{Type: "ping", Data: `{"sentinel":true}`})
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}()
+	reader2 := bufio.NewReader(resp2.Body)
+	evType2, _, _, _ := readSSEFrame(t, reader2)
+	if evType2 != "ping" {
+		t.Fatalf("expected no redundant key_sync when AppliedHash converged, got first event %q", evType2)
+	}
+}
+
+func TestRecoverQueuedSSHKeysCommandPublishesKeySyncEvent(t *testing.T) {
+	dir := t.TempDir()
+	r, err := registry.Open(filepath.Join(dir, "devices.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmdRepo, err := commandfile.Open(filepath.Join(dir, "commands.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmdSvc := command.NewService(cmdRepo, nil)
+	b := broker.New()
+	s := &Server{
+		Registry: r,
+		Broker:   b,
+		Commands: cmdSvc,
+		Token:    "secret",
+	}
+
+	dev := device.Device{ID: "dev-q", Hostname: "dev-q", OS: "linux", Arch: "amd64", SSHUser: "u", SSHPort: 22, PublicKey: "ssh-ed25519 KEY_Q", ControlProtocols: []int{1}}
+	if _, err := r.Save(dev); err != nil {
+		t.Fatal(err)
+	}
+
+	// Sync while offline so command is requeued as queued
+	w := httptest.NewRecorder()
+	syncReq := httptest.NewRequest(http.MethodPost, "/api/v1/devices/dev-q/sync", nil)
+	syncReq.Header.Set("Authorization", "Bearer secret")
+	s.Handler().ServeHTTP(w, syncReq)
+	if w.Code != http.StatusOK {
+		t.Fatalf("syncDevice failed: %d %s", w.Code, w.Body.String())
+	}
+	var syncResp struct {
+		CommandID command.ID `json:"command_id"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &syncResp); err != nil || syncResp.CommandID == "" {
+		t.Fatalf("missing command_id in syncDevice response: %s", w.Body.String())
+	}
+
+	ch, unsub := b.Subscribe("dev-q")
+	defer unsub()
+	s.recoverQueuedCommands("dev-q")
+
+	select {
+	case ev := <-ch:
+		if ev.Type != "key_sync" {
+			t.Fatalf("expected recovered ssh_keys command event type key_sync, got %q", ev.Type)
+		}
+		if ev.ID != string(syncResp.CommandID) {
+			t.Fatalf("expected event ID %q, got %q", syncResp.CommandID, ev.ID)
+		}
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("timeout waiting for recovered key_sync command")
+	}
+}

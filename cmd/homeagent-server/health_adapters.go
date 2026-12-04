@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"homeagent/internal/acl"
 	"homeagent/internal/broker"
 	"homeagent/internal/command"
 	"homeagent/internal/ddns"
@@ -17,14 +18,15 @@ import (
 )
 
 type serverHealthAdapters struct {
-	reg         *registry.Registry
-	broker      *broker.Broker
-	syncer      *sshsync.Controller
-	adminPub    string
-	devState    *devicestate.Service
-	prefixState *prefixstate.Service
-	ddnsSvc     *ddns.Service
-	cmdRepo     command.Repository
+	reg           *registry.Registry
+	broker        *broker.Broker
+	syncer        *sshsync.Controller
+	aclPath       string
+	adminPub      string
+	devState      *devicestate.Service
+	prefixState   *prefixstate.Service
+	ddnsSvc       *ddns.Service
+	cmdRepo       command.Repository
 	versionStatus *versionstatus.Service
 }
 
@@ -91,7 +93,29 @@ func (a *serverHealthAdapters) GetDesiredKeySet(ctx context.Context) (int64, str
 		keys = append(keys, sshsync.Key{DeviceID: d.ID, PublicKey: d.PublicKey})
 	}
 	hash := sshsync.ComputeKeySetHash(keys)
-	return 1, hash, true, nil
+	return 0, hash, true, nil
+}
+
+// GetDeviceDesiredKeySet 按 ACL 规则计算单台设备的期望 SSH KeySet 摘要，返回版本号 0 以便纯按摘要校验收敛。
+func (a *serverHealthAdapters) GetDeviceDesiredKeySet(ctx context.Context, deviceID string) (int64, string, bool, error) {
+	if _, err := a.reg.Get(deviceID); err != nil {
+		return 0, "", false, err
+	}
+	devices := a.reg.List()
+	policy := acl.Policy{DefaultAllow: true}
+	if a.aclPath != "" {
+		policy, _ = acl.Load(a.aclPath)
+	}
+	allowed := policy.Resolve(deviceID, devices)
+	keys := make([]sshsync.Key, 0, len(allowed)+1)
+	if a.adminPub != "" {
+		keys = append(keys, sshsync.Key{DeviceID: "homeagent-admin", PublicKey: a.adminPub})
+	}
+	for _, d := range allowed {
+		keys = append(keys, sshsync.Key{DeviceID: d.ID, PublicKey: d.PublicKey})
+	}
+	hash := sshsync.ComputeKeySetHash(keys)
+	return 0, hash, true, nil
 }
 
 func (a *serverHealthAdapters) GetDeviceDDNSState(ctx context.Context, deviceID string) (*health.DDNSDeviceState, error) {

@@ -91,7 +91,17 @@ func (s *Service) EvaluateDevice(ctx context.Context, deviceID string) (HealthSn
 	// 2. 读取 SSH 期望
 	var sshDesired *SSHDesiredInfo
 	if s.sshPort != nil {
-		ver, hash, enabled, err := s.sshPort.GetDesiredKeySet(ctx)
+		var (
+			ver     int64
+			hash    string
+			enabled bool
+			err     error
+		)
+		if perDevice, ok := s.sshPort.(DeviceSSHDesiredPort); ok {
+			ver, hash, enabled, err = perDevice.GetDeviceDesiredKeySet(ctx, deviceID)
+		} else {
+			ver, hash, enabled, err = s.sshPort.GetDesiredKeySet(ctx)
+		}
 		if err == nil {
 			sshDesired = &SSHDesiredInfo{
 				Version: ver,
