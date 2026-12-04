@@ -202,8 +202,15 @@ func TestAlerting_FiniteRetry(t *testing.T) {
 		t.Fatalf("timed out waiting for async retries, count=%d", attemptsCount)
 	}
 
-	// 稍待写盘完成
-	time.Sleep(30 * time.Millisecond)
+	// 等待异步落盘完成，避免在 I/O 竞争下被固定睡眠误伤
+	waitForAlertingCondition(2*time.Second, func() bool {
+		deliveries, _, err := repo.ListDeliveryAttempts(context.Background(), DeliveryFilter{ChannelID: "ch-retry"})
+		if err != nil || len(deliveries) != 3 {
+			return false
+		}
+		alerts, _, err := repo.ListAlerts(context.Background(), AlertFilter{DeviceID: "dev-retry-1"})
+		return err == nil && len(alerts) == 1 && alerts[0].FiringNotified
+	})
 
 	// 验证重试成功送达 (共尝试 3 次)
 	if attemptsCount != 3 {
@@ -541,8 +548,11 @@ func TestAlerting_ServerRestartPendingRetryRecovery(t *testing.T) {
 		t.Fatalf("expected delivery_id to be preserved as 'dlv_original_firing_123', got %q", receivedDeliveryID)
 	}
 
-	// 稍待写盘
-	time.Sleep(30 * time.Millisecond)
+	// 等待异步落盘将 FiringNotified 持久化为 true
+	waitForAlertingCondition(2*time.Second, func() bool {
+		alertState, getErr := repo2.GetAlert(context.Background(), "alt-rec-1")
+		return getErr == nil && alertState != nil && alertState.FiringNotified
+	})
 
 	updatedAlert, _ := repo2.GetAlert(context.Background(), "alt-rec-1")
 	if updatedAlert == nil || !updatedAlert.FiringNotified {
@@ -656,6 +666,25 @@ func TestAlerting_ResolvedPendingRecovery_NotOverwrittenBySuccessfulFiring(t *te
 	if receivedResolvedDeliveryID != "dlv_resolved_888" {
 		t.Fatalf("expected resolved delivery ID to be preserved as 'dlv_resolved_888', got %q", receivedResolvedDeliveryID)
 	}
+
+	// 等待恢复出的 resolved 投递记录落盘，避免在 defer 清理目录前竞态写盘
+	if !waitForAlertingCondition(2*time.Second, func() bool {
+		deliveries, _, listErr := repo2.ListDeliveryAttempts(context.Background(), DeliveryFilter{
+			AlertID:   "alt-res-rec-1",
+			ChannelID: "ch-res-rec",
+		})
+		if listErr != nil {
+			return false
+		}
+		for _, dlv := range deliveries {
+			if dlv.Event == "alert.resolved" && dlv.DeliveryID == "dlv_resolved_888" && dlv.Delivered {
+				return true
+			}
+		}
+		return false
+	}) {
+		t.Fatal("timed out waiting for recovered resolved delivery attempt to persist")
+	}
 }
 
 type mockChannelWithCounter struct {
@@ -676,5 +705,18 @@ func (m *mockChannelWithCounter) Deliver(ctx context.Context, n Notification) De
 		return m.deliverFn(ctx, n)
 	}
 	return DeliveryResult{StatusCode: 200}
+}
+
+func waitForAlertingCondition(timeout time.Duration, check func() bool) bool {
+	deadline := time.Now().Add(timeout)
+	for {
+		if check() {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
