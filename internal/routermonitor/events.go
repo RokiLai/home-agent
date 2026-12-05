@@ -79,7 +79,7 @@ func ParseEvents(r io.Reader) (EventBatch, error) {
 			batch.BootID = v
 		}
 	}
-	if batch.Generation == "" {
+	if !IsSafeGenerationToken(batch.Generation) {
 		return EventBatch{}, ErrInvalidEventFormat
 	}
 
@@ -109,6 +109,9 @@ func ParseEvents(r io.Reader) (EventBatch, error) {
 			return EventBatch{}, ErrInvalidEventFormat
 		}
 		bootID := parts[1]
+		if parts[2] != "" && !IsSafeGenerationToken(parts[2]) {
+			return EventBatch{}, ErrInvalidEventFormat
+		}
 		if batch.BootID == "" && bootID != "" {
 			batch.BootID = bootID
 		}
@@ -242,6 +245,23 @@ func (s *EventStore) SaveEvents(batch EventBatch, now time.Time) (int64, error) 
 		return 0, err
 	}
 
+	if len(batch.Events) > 0 {
+		for i, ev := range batch.Events {
+			if ev.Seq <= 0 {
+				return 0, ErrInvalidEventFormat
+			}
+			if i > 0 {
+				prevSeq := batch.Events[i-1].Seq
+				if ev.Seq <= prevSeq {
+					return 0, ErrInvalidEventFormat
+				}
+				if ev.Seq != prevSeq+1 {
+					return 0, ErrGapDetected
+				}
+			}
+		}
+	}
+
 	generationChanged := state.LastGeneration != "" && state.LastGeneration != batch.Generation
 	bootChanged := state.LastBootID != "" && state.LastBootID != batch.BootID
 
@@ -353,4 +373,19 @@ func (s *EventStore) GetAckCursor() (bootID, generation string, cursor int64, er
 		return "", "", 0, err
 	}
 	return state.LastBootID, state.LastGeneration, state.AckCursor, nil
+}
+
+// IsSafeGenerationToken reports whether a generation token uses only safe identifier runes.
+func IsSafeGenerationToken(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == ':' || c == '-' {
+			continue
+		}
+		return false
+	}
+	return true
 }

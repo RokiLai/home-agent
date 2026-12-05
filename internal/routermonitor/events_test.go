@@ -1,6 +1,7 @@
 package routermonitor
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -232,5 +233,68 @@ func TestEventStoreGapAndCutoffAndErrors(t *testing.T) {
 	})
 	if len(allTimeline) != 9 {
 		t.Fatalf("expected 9 timeline items, got %d", len(allTimeline))
+	}
+}
+
+func TestParseEventsRejectsUnsafeGenerationToken(t *testing.T) {
+	for _, raw := range []string{
+		"generation=gen1;rm_rf earliest_seq=1 latest_seq=1\n",
+		"generation=gen-1 earliest_seq=1 latest_seq=1\n1\tb1\tgen1;id\t1\t1\twan\tobserved\tok\t\t\t10\n",
+	} {
+		if _, err := ParseEvents(strings.NewReader(raw)); !errors.Is(err, ErrInvalidEventFormat) {
+			t.Fatalf("ParseEvents(%q) err = %v, want ErrInvalidEventFormat", raw, err)
+		}
+	}
+}
+
+func TestEventStoreRejectsIntraBatchGapsAndOutOfOrder(t *testing.T) {
+	store := NewEventStore(t.TempDir(), "dev1", "router1")
+	now := time.Now()
+
+	gapBatch := EventBatch{
+		BootID:      "b1",
+		Generation:  "g1",
+		EarliestSeq: 1,
+		LatestSeq:   3,
+		Events: []Event{
+			{Version: 1, BootID: "b1", Generation: "g1", Seq: 1, Cycle: 1, Component: "wan", EventType: "observed", Reason: "ok", Uptime: 10},
+			{Version: 1, BootID: "b1", Generation: "g1", Seq: 3, Cycle: 1, Component: "wan", EventType: "observed", Reason: "ok", Uptime: 12},
+		},
+	}
+	if _, err := store.SaveEvents(gapBatch, now); !errors.Is(err, ErrGapDetected) {
+		t.Fatalf("intra-batch skip err = %v, want ErrGapDetected", err)
+	}
+
+	outOfOrder := EventBatch{
+		BootID:      "b1",
+		Generation:  "g1",
+		EarliestSeq: 1,
+		LatestSeq:   2,
+		Events: []Event{
+			{Version: 1, BootID: "b1", Generation: "g1", Seq: 2, Cycle: 1, Component: "wan", EventType: "observed", Reason: "ok", Uptime: 12},
+			{Version: 1, BootID: "b1", Generation: "g1", Seq: 1, Cycle: 1, Component: "wan", EventType: "observed", Reason: "ok", Uptime: 10},
+		},
+	}
+	if _, err := store.SaveEvents(outOfOrder, now); !errors.Is(err, ErrInvalidEventFormat) {
+		t.Fatalf("out-of-order batch err = %v, want ErrInvalidEventFormat", err)
+	}
+
+	duplicateSeq := EventBatch{
+		BootID:      "b1",
+		Generation:  "g1",
+		EarliestSeq: 1,
+		LatestSeq:   1,
+		Events: []Event{
+			{Version: 1, BootID: "b1", Generation: "g1", Seq: 1, Cycle: 1, Component: "wan", EventType: "observed", Reason: "ok", Uptime: 10},
+			{Version: 1, BootID: "b1", Generation: "g1", Seq: 1, Cycle: 1, Component: "wan", EventType: "observed", Reason: "ok", Uptime: 11},
+		},
+	}
+	if _, err := store.SaveEvents(duplicateSeq, now); !errors.Is(err, ErrInvalidEventFormat) {
+		t.Fatalf("duplicate seq batch err = %v, want ErrInvalidEventFormat", err)
+	}
+
+	_, _, cur, err := store.GetAckCursor()
+	if err != nil || cur != 0 {
+		t.Fatalf("rejected batches must not advance cursor: cur=%d err=%v", cur, err)
 	}
 }

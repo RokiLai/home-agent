@@ -193,3 +193,39 @@ func TestPrefixService_RevisionsAndStale(t *testing.T) {
 		t.Errorf("expected 1 prefix even if stale")
 	}
 }
+
+func TestParseUbusInterfaceStatusFiltersDeprecatedZeroLifetime(t *testing.T) {
+	now := time.Date(2026, 8, 17, 12, 0, 0, 0, time.UTC)
+
+	// 1. Explicit preferred=0 + valid=0 + simultaneous active prefix -> keeps ONLY active prefix.
+	sampleMixed := `{
+		"up": true,
+		"ipv6-prefix-assignment": [
+			{"address": "2001:db8:cafe:10::", "mask": 64, "preferred": 0, "valid": 3600},
+			{"address": "2001:db8:dead:10::", "mask": 64, "preferred": 3600, "valid": 0},
+			{"address": "2001:db8:beef:20::", "mask": 64, "preferred": 3600, "valid": 7200}
+		]
+	}`
+	prefixes, err := ParseUbusInterfaceStatus([]byte(sampleMixed), now)
+	if err != nil {
+		t.Fatalf("ParseUbusInterfaceStatus failed: %v", err)
+	}
+	if len(prefixes) != 1 || prefixes[0].Prefix != "2001:db8:beef:20::/64" {
+		t.Fatalf("expected only active new prefix, got %+v", prefixes)
+	}
+
+	// 2. Omitted preferred/valid remains accepted for backward compatibility.
+	sampleOmitted := `{
+		"up": true,
+		"ipv6-prefix": [
+			{"address": "2001:db8:feed::", "mask": 64}
+		]
+	}`
+	omitted, err := ParseUbusInterfaceStatus([]byte(sampleOmitted), now)
+	if err != nil {
+		t.Fatalf("ParseUbusInterfaceStatus omitted failed: %v", err)
+	}
+	if len(omitted) != 1 || omitted[0].Prefix != "2001:db8:feed::/64" {
+		t.Fatalf("expected legacy prefix without lifetimes to remain accepted, got %+v", omitted)
+	}
+}

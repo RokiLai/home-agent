@@ -30,12 +30,20 @@ func managedDiskTarget() (string, string, bool) {
 	return filepath.Dir(executable), mount, true
 }
 
-func platformSysctl(string) (string, error) {
-	return "", errSysctlUnsupported
-}
-
 func platformSysctlUint32(string) (uint32, error) {
 	return 0, errSysctlUnsupported
+}
+
+func platformSysctlUint64(string) (uint64, error) {
+	return 0, errSysctlUnsupported
+}
+
+func platformSysctlRaw(string) ([]byte, error) {
+	return nil, errSysctlUnsupported
+}
+
+func platformVMStat() ([]byte, error) {
+	return nil, errSysctlUnsupported
 }
 
 func platformBootTime() (time.Time, error) {

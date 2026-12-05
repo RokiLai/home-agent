@@ -3933,3 +3933,126 @@ func TestRecoverQueuedSSHKeysCommandPublishesKeySyncEvent(t *testing.T) {
 		t.Fatal("timeout waiting for recovered key_sync command")
 	}
 }
+
+func TestSystemVersionStatusClientCancelDoesNotPoisonChannel(t *testing.T) {
+	started := make(chan struct{})
+	proceed := make(chan struct{})
+	var startOnce sync.Once
+	var proceedOnce sync.Once
+	releaseProceed := func() { proceedOnce.Do(func() { close(proceed) }) }
+	defer releaseProceed()
+
+	mockGitHub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/RokiLai/home-agent/releases" {
+			http.NotFound(w, r)
+			return
+		}
+		startOnce.Do(func() { close(started) })
+		<-proceed
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode([]githubrelease.Release{
+			{ID: 12, TagName: "agent-v0.7.0", HTMLURL: "https://example/agent", Assets: apiTestReleaseAssets(githubrelease.ComponentAgent)},
+		})
+	}))
+	defer mockGitHub.Close()
+
+	client := githubrelease.NewClient(githubrelease.Config{Repo: "RokiLai/home-agent", APIBase: mockGitHub.URL})
+	status, err := versionstatus.NewService(client, versionstatus.FileRepository{Path: filepath.Join(t.TempDir(), "versions.json")}, "v0.6.14", time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := (&Server{Token: "admin-token", GitHubReleaseClient: client, VersionStatus: status, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}).Handler()
+
+	reqCtx, cancel := context.WithCancel(context.Background())
+	req := httptest.NewRequest(http.MethodGet, "/api/v2/system/version-status?component=agent", nil).WithContext(reqCtx)
+	req.Header.Set("Authorization", "Bearer admin-token")
+	w := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.ServeHTTP(w, req)
+	}()
+
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		cancel()
+		t.Fatal("timed out waiting for mock GitHub request")
+	}
+	cancel()
+	time.Sleep(20 * time.Millisecond)
+	releaseProceed()
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for handler completion")
+	}
+
+	snap := status.Snapshot(githubrelease.ComponentAgent)
+	if snap.Status != versionstatus.StatusAvailable || snap.LatestVersion != "v0.7.0" || snap.ErrorMessage != "" {
+		t.Fatalf("canceled client request poisoned agent channel: %+v", snap)
+	}
+
+	req2 := httptest.NewRequest(http.MethodGet, "/api/v2/system/version-status", nil)
+	req2.Header.Set("Authorization", "Bearer admin-token")
+	w2 := httptest.NewRecorder()
+	h.ServeHTTP(w2, req2)
+	if w2.Code != http.StatusOK {
+		t.Fatalf("second version-status status = %d: %s", w2.Code, w2.Body.String())
+	}
+	var body struct {
+		Agent versionstatus.Snapshot `json:"agent"`
+	}
+	if err := json.NewDecoder(w2.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Agent.Status != versionstatus.StatusAvailable || body.Agent.LatestVersion != "v0.7.0" || body.Agent.ErrorMessage != "" {
+		t.Fatalf("unexpected second version-status agent snapshot: %+v", body.Agent)
+	}
+}
+
+func TestDeviceAckSSHKeysFailurePreservesAppliedHashAndNormalizesStatus(t *testing.T) {
+	r, err := registry.Open(filepath.Join(t.TempDir(), "devices.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dev := device.Device{
+		ID:             "dev-ssh-err",
+		Hostname:       "dev-ssh-err",
+		OS:             "linux",
+		Arch:           "amd64",
+		SSHUser:        "root",
+		SSHPort:        22,
+		PublicKey:      "ssh-ed25519 KEY_OLD",
+		SyncStatus:     "synced",
+		AppliedVersion: 3,
+		AppliedHash:    "prior-applied-hash",
+	}
+	if _, err := r.Save(dev); err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{Registry: r, Token: "admin-token"}
+	h := s.Handler()
+
+	// Legacy ACK sends status="error" along with failed target version/hash.
+	ackBody := `{"module":"ssh_keys","status":"error","applied_version":4,"applied_hash":"failed-target-hash","error_message":"chmod failed"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/devices/dev-ssh-err/ack", strings.NewReader(ackBody))
+	req.Header.Set("Authorization", "Bearer admin-token")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("ack status = %d: %s", w.Code, w.Body.String())
+	}
+
+	got, err := r.Get("dev-ssh-err")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.SyncStatus != "failed" {
+		t.Fatalf("SyncStatus = %q, want \"failed\"", got.SyncStatus)
+	}
+	if got.AppliedHash != "prior-applied-hash" || got.AppliedVersion != 3 {
+		t.Fatalf("failed ACK overwrote applied state: version=%d hash=%q", got.AppliedVersion, got.AppliedHash)
+	}
+}

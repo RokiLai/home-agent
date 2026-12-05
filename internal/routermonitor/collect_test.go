@@ -2,10 +2,14 @@ package routermonitor
 
 import (
 	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -99,5 +103,28 @@ esac
 	}
 	if len(batch.Events) != 1 || batch.Events[0].Component != "wan" {
 		t.Fatalf("unexpected batch: %+v", batch)
+	}
+}
+
+func TestEventsCommandQuotesUnsafeGenerationAndPublishEventsWrapsConflict(t *testing.T) {
+	c, err := NewCollector("ssh", "router-host", "router-1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := c.eventsCommand(context.Background(), "gen';id", 10, 64)
+	lastArg := cmd.Args[len(cmd.Args)-1]
+	if !strings.Contains(lastArg, `'gen'\'';id'`) {
+		t.Fatalf("remote command did not shell-quote unsafe generation: %q", lastArg)
+	}
+	if _, err := c.CollectEvents(context.Background(), "gen;id", 0, 64); !errors.Is(err, ErrInvalidEventFormat) {
+		t.Fatalf("CollectEvents with unsafe generation = %v, want ErrInvalidEventFormat", err)
+	}
+
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "gap detected", http.StatusConflict)
+	}))
+	defer srv.Close()
+	if _, err := publishEventsWithClient(context.Background(), srv.Client(), srv.URL, "dev-1", "router-1", "tok", EventBatch{Generation: "g1"}); !errors.Is(err, ErrGapDetected) {
+		t.Fatalf("HTTP 409 PublishEvents err = %v, want ErrGapDetected", err)
 	}
 }

@@ -83,9 +83,13 @@ func (s *Service) EvaluateDevice(ctx context.Context, deviceID string) (HealthSn
 	var facts *DeviceFactSummary
 	if s.factsPort != nil {
 		f, err := s.factsPort.GetDeviceFacts(ctx, deviceID)
-		if err == nil {
-			facts = f
+		if err != nil {
+			return HealthSnapshot{}, fmt.Errorf("load device facts for %s: %w", deviceID, err)
 		}
+		if f == nil {
+			return HealthSnapshot{}, fmt.Errorf("device %s not found", deviceID)
+		}
+		facts = f
 	}
 
 	// 2. 读取 SSH 期望
@@ -159,6 +163,9 @@ func (s *Service) EvaluateDevice(ctx context.Context, deviceID string) (HealthSn
 	}
 
 	snapshot, events := Evaluate(s.cfg, input)
+	if snapshot.DeviceID == "" {
+		snapshot.DeviceID = deviceID
+	}
 
 	if err := s.repo.SaveSnapshot(ctx, snapshot); err != nil {
 		slog.Error("failed to save health snapshot", "device_id", deviceID, "error", err)

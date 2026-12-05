@@ -2201,8 +2201,18 @@ func (s *Server) deviceAck(w http.ResponseWriter, r *http.Request) {
 		syncStatus := req.Status
 		if syncStatus == "succeeded" {
 			syncStatus = "synced"
+		} else if syncStatus == "error" {
+			syncStatus = "failed"
 		}
-		if err := s.Registry.UpdateSyncStatus(deviceID, syncStatus, req.AppliedVersion, req.AppliedHash, req.ErrorMessage); err != nil {
+		appliedVersion, appliedHash := req.AppliedVersion, req.AppliedHash
+		if syncStatus == "failed" {
+			if existing, getErr := s.Registry.Get(deviceID); getErr == nil {
+				appliedVersion, appliedHash = existing.AppliedVersion, existing.AppliedHash
+			} else {
+				appliedVersion, appliedHash = 0, ""
+			}
+		}
+		if err := s.Registry.UpdateSyncStatus(deviceID, syncStatus, appliedVersion, appliedHash, req.ErrorMessage); err != nil {
 			statusError(w, err)
 			return
 		}
@@ -3613,7 +3623,12 @@ func (s *Server) systemVersionStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	refresh := func(target githubrelease.Component) {
 		if component == "" || component == string(target) {
-			_, _ = s.VersionStatus.Refresh(r.Context(), target, force)
+			if r.Context().Err() != nil {
+				return
+			}
+			refreshCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 15*time.Second)
+			defer cancel()
+			_, _ = s.VersionStatus.Refresh(refreshCtx, target, force)
 		}
 	}
 	refresh(githubrelease.ComponentServer)
