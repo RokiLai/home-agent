@@ -35,11 +35,15 @@ type downloadRateWindow struct {
 }
 
 func (s *Server) requireFileShare(w http.ResponseWriter) *fileshare.Service {
-	if s.FileShare == nil {
+	service := s.FileShare
+	if service == nil && s.FileShareProvider != nil {
+		service = s.FileShareProvider()
+	}
+	if service == nil {
 		http.Error(w, `{"error":"file_service_unavailable"}`, http.StatusServiceUnavailable)
 		return nil
 	}
-	return s.FileShare
+	return service
 }
 
 func (s *Server) authorizeFileWrite(w http.ResponseWriter, r *http.Request) bool {

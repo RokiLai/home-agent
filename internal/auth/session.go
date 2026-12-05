@@ -84,11 +84,11 @@ func (sm *SessionManager) ReplaceUsers(users []*User) error {
 		if u == nil || u.ID == "" {
 			continue
 		}
-		cp := *u
+		cp := cloneUser(u)
 		if cp.UsernameKey == "" {
 			cp.UsernameKey = NormalizeUsernameKey(cp.Username)
 		}
-		nextUsers[cp.ID] = &cp
+		nextUsers[cp.ID] = cp
 		nextUserKeys[cp.UsernameKey] = cp.ID
 	}
 	sm.users = nextUsers
@@ -781,15 +781,29 @@ func (sm *SessionManager) GetUserByUsername(username string) (*User, error) {
 
 // ListUsers 获取所有用户列表
 func (sm *SessionManager) ListUsers() []*User {
+	return sm.snapshotUsers(true)
+}
+
+// ExportUsers 导出当前用户的完整深拷贝快照（保留 PasswordHash，用于受控迁移回填）。
+func (sm *SessionManager) ExportUsers() []*User {
+	return sm.snapshotUsers(false)
+}
+
+func (sm *SessionManager) snapshotUsers(stripPassword bool) []*User {
 	sm.mu.RLock()
 	defer sm.mu.RUnlock()
 
 	list := make([]*User, 0, len(sm.users))
 	for _, u := range sm.users {
-		uCopy := *u
-		// 移除敏感密码哈希后返回摘要
-		uCopy.PasswordHash = ""
-		list = append(list, &uCopy)
+		cp := cloneUser(u)
+		if cp == nil {
+			continue
+		}
+		if stripPassword {
+			// 移除敏感密码哈希后返回摘要
+			cp.PasswordHash = ""
+		}
+		list = append(list, cp)
 	}
 	sort.Slice(list, func(i, j int) bool {
 		if list[i].CreatedAt.Equal(list[j].CreatedAt) {
@@ -798,6 +812,22 @@ func (sm *SessionManager) ListUsers() []*User {
 		return list[i].CreatedAt.After(list[j].CreatedAt)
 	})
 	return list
+}
+
+func cloneUser(u *User) *User {
+	if u == nil {
+		return nil
+	}
+	cp := *u
+	if u.LastLoginAt != nil {
+		t := *u.LastLoginAt
+		cp.LastLoginAt = &t
+	}
+	if u.DisabledAt != nil {
+		t := *u.DisabledAt
+		cp.DisabledAt = &t
+	}
+	return &cp
 }
 
 // CountActiveOwners 返回当前活跃状态的 Owner 数量

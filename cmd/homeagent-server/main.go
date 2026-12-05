@@ -337,12 +337,9 @@ func serve(c config) error {
 	if err != nil {
 		return fmt.Errorf("init delivery repository: %w", err)
 	}
-	fileShareService, fileShareErr := fileshare.Open(filepath.Join(c.dataDir, "files"), fileshare.Options{})
-	if fileShareErr != nil {
-		logger.Error("fileshare_initialization_failed", "error", fileShareErr)
-	} else if cleanupErr := fileShareService.CleanupExpired(); cleanupErr != nil {
-		logger.Warn("fileshare_startup_cleanup_failed", "error", cleanupErr)
-	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	fileSharePtr := startFileShareAsync(ctx, filepath.Join(c.dataDir, "files"), defaultFileShareStartupWait, defaultFileShareCleanupInterval, logger, fileshare.Open)
 	acceptTimeout := durationEnv("HOMEAGENT_COMMAND_ACCEPT_TIMEOUT", 15*time.Second)
 	commandTimeouts := map[command.Kind]command.TimeoutPolicy{
 		command.KindSSHKeys:      {Accept: acceptTimeout, Finish: durationEnv("HOMEAGENT_COMMAND_SSH_FINISH_TIMEOUT", time.Minute)},
@@ -406,18 +403,11 @@ func serve(c config) error {
 		return fmt.Errorf("init session manager: %w", err)
 	}
 
-	// 若启用了 MySQL，将 MySQL 中持久化的用户同步到 SessionManager 并绑定写回通道
+	// 若启用了 MySQL，先完成一次性存量用户回填，再以 MySQL 为准同步本地镜像并绑定写回通道
 	if ms != nil {
-		dbUsers, err := ms.ListUsers()
-		if err != nil {
-			return fmt.Errorf("load users from mysql: %w", err)
+		if err := syncMySQLUsers(c.dataDir, sessionMgr, ms, logger); err != nil {
+			return err
 		}
-		if len(dbUsers) > 0 {
-			if err := sessionMgr.ReplaceUsers(dbUsers); err != nil {
-				return fmt.Errorf("sync users from mysql: %w", err)
-			}
-		}
-		sessionMgr.SetUserBackend(ms)
 	}
 
 	adminUser := c.adminUser
@@ -708,8 +698,6 @@ func serve(c config) error {
 		}
 	})
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	go runCommandExpiryLoop(ctx, commandService, logger)
 	if domainBindingCoordinator != nil {
 		go domainBindingCoordinator.Run(ctx, 30*time.Second)
@@ -790,7 +778,7 @@ func serve(c config) error {
 		ServerUpgradeRunner:      serverUpgradeRunner,
 		ServerIPv6Collector:      serverIPv6Collector,
 		ServerNetworkCoordinator: serverNetworkCoord,
-		FileShare:                fileShareService,
+		FileShareProvider:        fileSharePtr.Load,
 	}).Handler()
 	server := &http.Server{Addr: c.listen, Handler: handler, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 120 * time.Second}
 	go func() {
@@ -833,22 +821,6 @@ func serve(c config) error {
 	}()
 
 	healthSvc.StartSweep(ctx, 1*time.Minute)
-	if fileShareService != nil {
-		go func() {
-			ticker := time.NewTicker(10 * time.Minute)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-ticker.C:
-					if cleanupErr := fileShareService.CleanupExpired(); cleanupErr != nil {
-						logger.Warn("fileshare_cleanup_failed", "error", cleanupErr)
-					}
-				}
-			}
-		}()
-	}
 
 	go func() {
 		<-ctx.Done()

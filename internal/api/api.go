@@ -114,6 +114,7 @@ type Server struct {
 	ServerIPv6Collector       *servernetwork.Collector
 	ServerNetworkCoordinator  *servernetwork.Coordinator
 	FileShare                 *fileshare.Service
+	FileShareProvider         func() *fileshare.Service
 	FileAccess                *fileaccess.Service
 	HardwareFingerprintKey    []byte
 	serverNetworkValidationMu sync.Mutex

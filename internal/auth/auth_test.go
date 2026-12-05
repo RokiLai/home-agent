@@ -586,6 +586,54 @@ func TestSessionManagerUserBackendSyncAndRollback(t *testing.T) {
 	}
 }
 
+func TestSessionManagerExportUsersPreservesHashAndReturnsIndependentCopies(t *testing.T) {
+	restore := SetBcryptCostForTest(4)
+	defer restore()
+
+	sm, err := NewSessionManager(filepath.Join(t.TempDir(), "auth.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := sm.InitAdminBootstrap("owner", "OwnerPass123!")
+	if err != nil || !created {
+		t.Fatalf("InitAdminBootstrap created=%v err=%v", created, err)
+	}
+	u, err := sm.AuthenticateUser("owner", "OwnerPass123!")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := sm.CreateUserSession(u.ID, false); err != nil {
+		t.Fatal(err)
+	}
+
+	listed := sm.ListUsers()
+	if len(listed) != 1 || listed[0].PasswordHash != "" {
+		t.Fatalf("ListUsers must strip PasswordHash, got %+v", listed)
+	}
+
+	exported := sm.ExportUsers()
+	if len(exported) != 1 || exported[0].PasswordHash == "" {
+		t.Fatalf("ExportUsers must preserve PasswordHash, got %+v", exported)
+	}
+	if !CheckPassword(exported[0].PasswordHash, "OwnerPass123!") {
+		t.Fatal("exported PasswordHash does not validate original password")
+	}
+
+	// Mutating exported copy must not mutate internal state.
+	exported[0].PasswordHash = "tampered"
+	if exported[0].LastLoginAt == nil {
+		t.Fatal("expected LastLoginAt to be populated after CreateUserSession")
+	}
+	*exported[0].LastLoginAt = time.Unix(0, 0).UTC()
+	exportedAgain := sm.ExportUsers()
+	if !CheckPassword(exportedAgain[0].PasswordHash, "OwnerPass123!") {
+		t.Fatal("mutating ExportUsers copy affected SessionManager state")
+	}
+	if exportedAgain[0].LastLoginAt == nil || exportedAgain[0].LastLoginAt.Equal(time.Unix(0, 0).UTC()) {
+		t.Fatalf("mutating ExportUsers LastLoginAt affected SessionManager state: %+v", exportedAgain[0].LastLoginAt)
+	}
+}
+
 func TestLoadEnrollmentManagerReadOnlyDoesNotRewriteLegacyFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "enrollment.json")
 	raw := []byte(`{"tokens":{"expired-hash":{"id":"tok-old","token_hash":"expired-hash","expires_at":"2020-01-01T00:00:00Z","max_uses":1,"remaining_uses":1}}}`)
