@@ -7,8 +7,8 @@ import (
 )
 
 func TestDefaultVersionHasSingleSource(t *testing.T) {
-	if defaultServerVersion != "v0.6.74" || defaultAgentVersion != "v0.6.32" {
-		t.Fatalf("defaults = %q/%q, want v0.6.74/v0.6.32", defaultServerVersion, defaultAgentVersion)
+	if defaultServerVersion != "v0.6.75" || defaultAgentVersion != "v0.6.32" {
+		t.Fatalf("defaults = %q/%q, want v0.6.75/v0.6.32", defaultServerVersion, defaultAgentVersion)
 	}
 	if ServerVersion != defaultServerVersion || AgentVersion != defaultAgentVersion {
 		t.Fatalf("injected versions = %q/%q, want defaults", ServerVersion, AgentVersion)
@@ -18,7 +18,7 @@ func TestDefaultVersionHasSingleSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(source), `const defaultServerVersion = "v0.6.74"`) {
+	if !strings.Contains(string(source), `const defaultServerVersion = "v0.6.75"`) {
 		t.Fatalf("version.go does not contain expected server version literal")
 	}
 	if !strings.Contains(string(source), `const defaultAgentVersion = "v0.6.32"`) {

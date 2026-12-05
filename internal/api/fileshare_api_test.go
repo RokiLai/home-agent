@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -409,5 +411,66 @@ func TestFileShareRBACAndOwnershipIsolation(t *testing.T) {
 	h.ServeHTTP(wOwnerDel, reqOwnerDel)
 	if wOwnerDel.Code != http.StatusNoContent {
 		t.Fatalf("owner delete admin1 file=%d, want 204", wOwnerDel.Code)
+	}
+}
+
+func TestFileShareProviderConcurrentTransition(t *testing.T) {
+	sm, err := auth.NewSessionManager("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sm.InitAdminBootstrap("owner", "StrongPass123!"); err != nil {
+		t.Fatal(err)
+	}
+	cookie := sessionCookieFor(t, sm, "owner", "StrongPass123!")
+
+	var ptr atomic.Pointer[fileshare.Service]
+	h := (&Server{
+		SessionManager:    sm,
+		FileShareProvider: ptr.Load,
+	}).Handler()
+
+	// Initially unavailable -> 503.
+	reqBefore := httptest.NewRequest(http.MethodGet, "/api/v1/files", nil)
+	reqBefore.AddCookie(cookie)
+	recBefore := httptest.NewRecorder()
+	h.ServeHTTP(recBefore, reqBefore)
+	if recBefore.Code != http.StatusServiceUnavailable {
+		t.Fatalf("before ready status = %d, want 503", recBefore.Code)
+	}
+
+	fs, err := fileshare.Open(t.TempDir(), fileshare.Options{
+		QuotaBytes:    1024 * 1024,
+		DiskAvailable: func(string) (int64, error) { return 1 << 30, nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 20; j++ {
+				req := httptest.NewRequest(http.MethodGet, "/api/v1/files", nil)
+				req.AddCookie(cookie)
+				rec := httptest.NewRecorder()
+				h.ServeHTTP(rec, req)
+				if rec.Code != http.StatusServiceUnavailable && rec.Code != http.StatusOK {
+					t.Errorf("unexpected status during transition: %d", rec.Code)
+				}
+			}
+		}()
+	}
+	ptr.Store(fs)
+	wg.Wait()
+
+	reqAfter := httptest.NewRequest(http.MethodGet, "/api/v1/files", nil)
+	reqAfter.AddCookie(cookie)
+	recAfter := httptest.NewRecorder()
+	h.ServeHTTP(recAfter, reqAfter)
+	if recAfter.Code != http.StatusOK {
+		t.Fatalf("after ready status = %d, want 200", recAfter.Code)
 	}
 }
