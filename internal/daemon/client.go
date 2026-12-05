@@ -49,11 +49,12 @@ type Config struct {
 
 // Daemon 维护与 HomeAgent 控制平面的长连接，监听并分发 SSE 事件（密钥同步、升级、GitHub 凭据同步等）。
 type Daemon struct {
-	cfg             Config
-	log             *slog.Logger
-	mu              sync.RWMutex
-	activeServerURL string
-	ledger          *commandLedger
+	cfg                 Config
+	log                 *slog.Logger
+	mu                  sync.RWMutex
+	activeServerURL     string
+	ledger              *commandLedger
+	applyKeyRetryDelays []time.Duration
 }
 
 type commandIDContextKey struct{}
@@ -109,10 +110,8 @@ func New(cfg Config) (*Daemon, error) {
 		}
 		cfg.AuthorizedKeysPath = p
 	}
-	if cfg.DropbearKeysPath == "" && runtime.GOOS == "linux" {
-		if _, err := os.Stat("/etc/dropbear"); err == nil {
-			cfg.DropbearKeysPath = "/etc/dropbear/authorized_keys"
-		}
+	if cfg.DropbearKeysPath == "" {
+		cfg.DropbearKeysPath = DefaultDropbearKeysPath()
 	}
 	if cfg.GitHubKeyPath == "" {
 		sshDir, err := githubsync.DefaultSSHDir()
@@ -393,7 +392,7 @@ func (d *Daemon) handleEvent(ctx context.Context, eventType, data string) {
 		err := d.applyKeysWithRetry(ctx, payload.Keys)
 		if err != nil {
 			d.log.Error("failed_to_apply_keys", "error", err, "version", payload.Version)
-			_ = d.sendAck(ctx, "ssh_keys", "error", payload.Version, payload.Hash, err.Error())
+			_ = d.sendAck(ctx, "ssh_keys", "error", 0, "", err.Error())
 			return
 		}
 
@@ -617,7 +616,10 @@ func (d *Daemon) reportGitHubSSHKey(ctx context.Context, pubKey, fingerprint str
 }
 
 func (d *Daemon) applyKeysWithRetry(ctx context.Context, keys []sshsync.Key) error {
-	retryDelays := []time.Duration{0, 2 * time.Second, 5 * time.Second, 15 * time.Second}
+	retryDelays := d.applyKeyRetryDelays
+	if len(retryDelays) == 0 {
+		retryDelays = []time.Duration{0, 2 * time.Second, 5 * time.Second, 15 * time.Second}
+	}
 	var lastErr error
 
 	for _, delay := range retryDelays {
@@ -781,6 +783,17 @@ func (d *Daemon) calculateJitter(base time.Duration) time.Duration {
 func updateAuthorizedKeysFile(path string, keys []sshsync.Key) error {
 	_, err := sshsync.ApplyManagedFile(path, keys)
 	return err
+}
+
+// DefaultDropbearKeysPath returns the OpenWrt Dropbear authorized_keys path when present on Linux.
+func DefaultDropbearKeysPath() string {
+	if runtime.GOOS != "linux" {
+		return ""
+	}
+	if _, err := os.Stat("/etc/dropbear"); err == nil {
+		return "/etc/dropbear/authorized_keys"
+	}
+	return ""
 }
 
 // DefaultAuthorizedKeysPath 返回平台特定的默认 authorized_keys 文件路径。

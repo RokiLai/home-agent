@@ -210,7 +210,7 @@ func Evaluate(cfg EvaluatorConfig, input EvaluationInput) (HealthSnapshot, []Hea
 
 	// 3. SSH 密钥同步规则
 	if input.SSHDesired != nil && input.SSHDesired.Enabled && input.Device != nil {
-		if input.Device.SyncStatus == "failed" || (input.SSHCmd != nil && (input.SSHCmd.Status == "failed" || input.SSHCmd.Status == "timed_out")) {
+		if input.Device.SyncStatus == "failed" || input.Device.SyncStatus == "error" || (input.SSHCmd != nil && (input.SSHCmd.Status == "failed" || input.SSHCmd.Status == "timed_out")) {
 			errMsg := input.Device.SyncError
 			if errMsg == "" && input.SSHCmd != nil {
 				errMsg = input.SSHCmd.ErrorCode

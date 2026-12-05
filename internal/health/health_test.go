@@ -924,3 +924,78 @@ func TestService_EvaluateDeviceUsesDeviceSSHDesiredPort(t *testing.T) {
 		t.Fatalf("expected healthy via DeviceSSHDesiredPort, got %s (reasons=%+v)", snap.Status, snap.Reasons)
 	}
 }
+
+func TestEvaluator_SSHSyncErrorStatusFiresEvenIfHashMatches(t *testing.T) {
+	cfg := DefaultEvaluatorConfig()
+	now := time.Date(2026, 8, 24, 12, 0, 0, 0, time.UTC)
+	snap, _ := Evaluate(cfg, EvaluationInput{
+		Device: &DeviceFactSummary{
+			ID:          "dev-sync-error",
+			LastSeenAt:  now.Add(-time.Minute),
+			SyncStatus:  "error",
+			AppliedHash: "h1",
+			SyncError:   "permission denied",
+		},
+		SSHDesired: &SSHDesiredInfo{
+			Version: 1,
+			Hash:    "h1",
+			Enabled: true,
+		},
+		Now: now,
+	})
+	if snap.Status != StatusDegraded {
+		t.Fatalf("expected degraded on SyncStatus=error, got %s (reasons=%+v)", snap.Status, snap.Reasons)
+	}
+	hasReason := false
+	for _, r := range snap.Reasons {
+		if r.Code == "ssh_sync_failed" && r.State == RuleFiring {
+			hasReason = true
+		}
+	}
+	if !hasReason {
+		t.Fatalf("expected ssh_sync_failed reason firing, got %+v", snap.Reasons)
+	}
+}
+
+type errMissingFactsPort struct {
+	err error
+}
+
+func (m errMissingFactsPort) GetDeviceFacts(context.Context, string) (*DeviceFactSummary, error) {
+	return nil, m.err
+}
+
+func (m errMissingFactsPort) ListAllDeviceIDs(context.Context) ([]string, error) {
+	return nil, nil
+}
+
+func TestService_EvaluateDeviceMissingDeviceDoesNotPersistGhostSnapshot(t *testing.T) {
+	repo, err := NewFileRepository(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(ServiceConfig{
+		Config:    DefaultEvaluatorConfig(),
+		Repo:      repo,
+		FactsPort: errMissingFactsPort{err: os.ErrNotExist},
+		Clock:     NewRealClock(),
+	})
+
+	if _, err := svc.EvaluateDevice(context.Background(), "deleted-dev"); err == nil {
+		t.Fatal("expected EvaluateDevice error for missing device, got nil")
+	}
+	snaps, err := svc.ListSnapshots(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snaps) != 0 {
+		t.Fatalf("expected 0 persisted snapshots, got %+v", snaps)
+	}
+	summary, err := svc.GetSummary(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary.Total != 0 {
+		t.Fatalf("expected empty summary after missing device evaluation, got %+v", summary)
+	}
+}

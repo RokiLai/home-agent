@@ -13,8 +13,8 @@ import (
 type ubusPrefixEntry struct {
 	Address   string `json:"address"`
 	Mask      int    `json:"mask"`
-	Preferred int64  `json:"preferred"`
-	Valid     int64  `json:"valid"`
+	Preferred *int64 `json:"preferred"`
+	Valid     *int64 `json:"valid"`
 }
 
 type ubusInterfaceStatus struct {
@@ -52,14 +52,14 @@ func ParseUbusInterfaceStatus(data []byte, now time.Time) ([]ReportedIPv6Prefix,
 		}
 
 		var prefUntil *time.Time
-		if entry.Preferred > 0 {
-			t := now.Add(time.Duration(entry.Preferred) * time.Second)
+		if entry.Preferred != nil {
+			t := now.Add(time.Duration(*entry.Preferred) * time.Second)
 			prefUntil = &t
 		}
 
 		var validUntil *time.Time
-		if entry.Valid > 0 {
-			t := now.Add(time.Duration(entry.Valid) * time.Second)
+		if entry.Valid != nil {
+			t := now.Add(time.Duration(*entry.Valid) * time.Second)
 			validUntil = &t
 		}
 

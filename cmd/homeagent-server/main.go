@@ -678,7 +678,7 @@ func serve(c config) error {
 		alertingSvc.HandleHealthEvents(ctx, events)
 	})
 
-	serverUpgradeOperations, err := serverupgrade.NewOperationManager(filepath.Join(c.dataDir, "server-upgrades.json"), version.GetServer())
+	serverUpgradeOperations, err := serverupgrade.LoadOperationManager(filepath.Join(c.dataDir, "server-upgrades.json"), version.GetServer())
 	if err != nil {
 		return fmt.Errorf("initialize server upgrade operations: %w", err)
 	}
@@ -713,7 +713,7 @@ func serve(c config) error {
 	var serverUpgradeRunner func(context.Context, string) error
 	if checkServerSupervised() {
 		serverUpgradeRunner = func(upgradeCtx context.Context, targetVersion string) error {
-			_, err := serverupgrade.PerformServerSelfUpgrade(upgradeCtx, serverupgrade.Options{
+			res, err := serverupgrade.PerformServerSelfUpgrade(upgradeCtx, serverupgrade.Options{
 				TargetVersion: targetVersion,
 				Repo:          c.githubRepo,
 				MirrorPrefix:  c.githubMirrorPrefix,
@@ -724,7 +724,13 @@ func serve(c config) error {
 					return nil
 				},
 			})
-			return err
+			if err != nil {
+				return err
+			}
+			if !res.Updated {
+				return serverupgrade.ErrAlreadyAtTargetVersion
+			}
+			return nil
 		}
 	}
 
@@ -785,7 +791,13 @@ func serve(c config) error {
 	go func() {
 		refresh := func() {
 			for _, component := range []githubrelease.Component{githubrelease.ComponentServer, githubrelease.ComponentAgent} {
+				if ctx.Err() != nil {
+					return
+				}
 				if _, refreshErr := versionStatusSvc.Refresh(ctx, component, true); refreshErr != nil {
+					if errors.Is(refreshErr, context.Canceled) {
+						return
+					}
 					logger.Warn("version_channel_refresh_failed", "component", component, "error", refreshErr)
 				}
 			}
@@ -799,8 +811,14 @@ func serve(c config) error {
 				return
 			case <-ticker.C:
 				for _, component := range []githubrelease.Component{githubrelease.ComponentServer, githubrelease.ComponentAgent} {
+					if ctx.Err() != nil {
+						return
+					}
 					if versionStatusSvc.Due(component) {
 						if _, refreshErr := versionStatusSvc.Refresh(ctx, component, true); refreshErr != nil {
+							if errors.Is(refreshErr, context.Canceled) {
+								return
+							}
 							logger.Warn("version_channel_retry_failed", "component", component, "error", refreshErr)
 						}
 					}
@@ -845,8 +863,20 @@ func serve(c config) error {
 	if serverNetworkCoord != nil {
 		serverNetworkCoord.Start(ctx)
 	}
+	addr := c.listen
+	if addr == "" {
+		addr = ":http"
+	}
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
+	if err := serverUpgradeOperations.FinalizeStartup(); err != nil {
+		_ = ln.Close()
+		return fmt.Errorf("finalize server upgrade operations: %w", err)
+	}
 	logger.Info("server_started", "listen", c.listen)
-	err = server.ListenAndServe()
+	err = server.Serve(ln)
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
 	}

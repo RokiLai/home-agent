@@ -103,6 +103,13 @@ func Publish(ctx context.Context, server, device, router, token string, report R
 	return nil
 }
 
+func shellQuote(s string) string {
+	if IsSafeGenerationToken(s) {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
 func (c Collector) eventsCommand(ctx context.Context, generation string, cursor int64, limit int) *exec.Cmd {
 	genArg := generation
 	if genArg == "" {
@@ -113,11 +120,14 @@ func (c Collector) eventsCommand(ctx context.Context, generation string, cursor 
 	if c.local {
 		return exec.CommandContext(ctx, "/bin/ash", "/data/router-guard/router-guard.sh", "events", genArg, cursorArg, limitArg)
 	}
-	remoteCmd := fmt.Sprintf("/bin/ash /data/router-guard/router-guard.sh events %s %s %s", genArg, cursorArg, limitArg)
+	remoteCmd := fmt.Sprintf("/bin/ash /data/router-guard/router-guard.sh events %s %s %s", shellQuote(genArg), cursorArg, limitArg)
 	return exec.CommandContext(ctx, "ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ClearAllForwardings=yes", "-o", "ForwardAgent=no", "-o", "ConnectTimeout=5", "--", c.host, remoteCmd)
 }
 
 func (c Collector) CollectEvents(ctx context.Context, generation string, cursor int64, limit int) (EventBatch, error) {
+	if generation != "" && generation != "-" && !IsSafeGenerationToken(generation) {
+		return EventBatch{}, ErrInvalidEventFormat
+	}
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	cmd := c.eventsCommand(ctx, generation, cursor, limit)
@@ -134,6 +144,11 @@ func (c Collector) CollectEvents(ctx context.Context, generation string, cursor 
 }
 
 func PublishEvents(ctx context.Context, server, device, router, token string, batch EventBatch) (int64, error) {
+	client := &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	return publishEventsWithClient(ctx, client, server, device, router, token, batch)
+}
+
+func publishEventsWithClient(ctx context.Context, client *http.Client, server, device, router, token string, batch EventBatch) (int64, error) {
 	raw, err := json.Marshal(batch)
 	if err != nil {
 		return 0, err
@@ -148,12 +163,14 @@ func PublishEvents(ctx context.Context, server, device, router, token string, ba
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
-	client := http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	res, err := client.Do(req)
 	if err != nil {
 		return 0, err
 	}
 	defer res.Body.Close()
+	if res.StatusCode == http.StatusConflict {
+		return 0, fmt.Errorf("events upload rejected with status %d: %w", res.StatusCode, ErrGapDetected)
+	}
 	if res.StatusCode != http.StatusOK {
 		return 0, fmt.Errorf("events upload rejected with status %d", res.StatusCode)
 	}

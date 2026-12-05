@@ -26,8 +26,9 @@ const (
 )
 
 var (
-	ErrOperationInProgress = errors.New("server upgrade operation already in progress")
-	ErrOperationNotFound   = errors.New("server upgrade operation not found")
+	ErrOperationInProgress    = errors.New("server upgrade operation already in progress")
+	ErrOperationNotFound      = errors.New("server upgrade operation not found")
+	ErrAlreadyAtTargetVersion = errors.New("server is already running target version")
 )
 
 type Operation struct {
@@ -54,7 +55,20 @@ type OperationManager struct {
 	operations     map[string]Operation
 }
 
+// NewOperationManager 加载服务端自升级记录并在启动阶段即收敛状态（用于测试及兼容调用方）。
 func NewOperationManager(path, currentVersion string) (*OperationManager, error) {
+	m, err := LoadOperationManager(path, currentVersion)
+	if err != nil {
+		return nil, err
+	}
+	if err := m.FinalizeStartup(); err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
+// LoadOperationManager 从磁盘加载服务端自升级记录，仅将 restarting 切为 verifying 而不提前终结操作。
+func LoadOperationManager(path, currentVersion string) (*OperationManager, error) {
 	m := &OperationManager{path: path, currentVersion: currentVersion, operations: make(map[string]Operation)}
 	data, err := os.ReadFile(path)
 	if err == nil {
@@ -65,22 +79,11 @@ func NewOperationManager(path, currentVersion string) (*OperationManager, error)
 		return nil, fmt.Errorf("read server upgrade operations: %w", err)
 	}
 	changed := false
+	now := time.Now().UTC()
 	for id, operation := range m.operations {
-		if operation.Status == OperationRestarting || operation.Status == OperationVerifying {
-			if operation.TargetVersion == currentVersion {
-				operation.Status, operation.UpdatedAt = OperationSucceeded, time.Now().UTC()
-				operation.ErrorCode, operation.ErrorMessage = "", ""
-				m.operations[id], changed = operation, true
-			} else if operation.PreviousVersion == currentVersion {
-				operation.Status, operation.UpdatedAt = OperationRolledBack, time.Now().UTC()
-				operation.ErrorCode, operation.ErrorMessage = "rollback_detected", "upgrade failed and rolled back to previous version"
-				operation.RollbackStatus = "restored"
-				m.operations[id], changed = operation, true
-			} else {
-				operation.Status, operation.UpdatedAt = OperationFailed, time.Now().UTC()
-				operation.ErrorCode, operation.ErrorMessage = "version_mismatch", "server restarted with unexpected version"
-				m.operations[id], changed = operation, true
-			}
+		if operation.Status == OperationRestarting {
+			operation.Status, operation.UpdatedAt = OperationVerifying, now
+			m.operations[id], changed = operation, true
 		}
 	}
 	if changed {
@@ -89,6 +92,48 @@ func NewOperationManager(path, currentVersion string) (*OperationManager, error)
 		}
 	}
 	return m, nil
+}
+
+// FinalizeStartup 在服务端完成绑定监听并确认可用后，将未终结的自升级操作收敛至终态。
+func (m *OperationManager) FinalizeStartup() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	changed := false
+	now := time.Now().UTC()
+	for id, operation := range m.operations {
+		switch operation.Status {
+		case OperationRestarting, OperationVerifying:
+			if operation.TargetVersion == m.currentVersion {
+				operation.Status, operation.UpdatedAt = OperationSucceeded, now
+				operation.ErrorCode, operation.ErrorMessage = "", ""
+			} else if operation.PreviousVersion == m.currentVersion {
+				operation.Status, operation.UpdatedAt = OperationRolledBack, now
+				operation.ErrorCode, operation.ErrorMessage = "rollback_detected", "upgrade failed and rolled back to previous version"
+				operation.RollbackStatus = "restored"
+			} else {
+				operation.Status, operation.UpdatedAt = OperationFailed, now
+				operation.ErrorCode, operation.ErrorMessage = "version_mismatch", "server restarted with unexpected version"
+			}
+			m.operations[id], changed = operation, true
+		case OperationReplacing:
+			if operation.TargetVersion == m.currentVersion {
+				operation.Status, operation.UpdatedAt = OperationSucceeded, now
+				operation.ErrorCode, operation.ErrorMessage = "", ""
+			} else {
+				operation.Status, operation.UpdatedAt = OperationFailed, now
+				operation.ErrorCode, operation.ErrorMessage = "interrupted_during_replace", "server restarted before upgrade replacement completed"
+			}
+			m.operations[id], changed = operation, true
+		case OperationPrepared:
+			operation.Status, operation.UpdatedAt = OperationFailed, now
+			operation.ErrorCode, operation.ErrorMessage = "interrupted_before_restart", "server restarted before upgrade replacement started"
+			m.operations[id], changed = operation, true
+		}
+	}
+	if changed {
+		return m.saveLocked()
+	}
+	return nil
 }
 
 func (m *OperationManager) Start(ownerID, targetVersion string) (Operation, bool, error) {
@@ -136,6 +181,9 @@ func (m *OperationManager) Run(ctx context.Context, id string, runner func(conte
 		return err
 	}
 	if err := runner(ctx, operation.TargetVersion); err != nil {
+		if errors.Is(err, ErrAlreadyAtTargetVersion) {
+			return m.transition(id, OperationSucceeded, "", "")
+		}
 		_ = m.transition(id, OperationFailed, "upgrade_failed", err.Error())
 		return err
 	}

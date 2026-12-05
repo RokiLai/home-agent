@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -362,5 +363,71 @@ func TestDaemonMultiServerFailover(t *testing.T) {
 	}
 	if atomic.LoadInt32(&ackReceived) == 0 {
 		t.Fatal("expected ACK to be received on liveServer after failover")
+	}
+}
+
+func TestHandleEventNonCommandKeySyncFailureSendsEmptyHash(t *testing.T) {
+	var ackMu sync.Mutex
+	var gotAck map[string]any
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/devices/test-node/ack" && r.Method == http.MethodPost {
+			var m map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&m); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			ackMu.Lock()
+			gotAck = m
+			ackMu.Unlock()
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"success":true}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer ts.Close()
+
+	badAuthTarget := filepath.Join(t.TempDir(), "not-a-file")
+	if err := os.MkdirAll(badAuthTarget, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(badAuthTarget, "sentinel"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	d, err := New(Config{
+		ServerURL:          ts.URL,
+		Token:              "test-token",
+		DeviceID:           "test-node",
+		AuthorizedKeysPath: badAuthTarget,
+		CommandLedgerPath:  filepath.Join(t.TempDir(), "ledger.json"),
+		Logger:             slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.applyKeyRetryDelays = []time.Duration{time.Millisecond}
+
+	payload, _ := json.Marshal(sshsync.KeySyncPayload{
+		Version: 7,
+		Hash:    "target-hash-should-not-ack",
+		Keys:    []sshsync.Key{{DeviceID: "peer-1", PublicKey: "ssh-ed25519 AAAA"}},
+	})
+	d.handleEvent(context.Background(), "key_sync", string(payload))
+
+	ackMu.Lock()
+	defer ackMu.Unlock()
+	if gotAck == nil {
+		t.Fatal("expected failure ACK to be posted")
+	}
+	if gotAck["status"] != "error" {
+		t.Fatalf("ack status = %v, want error", gotAck["status"])
+	}
+	if gotAck["applied_hash"] != "" {
+		t.Fatalf("failed non-command key_sync reported applied_hash=%q, want empty", gotAck["applied_hash"])
+	}
+	if gotAck["applied_version"] != float64(0) {
+		t.Fatalf("failed non-command key_sync reported applied_version=%v, want 0", gotAck["applied_version"])
 	}
 }

@@ -438,16 +438,16 @@ func runDaemonWithContext(ctx context.Context, args []string, logger *slog.Logge
 				}
 
 				// 2. 采集并上报恢复事件批次（串行采集会话）
-				batch, err := collector.CollectEvents(ctx, currentGen, currentCursor, 64)
-				if err == nil && len(batch.Events) > 0 {
-					ack, pubErr := routermonitor.PublishEvents(ctx, server, devID, collector.RouterID, *token, batch)
-					if pubErr == nil {
-						currentGen = batch.Generation
-						currentCursor = ack
-					} else {
-						logger.Warn("router_events_upload_failed", "error", pubErr)
-					}
-				}
+				currentGen, currentCursor = syncRouterMonitorEvents(
+					ctx,
+					collector.CollectEvents,
+					func(pubCtx context.Context, batch routermonitor.EventBatch) (int64, error) {
+						return routermonitor.PublishEvents(pubCtx, server, devID, collector.RouterID, *token, batch)
+					},
+					currentGen,
+					currentCursor,
+					logger,
+				)
 
 				select {
 				case <-ctx.Done():
@@ -461,6 +461,43 @@ func runDaemonWithContext(ctx context.Context, args []string, logger *slog.Logge
 	startDeviceFactsReporter(ctx, serverURLs, d.GetActiveServerURL, *token, devID, finalSSHUser, finalSSHPort, logger)
 
 	return d.Run(ctx)
+}
+
+func syncRouterMonitorEvents(
+	ctx context.Context,
+	collect func(context.Context, string, int64, int) (routermonitor.EventBatch, error),
+	publish func(context.Context, routermonitor.EventBatch) (int64, error),
+	currentGen string,
+	currentCursor int64,
+	logger *slog.Logger,
+) (string, int64) {
+	batch, err := collect(ctx, currentGen, currentCursor, 64)
+	if err != nil {
+		if logger != nil {
+			logger.Warn("router_events_collect_failed", "generation", currentGen, "cursor", currentCursor, "error", err)
+		}
+		return currentGen, currentCursor
+	}
+	if len(batch.Events) == 0 {
+		if currentGen != "" && batch.Generation != "" && batch.Generation != currentGen {
+			return batch.Generation, 0
+		}
+		return currentGen, currentCursor
+	}
+	ack, pubErr := publish(ctx, batch)
+	if pubErr == nil {
+		return batch.Generation, ack
+	}
+	if errors.Is(pubErr, routermonitor.ErrGapDetected) {
+		if logger != nil {
+			logger.Warn("router_events_gap_detected_resetting_cursor", "generation", currentGen, "cursor", currentCursor, "error", pubErr)
+		}
+		return "", 0
+	}
+	if logger != nil {
+		logger.Warn("router_events_upload_failed", "error", pubErr)
+	}
+	return currentGen, currentCursor
 }
 
 func envOrDefault(key, fallback string) string {
@@ -1286,8 +1323,19 @@ func applyKeys(r io.Reader) error {
 	if err != nil {
 		return err
 	}
-	_, err = sshsync.ApplyManagedFile(path, set.Keys)
-	return err
+	return applyKeysToPaths(path, daemon.DefaultDropbearKeysPath(), set.Keys)
+}
+
+func applyKeysToPaths(primaryPath, dropbearPath string, keys []sshsync.Key) error {
+	if _, err := sshsync.ApplyManagedFile(primaryPath, keys); err != nil {
+		return err
+	}
+	if dropbearPath != "" && dropbearPath != primaryPath {
+		if _, err := sshsync.ApplyManagedFile(dropbearPath, keys); err != nil {
+			return fmt.Errorf("dropbear authorized_keys (%s): %w", dropbearPath, err)
+		}
+	}
+	return nil
 }
 
 func authorizedKeysPath() (string, error) {
