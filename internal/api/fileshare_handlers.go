@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"path"
 	"strings"
-	"sync"
 	"time"
 
 	"homeagent/internal/auth"
@@ -28,8 +27,9 @@ const (
 	actionFileSettings   = "file.settings_update"
 )
 
+const maxFileDownloadRateEntries = 4096
+
 type downloadRateWindow struct {
-	mu      sync.Mutex
 	started time.Time
 	count   int
 }
@@ -293,11 +293,29 @@ func (s *Server) downloadPublicFile(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) allowPublicDownload(ip string) bool {
 	s.fileShareOnce.Do(func() { s.fileDownloadSlots = make(chan struct{}, 16) })
-	value, _ := s.fileDownloadRates.LoadOrStore(ip, &downloadRateWindow{started: time.Now()})
-	window := value.(*downloadRateWindow)
-	window.mu.Lock()
-	defer window.mu.Unlock()
 	now := time.Now()
+	s.fileDownloadRateMu.Lock()
+	defer s.fileDownloadRateMu.Unlock()
+	if s.fileDownloadRates == nil {
+		s.fileDownloadRates = make(map[string]*downloadRateWindow)
+		s.fileDownloadLastCleanup = now
+	}
+	if now.Sub(s.fileDownloadLastCleanup) >= time.Minute || len(s.fileDownloadRates) >= maxFileDownloadRateEntries {
+		for k, w := range s.fileDownloadRates {
+			if now.Sub(w.started) >= time.Minute {
+				delete(s.fileDownloadRates, k)
+			}
+		}
+		s.fileDownloadLastCleanup = now
+	}
+	window, exists := s.fileDownloadRates[ip]
+	if !exists {
+		if len(s.fileDownloadRates) >= maxFileDownloadRateEntries {
+			return false
+		}
+		s.fileDownloadRates[ip] = &downloadRateWindow{started: now, count: 1}
+		return true
+	}
 	if now.Sub(window.started) >= time.Minute {
 		window.started = now
 		window.count = 0

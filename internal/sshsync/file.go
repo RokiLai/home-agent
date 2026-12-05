@@ -1,9 +1,13 @@
 package sshsync
 
 import (
+	"bytes"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strings"
 )
 
 // ApplyManagedFile 将 KeySet 安全写入 authorized_keys，并返回是否发生内容变化。
@@ -58,12 +62,26 @@ func ApplyManagedFile(path string, keys []Key) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	adminKeysOnly := strings.EqualFold(filepath.Base(path), "administrators_authorized_keys")
+	if err := applyWindowsPrivateACL(tmpName, adminKeysOnly); err != nil {
+		return false, err
+	}
 	if info != nil {
 		backup := path + ".homeagent.bak"
+		if bakInfo, bakErr := os.Lstat(backup); bakErr == nil {
+			if bakInfo.Mode()&os.ModeSymlink != 0 {
+				return false, fmt.Errorf("refuse to follow backup symlink: %s", backup)
+			}
+		} else if !os.IsNotExist(bakErr) {
+			return false, bakErr
+		}
 		if err := os.WriteFile(backup, original, mode); err != nil {
 			return false, err
 		}
 		if err := os.Chmod(backup, mode); err != nil {
+			return false, err
+		}
+		if err := applyWindowsPrivateACL(backup, adminKeysOnly); err != nil {
 			return false, err
 		}
 	}
@@ -71,4 +89,21 @@ func ApplyManagedFile(path string, keys []Key) (bool, error) {
 		return false, err
 	}
 	return true, nil
+}
+
+func applyWindowsPrivateACL(path string, adminKeysOnly bool) error {
+	if runtime.GOOS != "windows" {
+		return nil
+	}
+	user := os.Getenv("USERNAME")
+	var cmd *exec.Cmd
+	if adminKeysOnly || user == "" || strings.HasSuffix(user, "$") || strings.EqualFold(user, "SYSTEM") || strings.EqualFold(user, "Administrator") {
+		cmd = exec.Command("icacls.exe", path, "/inheritance:r", "/grant:r", "SYSTEM:F", "Administrators:F")
+	} else {
+		cmd = exec.Command("icacls.exe", path, "/inheritance:r", "/grant:r", user+":F", "SYSTEM:F", "Administrators:F")
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("set Windows ACL: %w: %s", err, bytes.TrimSpace(out))
+	}
+	return nil
 }

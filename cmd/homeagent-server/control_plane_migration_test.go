@@ -52,3 +52,20 @@ func TestFinalizeControlPlaneMigrationRejectsMismatchedExistingBackup(t *testing
 		t.Fatalf("completion marker created after failure: %v", err)
 	}
 }
+
+func TestFinalizeControlPlaneMigrationSkipsAfterCompletedMarker(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "enrollment.json")
+	if err := os.WriteFile(path, []byte("old-content"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path+".control-plane.bak", []byte("original-backup"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "control-plane.migrated"), []byte(`{"schema_version":1}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := finalizeControlPlaneMigration(dir); err != nil {
+		t.Fatalf("completed migration must not block startup when legacy file differs: %v", err)
+	}
+}

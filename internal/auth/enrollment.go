@@ -51,6 +51,15 @@ type EnrollmentManager struct {
 
 // NewEnrollmentManager 初始化认领凭据管理器
 func NewEnrollmentManager(storePath string) (*EnrollmentManager, error) {
+	return loadEnrollmentManager(storePath, true)
+}
+
+// LoadEnrollmentManagerReadOnly 以只读方式加载认领凭据（不在启动时改写磁盘文件）。
+func LoadEnrollmentManagerReadOnly(storePath string) (*EnrollmentManager, error) {
+	return loadEnrollmentManager(storePath, false)
+}
+
+func loadEnrollmentManager(storePath string, persistCleaned bool) (*EnrollmentManager, error) {
 	em := &EnrollmentManager{
 		storePath: storePath,
 		tokens:    make(map[string]*ClaimToken),
@@ -76,8 +85,9 @@ func NewEnrollmentManager(storePath string) (*EnrollmentManager, error) {
 		em.tokens = data.Tokens
 	}
 
-	em.cleanExpiredLocked()
-	_ = em.saveLocked()
+	if em.cleanExpiredLocked() && persistCleaned {
+		_ = em.saveLocked()
+	}
 	return em, nil
 }
 
@@ -216,13 +226,16 @@ func (em *EnrollmentManager) RevokeToken(id string) error {
 	return em.saveLocked()
 }
 
-func (em *EnrollmentManager) cleanExpiredLocked() {
+func (em *EnrollmentManager) cleanExpiredLocked() bool {
 	now := time.Now().UTC()
+	removed := false
 	for hash, t := range em.tokens {
 		if now.After(t.ExpiresAt) || t.RemainingUses <= 0 {
 			delete(em.tokens, hash)
+			removed = true
 		}
 	}
+	return removed
 }
 
 func (em *EnrollmentManager) saveLocked() error {

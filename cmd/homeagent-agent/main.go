@@ -182,10 +182,14 @@ func saveDeviceConfig(path string, cfg DeviceConfigFile) error {
 	if err != nil {
 		return err
 	}
-	// 严格模式 0600 仅允许当前身份读写
+	// 严格模式 0600 仅允许当前身份读写，并在 Windows 下收敛私密 ACL
 	tmpFile := path + ".tmp"
 	if err := os.WriteFile(tmpFile, b, 0600); err != nil {
 		return err
+	}
+	if err := daemon.ApplyWindowsPrivateACL(tmpFile); err != nil {
+		_ = os.Remove(tmpFile)
+		return fmt.Errorf("secure device config ACL: %w", err)
 	}
 	return os.Rename(tmpFile, path)
 }

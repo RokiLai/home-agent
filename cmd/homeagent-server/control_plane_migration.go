@@ -14,7 +14,22 @@ type controlPlaneMigrationMarker struct {
 	CompletedAt   time.Time `json:"completed_at"`
 }
 
+func isControlPlaneMigrationCompleted(dataDir string) bool {
+	markerData, err := os.ReadFile(filepath.Join(dataDir, "control-plane.migrated"))
+	if err != nil {
+		return false
+	}
+	var marker controlPlaneMigrationMarker
+	if err := json.Unmarshal(markerData, &marker); err != nil {
+		return false
+	}
+	return marker.SchemaVersion == 1
+}
+
 func finalizeControlPlaneMigration(dataDir string) error {
+	if isControlPlaneMigrationCompleted(dataDir) {
+		return nil
+	}
 	for _, name := range []string{"devices.json", "enrollment.json"} {
 		path := filepath.Join(dataDir, name)
 		data, err := os.ReadFile(path)

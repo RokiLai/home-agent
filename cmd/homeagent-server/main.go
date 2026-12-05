@@ -406,13 +406,18 @@ func serve(c config) error {
 		return fmt.Errorf("init session manager: %w", err)
 	}
 
-	// 若启用了 MySQL，将 MySQL 中持久化的用户同步到 SessionManager 内存
+	// 若启用了 MySQL，将 MySQL 中持久化的用户同步到 SessionManager 并绑定写回通道
 	if ms != nil {
-		if dbUsers, err := ms.ListUsers(); err == nil && len(dbUsers) > 0 {
-			for _, u := range dbUsers {
-				_ = sessionMgr.UpsertUser(u)
+		dbUsers, err := ms.ListUsers()
+		if err != nil {
+			return fmt.Errorf("load users from mysql: %w", err)
+		}
+		if len(dbUsers) > 0 {
+			if err := sessionMgr.ReplaceUsers(dbUsers); err != nil {
+				return fmt.Errorf("sync users from mysql: %w", err)
 			}
 		}
+		sessionMgr.SetUserBackend(ms)
 	}
 
 	adminUser := c.adminUser
@@ -439,7 +444,7 @@ func serve(c config) error {
 		logger.Error("file_token_initialization_failed", "error", fileAccessErr)
 	}
 
-	enrollmentMgr, err := auth.NewEnrollmentManager(filepath.Join(c.dataDir, "enrollment.json"))
+	enrollmentMgr, err := auth.LoadEnrollmentManagerReadOnly(filepath.Join(c.dataDir, "enrollment.json"))
 	if err != nil {
 		return fmt.Errorf("init enrollment manager: %w", err)
 	}

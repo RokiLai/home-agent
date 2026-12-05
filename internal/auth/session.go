@@ -49,6 +49,12 @@ type Session struct {
 	RememberMe       bool      `json:"remember_me"`
 }
 
+// UserPersistenceBackend 抽象外部数据库对用户的写删持久化。
+type UserPersistenceBackend interface {
+	SaveUser(user *User) error
+	DeleteUser(id string) error
+}
+
 // SessionManager 线程安全地管理多用户账户、会话生命周期、SessionVersion 失效与原子持久化
 type SessionManager struct {
 	mu            sync.RWMutex
@@ -57,6 +63,42 @@ type SessionManager struct {
 	users         map[string]*User    // key: user_id
 	userKeys      map[string]string   // key: username_key -> user_id
 	sessions      map[string]*Session // key: token_hash
+	userBackend   UserPersistenceBackend
+}
+
+// SetUserBackend 绑定外部用户持久化后端（如 MySQLStore）。
+func (sm *SessionManager) SetUserBackend(backend UserPersistenceBackend) {
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
+	sm.userBackend = backend
+}
+
+// ReplaceUsers 用外部存储加载的用户全集替换内存用户状态并同步到本地镜像，不触发后端回写。
+func (sm *SessionManager) ReplaceUsers(users []*User) error {
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
+
+	nextUsers := make(map[string]*User, len(users))
+	nextUserKeys := make(map[string]string, len(users))
+	for _, u := range users {
+		if u == nil || u.ID == "" {
+			continue
+		}
+		cp := *u
+		if cp.UsernameKey == "" {
+			cp.UsernameKey = NormalizeUsernameKey(cp.Username)
+		}
+		nextUsers[cp.ID] = &cp
+		nextUserKeys[cp.UsernameKey] = cp.ID
+	}
+	sm.users = nextUsers
+	sm.userKeys = nextUserKeys
+	for tokenHash, sess := range sm.sessions {
+		if _, exists := sm.users[sess.UserID]; !exists {
+			delete(sm.sessions, tokenHash)
+		}
+	}
+	return sm.saveLocked()
 }
 
 // NewSessionManager 初始化会话管理器；若提供 storePath 则自动加载已有状态并支持向后兼容平滑迁移
@@ -177,10 +219,19 @@ func (sm *SessionManager) InitAdminBootstrap(username, password string) (bool, e
 		Revision:       1,
 	}
 
+	if sm.userBackend != nil {
+		ownerCopy := *owner
+		if err := sm.userBackend.SaveUser(&ownerCopy); err != nil {
+			return false, err
+		}
+	}
+
 	sm.users[userID] = owner
 	sm.userKeys[key] = userID
 
 	if err := sm.saveLocked(); err != nil {
+		delete(sm.users, userID)
+		delete(sm.userKeys, key)
 		return false, err
 	}
 	return true, nil
@@ -415,10 +466,19 @@ func (sm *SessionManager) UpdateUserPassword(userID, oldPassword, newPassword st
 	}
 
 	now := time.Now().UTC()
-	u.PasswordHash = hash
-	u.SessionVersion++
-	u.UpdatedAt = now
-	u.Revision++
+	updated := *u
+	updated.PasswordHash = hash
+	updated.SessionVersion++
+	updated.UpdatedAt = now
+	updated.Revision++
+
+	if sm.userBackend != nil {
+		uCopy := updated
+		if err := sm.userBackend.SaveUser(&uCopy); err != nil {
+			return err
+		}
+	}
+	*u = updated
 
 	// 清理该用户除当前操作外的所有旧 Session（由 SessionVersion 保证）
 	for hash, sess := range sm.sessions {
@@ -450,10 +510,19 @@ func (sm *SessionManager) ResetUserPassword(userID, newPassword string) error {
 	}
 
 	now := time.Now().UTC()
-	u.PasswordHash = hash
-	u.SessionVersion++
-	u.UpdatedAt = now
-	u.Revision++
+	updated := *u
+	updated.PasswordHash = hash
+	updated.SessionVersion++
+	updated.UpdatedAt = now
+	updated.Revision++
+
+	if sm.userBackend != nil {
+		uCopy := updated
+		if err := sm.userBackend.SaveUser(&uCopy); err != nil {
+			return err
+		}
+	}
+	*u = updated
 
 	for hash, sess := range sm.sessions {
 		if sess.UserID == userID {
@@ -505,6 +574,13 @@ func (sm *SessionManager) CreateUser(username, password string, role Role, creat
 		Revision:       1,
 	}
 
+	if sm.userBackend != nil {
+		uCopy := *user
+		if err := sm.userBackend.SaveUser(&uCopy); err != nil {
+			return nil, err
+		}
+	}
+
 	sm.users[userID] = user
 	sm.userKeys[key] = userID
 
@@ -539,10 +615,19 @@ func (sm *SessionManager) UpdateUserRole(userID string, newRole Role) error {
 	}
 
 	now := time.Now().UTC()
-	u.Role = newRole
-	u.SessionVersion++
-	u.UpdatedAt = now
-	u.Revision++
+	updated := *u
+	updated.Role = newRole
+	updated.SessionVersion++
+	updated.UpdatedAt = now
+	updated.Revision++
+
+	if sm.userBackend != nil {
+		uCopy := updated
+		if err := sm.userBackend.SaveUser(&uCopy); err != nil {
+			return err
+		}
+	}
+	*u = updated
 
 	for hash, sess := range sm.sessions {
 		if sess.UserID == userID {
@@ -573,11 +658,20 @@ func (sm *SessionManager) DisableUser(userID string) error {
 	}
 
 	now := time.Now().UTC()
-	u.Status = UserStatusDisabled
-	u.DisabledAt = &now
-	u.SessionVersion++
-	u.UpdatedAt = now
-	u.Revision++
+	updated := *u
+	updated.Status = UserStatusDisabled
+	updated.DisabledAt = &now
+	updated.SessionVersion++
+	updated.UpdatedAt = now
+	updated.Revision++
+
+	if sm.userBackend != nil {
+		uCopy := updated
+		if err := sm.userBackend.SaveUser(&uCopy); err != nil {
+			return err
+		}
+	}
+	*u = updated
 
 	for hash, sess := range sm.sessions {
 		if sess.UserID == userID {
@@ -602,10 +696,19 @@ func (sm *SessionManager) EnableUser(userID string) error {
 	}
 
 	now := time.Now().UTC()
-	u.Status = UserStatusActive
-	u.DisabledAt = nil
-	u.UpdatedAt = now
-	u.Revision++
+	updated := *u
+	updated.Status = UserStatusActive
+	updated.DisabledAt = nil
+	updated.UpdatedAt = now
+	updated.Revision++
+
+	if sm.userBackend != nil {
+		uCopy := updated
+		if err := sm.userBackend.SaveUser(&uCopy); err != nil {
+			return err
+		}
+	}
+	*u = updated
 
 	return sm.saveLocked()
 }
@@ -623,6 +726,12 @@ func (sm *SessionManager) DeleteUser(userID string) error {
 	if u.Role == RoleOwner && u.Status == UserStatusActive {
 		if sm.countActiveOwnersLocked() <= 1 {
 			return ErrLastOwnerRequired
+		}
+	}
+
+	if sm.userBackend != nil {
+		if err := sm.userBackend.DeleteUser(userID); err != nil {
+			return err
 		}
 	}
 

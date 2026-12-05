@@ -67,6 +67,7 @@ type Server struct {
 	networkStateMu            sync.Mutex
 	Registry                  *registry.Registry
 	Authorizer                *auth.Authorizer
+	auditMu                   sync.Mutex
 	AuditLogger               auth.AuditLogger
 	Broker                    *broker.Broker
 	SessionManager            *auth.SessionManager
@@ -120,12 +121,23 @@ type Server struct {
 	serverNetworkTokens       map[string]serverNetworkValidationToken
 	fileShareOnce             sync.Once
 	fileDownloadSlots         chan struct{}
-	fileDownloadRates         sync.Map
+	fileDownloadRateMu        sync.Mutex
+	fileDownloadRates         map[string]*downloadRateWindow
+	fileDownloadLastCleanup   time.Time
 
 	version            int64
 	wakeRateLimit      sync.Map
 	versionRefreshRate sync.Map
 	uiHandler          http.Handler
+}
+
+func (s *Server) ensureAuditLogger() auth.AuditLogger {
+	s.auditMu.Lock()
+	defer s.auditMu.Unlock()
+	if s.AuditLogger == nil {
+		s.AuditLogger = auth.NewMemoryAuditLogger(500)
+	}
+	return s.AuditLogger
 }
 
 // Handler 构建并返回包含所有 REST API、SSE 控制流及 Web UI 的 HTTP 请求多路复用路由处理器。
@@ -1155,6 +1167,15 @@ func (s *Server) syncAll(w http.ResponseWriter, r *http.Request) {
 		userID = actor.UserID
 	}
 	targetDevices := s.Registry.FilterDevicesForUser(userID, isOwner)
+	if !isOwner && actor != nil {
+		filtered := make([]device.Device, 0, len(targetDevices))
+		for _, d := range targetDevices {
+			if s.Registry.HasDevicePermission(actor.UserID, d.ID, auth.PermDevicesSync) {
+				filtered = append(filtered, d)
+			}
+		}
+		targetDevices = filtered
+	}
 
 	if s.Broker != nil && s.Commands != nil {
 		commands := make([]command.Command, 0)
@@ -1179,7 +1200,15 @@ func (s *Server) syncAll(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"results": []any{}, "commands": commands})
 		return
 	} else if s.Broker != nil {
-		s.broadcastKeySync()
+		if isOwner {
+			s.broadcastKeySync()
+		} else {
+			for _, d := range targetDevices {
+				if s.Broker.IsConnected(d.ID) {
+					_ = s.pushKeySync(d.ID)
+				}
+			}
+		}
 	}
 	writeJSON(w, 200, map[string]any{"results": []any{}})
 }
@@ -1525,6 +1554,34 @@ func (s *Server) listUpgradePlans(w http.ResponseWriter, r *http.Request) {
 	}
 	deviceID := r.URL.Query().Get("device_id")
 	stage := upgradeplan.PlanStage(r.URL.Query().Get("stage"))
+	actor := auth.GetActorFromContext(r.Context())
+	if actor != nil && actor.Role != auth.RoleOwner && s.Registry != nil {
+		visibleDevs := s.Registry.FilterDevicesForUser(actor.UserID, false)
+		visibleMap := make(map[string]bool, len(visibleDevs))
+		for _, d := range visibleDevs {
+			visibleMap[d.ID] = true
+		}
+		if deviceID != "" && !visibleMap[deviceID] {
+			writeJSON(w, http.StatusOK, []upgradeplan.UpgradePlan{})
+			return
+		}
+		plans, err := s.UpgradePlans.ListPlans(upgradeplan.Filter{
+			DeviceID: deviceID,
+			Stage:    stage,
+		})
+		if err != nil {
+			statusError(w, err)
+			return
+		}
+		filtered := make([]upgradeplan.UpgradePlan, 0, len(plans))
+		for _, p := range plans {
+			if visibleMap[p.DeviceID] {
+				filtered = append(filtered, p)
+			}
+		}
+		writeJSON(w, http.StatusOK, filtered)
+		return
+	}
 	plans, err := s.UpgradePlans.ListPlans(upgradeplan.Filter{
 		DeviceID: deviceID,
 		Stage:    stage,
@@ -1546,6 +1603,13 @@ func (s *Server) getUpgradePlan(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
+	}
+	actor := auth.GetActorFromContext(r.Context())
+	if actor != nil && actor.Role != auth.RoleOwner && s.Registry != nil {
+		if visible, exists := s.Registry.IsDeviceVisible(actor.UserID, p.DeviceID); !visible || !exists {
+			http.Error(w, "upgrade plan not found", http.StatusNotFound)
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, p)
 }
@@ -1589,6 +1653,15 @@ func (s *Server) upgradeAll(w http.ResponseWriter, r *http.Request) {
 		userID = actor.UserID
 	}
 	devices := s.Registry.FilterDevicesForUser(userID, isOwner)
+	if !isOwner && actor != nil {
+		permitted := make([]device.Device, 0, len(devices))
+		for _, d := range devices {
+			if s.Registry.HasDevicePermission(actor.UserID, d.ID, auth.PermDevicesUpgrade) {
+				permitted = append(permitted, d)
+			}
+		}
+		devices = permitted
+	}
 	if isV2 {
 		visible := make(map[string]device.Device, len(devices))
 		for _, d := range devices {
@@ -2458,6 +2531,10 @@ func (s *Server) getCommand(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "command not found", 404)
 			return
 		}
+		if !s.Registry.HasDevicePermission(actor.UserID, c.DeviceID, auth.PermCommandsCancel) {
+			http.Error(w, `{"error":"forbidden","message":"Insufficient permission to cancel command on this device"}`, http.StatusForbidden)
+			return
+		}
 	}
 
 	writeJSON(w, 200, c)
@@ -2479,6 +2556,10 @@ func (s *Server) cancelCommand(w http.ResponseWriter, r *http.Request) {
 	if actor != nil && actor.Role != auth.RoleOwner && s.Registry != nil {
 		if visible, exists := s.Registry.IsDeviceVisible(actor.UserID, c.DeviceID); !visible || !exists {
 			http.Error(w, "command not found", 404)
+			return
+		}
+		if !s.Registry.HasDevicePermission(actor.UserID, c.DeviceID, auth.PermCommandsCancel) {
+			http.Error(w, `{"error":"forbidden","message":"Insufficient permission to cancel command on this device"}`, http.StatusForbidden)
 			return
 		}
 	}
@@ -2600,6 +2681,7 @@ func (s *Server) resolveDeviceKeySyncPayload(targetID string) (sshsync.KeySyncPa
 type keySyncSnapshot struct {
 	policy         acl.Policy
 	all            []device.Device
+	grants         []device.DeviceGrant
 	targets        map[string]bool
 	adminPublicKey string
 	version        int64
@@ -2608,6 +2690,7 @@ type keySyncSnapshot struct {
 func (s *Server) keySyncSnapshot() keySyncSnapshot {
 	policy, _ := acl.Load(s.ACLPath)
 	all := s.Registry.List()
+	grants := s.Registry.AllGrants()
 	targets := make(map[string]bool, len(all))
 	for _, d := range all {
 		targets[d.ID] = true
@@ -2616,15 +2699,14 @@ func (s *Server) keySyncSnapshot() keySyncSnapshot {
 	if version == 0 {
 		version = 1
 	}
-	return keySyncSnapshot{policy: policy, all: all, targets: targets, adminPublicKey: s.AdminPublicKey, version: version}
+	return keySyncSnapshot{policy: policy, all: all, grants: grants, targets: targets, adminPublicKey: s.AdminPublicKey, version: version}
 }
 
 func (snapshot keySyncSnapshot) payload(targetID string) (sshsync.KeySyncPayload, error) {
 	if !snapshot.targets[targetID] {
 		return sshsync.KeySyncPayload{}, registry.ErrNotFound
 	}
-	policy, all := snapshot.policy, snapshot.all
-	allowed := policy.Resolve(targetID, all)
+	allowed := snapshot.policy.ResolveScoped(targetID, snapshot.all, snapshot.grants)
 
 	var keys []sshsync.Key
 	if snapshot.adminPublicKey != "" {
@@ -3310,6 +3392,40 @@ func (s *Server) handleHealthSummary(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "health service unavailable", http.StatusServiceUnavailable)
 		return
 	}
+	actor := auth.GetActorFromContext(r.Context())
+	if actor != nil && actor.Role != auth.RoleOwner && s.Registry != nil {
+		snaps, err := s.Health.ListSnapshots(r.Context())
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		visibleDevs := s.Registry.FilterDevicesForUser(actor.UserID, false)
+		visibleMap := make(map[string]bool, len(visibleDevs))
+		for _, d := range visibleDevs {
+			visibleMap[d.ID] = true
+		}
+		var summary health.Summary
+		for _, snap := range snaps {
+			if !visibleMap[snap.DeviceID] {
+				continue
+			}
+			summary.Total++
+			switch snap.Status {
+			case health.StatusHealthy:
+				summary.Healthy++
+			case health.StatusDegraded:
+				summary.Degraded++
+				summary.UnhealthyCount++
+			case health.StatusOffline:
+				summary.Offline++
+				summary.UnhealthyCount++
+			case health.StatusUnknown:
+				summary.Unknown++
+			}
+		}
+		writeJSON(w, http.StatusOK, summary)
+		return
+	}
 	summary, err := s.Health.GetSummary(r.Context())
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -3452,10 +3568,20 @@ func (s *Server) handleCreateSilence(w http.ResponseWriter, r *http.Request) {
 	actorName := "admin"
 	if actor != nil {
 		actorName = actor.Username
-		if actor.Role != auth.RoleOwner && s.Registry != nil && req.DeviceID != "" {
-			if visible, exists := s.Registry.IsDeviceVisible(actor.UserID, req.DeviceID); !visible || !exists {
-				http.Error(w, "device not found", http.StatusNotFound)
+		if actor.Role != auth.RoleOwner {
+			if req.DeviceID == "" {
+				http.Error(w, `{"error":"forbidden","message":"Only owner can create global alert silences"}`, http.StatusForbidden)
 				return
+			}
+			if s.Registry != nil {
+				if visible, exists := s.Registry.IsDeviceVisible(actor.UserID, req.DeviceID); !visible || !exists {
+					http.Error(w, "device not found", http.StatusNotFound)
+					return
+				}
+				if !s.Registry.HasDevicePermission(actor.UserID, req.DeviceID, auth.PermAlertsManage) {
+					http.Error(w, `{"error":"forbidden","message":"Insufficient permission to manage alert silences on this device"}`, http.StatusForbidden)
+					return
+				}
 			}
 		}
 	}
@@ -3482,6 +3608,39 @@ func (s *Server) handleDeleteSilence(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
+	actor := auth.GetActorFromContext(r.Context())
+	if actor != nil && actor.Role != auth.RoleOwner {
+		silences, err := s.Alerting.ListSilences(r.Context())
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		var target *alerting.Silence
+		for i := range silences {
+			if silences[i].ID == id {
+				target = &silences[i]
+				break
+			}
+		}
+		if target == nil {
+			http.Error(w, "silence not found", http.StatusNotFound)
+			return
+		}
+		if target.DeviceID == "" {
+			http.Error(w, `{"error":"forbidden","message":"Only owner can delete global alert silences"}`, http.StatusForbidden)
+			return
+		}
+		if s.Registry != nil {
+			if visible, exists := s.Registry.IsDeviceVisible(actor.UserID, target.DeviceID); !visible || !exists {
+				http.Error(w, "silence not found", http.StatusNotFound)
+				return
+			}
+			if !s.Registry.HasDevicePermission(actor.UserID, target.DeviceID, auth.PermAlertsManage) {
+				http.Error(w, `{"error":"forbidden","message":"Insufficient permission to delete alert silence on this device"}`, http.StatusForbidden)
+				return
+			}
+		}
+	}
 	if err := s.Alerting.DeleteSilence(r.Context(), id); err != nil {
 		statusError(w, err)
 		return
@@ -3498,6 +3657,21 @@ func (s *Server) handleListSilences(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+	actor := auth.GetActorFromContext(r.Context())
+	if actor != nil && actor.Role != auth.RoleOwner && s.Registry != nil {
+		visibleDevs := s.Registry.FilterDevicesForUser(actor.UserID, false)
+		visibleMap := make(map[string]bool, len(visibleDevs))
+		for _, d := range visibleDevs {
+			visibleMap[d.ID] = true
+		}
+		filtered := make([]alerting.Silence, 0, len(silences))
+		for _, sil := range silences {
+			if sil.DeviceID != "" && visibleMap[sil.DeviceID] {
+				filtered = append(filtered, sil)
+			}
+		}
+		silences = filtered
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"silences": silences})
 }

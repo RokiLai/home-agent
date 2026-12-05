@@ -56,3 +56,25 @@ func TestApplyManagedFileRejectsSymlinkWithoutSideEffect(t *testing.T) {
 		t.Fatalf("symlink target changed: %q", got)
 	}
 }
+
+func TestApplyManagedFileRejectsBackupSymlink(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "authorized_keys")
+	if err := os.WriteFile(path, []byte("ssh-ed25519 QUFBQQ== personal\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	victim := filepath.Join(dir, "victim")
+	if err := os.WriteFile(victim, []byte("do-not-overwrite\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(victim, path+".homeagent.bak"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ApplyManagedFile(path, []Key{{DeviceID: "dev", PublicKey: "ssh-ed25519 QkJCQg=="}}); err == nil {
+		t.Fatal("expected backup symlink rejection")
+	}
+	got, _ := os.ReadFile(victim)
+	if string(got) != "do-not-overwrite\n" {
+		t.Fatalf("backup symlink target modified: %q", got)
+	}
+}

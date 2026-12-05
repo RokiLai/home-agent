@@ -40,8 +40,8 @@ func Open(path string) (*Repository, error) {
 	}
 	if info, statErr := os.Stat(path); statErr != nil {
 		return nil, statErr
-	} else if info.Mode().Perm()&0077 != 0 {
-		return nil, fmt.Errorf("unsafe command store permissions %o", info.Mode().Perm())
+	} else if modeErr := validatePrivateStoreMode(runtime.GOOS, info.Mode()); modeErr != nil {
+		return nil, fmt.Errorf("unsafe command store permissions: %w", modeErr)
 	}
 	var d data
 	if err = json.Unmarshal(b, &d); err != nil {
@@ -54,6 +54,16 @@ func Open(path string) (*Repository, error) {
 		r.commands[c.ID] = c
 	}
 	return r, nil
+}
+
+func validatePrivateStoreMode(goos string, mode os.FileMode) error {
+	if goos == "windows" {
+		return nil
+	}
+	if mode.Perm()&0077 != 0 {
+		return fmt.Errorf("%o", mode.Perm())
+	}
+	return nil
 }
 
 func digest(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }

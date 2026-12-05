@@ -293,11 +293,18 @@ func (s *Server) authLogoutAll(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListAuditLogs(w http.ResponseWriter, r *http.Request) {
-	if s.AuditLogger == nil {
-		s.AuditLogger = auth.NewMemoryAuditLogger(500)
+	logger := s.ensureAuditLogger()
+	events := logger.Recent(100)
+	actor := auth.GetActorFromContext(r.Context())
+	if actor != nil && actor.Role != auth.RoleOwner {
+		filtered := make([]auth.AuditEvent, 0, len(events))
+		for _, ev := range events {
+			if ev.ActorUserID == actor.UserID {
+				filtered = append(filtered, ev)
+			}
+		}
+		events = filtered
 	}
-
-	events := s.AuditLogger.Recent(100)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"events": events,
 		"count":  len(events),
@@ -305,14 +312,12 @@ func (s *Server) handleListAuditLogs(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) recordAudit(r *http.Request, event auth.AuditEvent) {
-	if s.AuditLogger == nil {
-		s.AuditLogger = auth.NewMemoryAuditLogger(500)
-	}
+	logger := s.ensureAuditLogger()
 	if event.ClientIP == "" && r != nil {
 		event.ClientIP = auth.ExtractClientIP(r)
 	}
 	if event.Timestamp.IsZero() {
 		event.Timestamp = time.Now().UTC()
 	}
-	s.AuditLogger.Record(event)
+	logger.Record(event)
 }

@@ -79,6 +79,9 @@ func EnsureEd25519KeyPair(privatePath, comment string) (publicKeyStr string, fin
 	if out, err := cmd.CombinedOutput(); err == nil {
 		_ = os.Chmod(privatePath, 0600)
 		_ = os.Chmod(publicPath, 0644)
+		if aclErr := applyWindowsPrivateACL(privatePath); aclErr != nil {
+			return "", "", false, fmt.Errorf("secure private key ACL: %w", aclErr)
+		}
 		pubBytes, err := os.ReadFile(publicPath)
 		if err != nil {
 			return "", "", false, fmt.Errorf("read generated public key: %w", err)
@@ -102,6 +105,9 @@ func EnsureEd25519KeyPair(privatePath, comment string) (publicKeyStr string, fin
 		if err := os.WriteFile(privatePath, privPEM, 0600); err != nil {
 			return "", "", false, fmt.Errorf("write private key: %w", err)
 		}
+		if aclErr := applyWindowsPrivateACL(privatePath); aclErr != nil {
+			return "", "", false, fmt.Errorf("secure private key ACL: %w", aclErr)
+		}
 		if err := os.WriteFile(publicPath, []byte(pubStr+"\n"), 0644); err != nil {
 			return "", "", false, fmt.Errorf("write public key: %w", err)
 		}
@@ -112,6 +118,23 @@ func EnsureEd25519KeyPair(privatePath, comment string) (publicKeyStr string, fin
 		}
 		return pubStr, fp, true, nil
 	}
+}
+
+func applyWindowsPrivateACL(path string) error {
+	if runtime.GOOS != "windows" {
+		return nil
+	}
+	user := os.Getenv("USERNAME")
+	var cmd *exec.Cmd
+	if user == "" || strings.HasSuffix(user, "$") || strings.EqualFold(user, "SYSTEM") || strings.EqualFold(user, "Administrator") {
+		cmd = exec.Command("icacls.exe", path, "/inheritance:r", "/grant:r", "SYSTEM:F", "Administrators:F")
+	} else {
+		cmd = exec.Command("icacls.exe", path, "/inheritance:r", "/grant:r", user+":F", "SYSTEM:F", "Administrators:F")
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("set Windows ACL: %w: %s", err, bytes.TrimSpace(out))
+	}
+	return nil
 }
 
 // RemoveEd25519KeyPair removes the private and public key files if they exist.

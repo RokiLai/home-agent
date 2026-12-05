@@ -106,7 +106,7 @@ func (a *serverHealthAdapters) GetDeviceDesiredKeySet(ctx context.Context, devic
 	if a.aclPath != "" {
 		policy, _ = acl.Load(a.aclPath)
 	}
-	allowed := policy.Resolve(deviceID, devices)
+	allowed := policy.ResolveScoped(deviceID, devices, a.reg.AllGrants())
 	keys := make([]sshsync.Key, 0, len(allowed)+1)
 	if a.adminPub != "" {
 		keys = append(keys, sshsync.Key{DeviceID: "homeagent-admin", PublicKey: a.adminPub})

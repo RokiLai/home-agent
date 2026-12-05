@@ -93,6 +93,9 @@ func (s *Server) putDeviceGrant(w http.ResponseWriter, r *http.Request) {
 		Status:       "success",
 		Detail:       "granted level: " + string(level),
 	})
+	if s.Broker != nil {
+		s.broadcastKeySync()
+	}
 
 	writeJSON(w, http.StatusOK, g)
 }
@@ -127,6 +130,9 @@ func (s *Server) deleteDeviceGrant(w http.ResponseWriter, r *http.Request) {
 		Status:       "success",
 		Detail:       "revoked device grant",
 	})
+	if s.Broker != nil {
+		s.broadcastKeySync()
+	}
 
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -183,6 +189,9 @@ func (s *Server) transferDevice(w http.ResponseWriter, r *http.Request) {
 		Status:       "success",
 		Detail:       "transferred ownership to: " + req.NewOwnerID,
 	})
+	if s.Broker != nil {
+		s.broadcastKeySync()
+	}
 
 	updated, _ := s.Registry.Get(devID)
 	writeJSON(w, http.StatusOK, s.toDeviceDTO(updated))
