@@ -87,3 +87,42 @@ func (p Policy) Resolve(target string, all []device.Device) []device.Device {
 	}
 	return out
 }
+
+// ResolveScoped 在默认 allow_all 策略下按设备所有者与 operate/manage 共享授权收敛目标设备的可信公钥清单。
+// 若配置了目标设备显式规则或 default_policy: deny，则沿用 Resolve 的显式规则语义。
+func (p Policy) ResolveScoped(target string, all []device.Device, grants []device.DeviceGrant) []device.Device {
+	if _, explicit := p.Devices[target]; explicit || !p.DefaultAllow {
+		return p.Resolve(target, all)
+	}
+	var targetDev *device.Device
+	for i := range all {
+		if all[i].ID == target {
+			targetDev = &all[i]
+			break
+		}
+	}
+	if targetDev == nil {
+		return nil
+	}
+	grantedUsers := make(map[string]bool)
+	for _, g := range grants {
+		if g.DeviceID == target && (g.Level == device.GrantLevelOperate || g.Level == device.GrantLevelManage) {
+			grantedUsers[g.UserID] = true
+		}
+	}
+	var out []device.Device
+	for _, d := range all {
+		if d.ID == target {
+			out = append(out, d)
+			continue
+		}
+		if targetDev.OwnerUserID == "" && d.OwnerUserID == "" {
+			out = append(out, d)
+			continue
+		}
+		if targetDev.OwnerUserID != "" && (d.OwnerUserID == targetDev.OwnerUserID || (d.OwnerUserID != "" && grantedUsers[d.OwnerUserID])) {
+			out = append(out, d)
+		}
+	}
+	return out
+}

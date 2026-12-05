@@ -232,3 +232,15 @@ func TestRequeueClearsAcceptDeadlineAndSkipsListExpired(t *testing.T) {
 		t.Fatalf("loaded StatusQueued command must be skipped by ListExpired, got %+v err=%v", expired2, err)
 	}
 }
+
+func TestValidatePrivateStoreModeByOS(t *testing.T) {
+	if err := validatePrivateStoreMode("windows", 0666); err != nil {
+		t.Fatalf("windows 0666 mode failed: %v", err)
+	}
+	if err := validatePrivateStoreMode("linux", 0600); err != nil {
+		t.Fatalf("linux 0600 mode failed: %v", err)
+	}
+	if err := validatePrivateStoreMode("linux", 0666); err == nil {
+		t.Fatal("linux 0666 mode must be rejected")
+	}
+}

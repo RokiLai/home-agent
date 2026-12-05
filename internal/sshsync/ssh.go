@@ -91,7 +91,7 @@ func (c *Controller) SyncDevice(ctx context.Context, id string) Result {
 	if err != nil {
 		return Result{DeviceID: id, Error: err.Error()}
 	}
-	allowed := policy.Resolve(id, c.Registry.List())
+	allowed := policy.ResolveScoped(id, c.Registry.List(), c.Registry.AllGrants())
 	payload := KeySet{Keys: make([]Key, 0, len(allowed)+1)}
 	if c.AdminPublicKey != "" {
 		payload.Keys = append(payload.Keys, Key{DeviceID: "homeagent-admin", PublicKey: c.AdminPublicKey})

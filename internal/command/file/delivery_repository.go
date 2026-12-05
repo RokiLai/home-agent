@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"sync"
 	"time"
@@ -36,8 +37,8 @@ func OpenDeliveryRepository(path string) (*DeliveryRepository, error) {
 	}
 	if info, statErr := os.Stat(path); statErr != nil {
 		return nil, statErr
-	} else if info.Mode().Perm()&0077 != 0 {
-		return nil, fmt.Errorf("unsafe delivery store permissions %o", info.Mode().Perm())
+	} else if modeErr := validatePrivateStoreMode(runtime.GOOS, info.Mode()); modeErr != nil {
+		return nil, fmt.Errorf("unsafe delivery store permissions: %w", modeErr)
 	}
 	var d deliveryData
 	if err := json.Unmarshal(b, &d); err != nil {

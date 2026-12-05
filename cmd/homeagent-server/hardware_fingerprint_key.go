@@ -5,7 +5,18 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 )
+
+func validateHardwareFingerprintKeyMode(goos string, mode os.FileMode) error {
+	if goos == "windows" {
+		return nil
+	}
+	if mode.Perm() != 0600 {
+		return fmt.Errorf("hardware fingerprint key permissions must be 0600")
+	}
+	return nil
+}
 
 func loadOrCreateHardwareFingerprintKey(dataDir string) ([]byte, error) {
 	path := filepath.Join(dataDir, "hardware-fingerprint.key")
@@ -15,8 +26,11 @@ func loadOrCreateHardwareFingerprintKey(dataDir string) ([]byte, error) {
 			return nil, fmt.Errorf("hardware fingerprint key must be 32 bytes")
 		}
 		info, statErr := os.Stat(path)
-		if statErr != nil || info.Mode().Perm() != 0600 {
-			return nil, fmt.Errorf("hardware fingerprint key permissions must be 0600")
+		if statErr != nil {
+			return nil, statErr
+		}
+		if modeErr := validateHardwareFingerprintKeyMode(runtime.GOOS, info.Mode()); modeErr != nil {
+			return nil, modeErr
 		}
 		return key, nil
 	}

@@ -858,6 +858,11 @@ func AtomicWrite(path string, data []byte) error {
 	return nil
 }
 
+// ApplyWindowsPrivateACL 在 Windows 上收敛敏感文件访问控制列表（非 Windows 平台为空操作）。
+func ApplyWindowsPrivateACL(path string) error {
+	return applyWindowsACL(path)
+}
+
 func applyWindowsACL(path string) error {
 	if runtime.GOOS != "windows" {
 		return nil

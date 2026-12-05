@@ -124,23 +124,38 @@ func (rl *RateLimiter) maybeCleanupLocked(now time.Time) {
 	}
 }
 
-// ExtractClientIP 从 HTTP 请求中提取真实客户端 IP 地址
+// ExtractClientIP 从 HTTP 请求中提取真实客户端 IP 地址。
+// 仅当直连对端（RemoteAddr）为回环地址时，才采信反向代理注入的 X-Forwarded-For / X-Real-IP。
 func ExtractClientIP(r *http.Request) string {
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		parts := strings.Split(xff, ",")
-		if len(parts) > 0 {
-			ip := strings.TrimSpace(parts[0])
-			if ip != "" {
-				return ip
+	remoteHost := strings.TrimSpace(r.RemoteAddr)
+	if host, _, err := net.SplitHostPort(remoteHost); err == nil && host != "" {
+		remoteHost = host
+	}
+	if remoteIP := net.ParseIP(remoteHost); remoteIP != nil && remoteIP.IsLoopback() {
+		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+			parts := strings.Split(xff, ",")
+			var lastValid string
+			for i := len(parts) - 1; i >= 0; i-- {
+				ip := net.ParseIP(strings.TrimSpace(parts[i]))
+				if ip == nil {
+					continue
+				}
+				if lastValid == "" {
+					lastValid = ip.String()
+				}
+				if !ip.IsLoopback() {
+					return ip.String()
+				}
+			}
+			if lastValid != "" {
+				return lastValid
+			}
+		}
+		if xri := strings.TrimSpace(r.Header.Get("X-Real-IP")); xri != "" {
+			if ip := net.ParseIP(xri); ip != nil {
+				return ip.String()
 			}
 		}
 	}
-	if xri := r.Header.Get("X-Real-IP"); xri != "" {
-		return strings.TrimSpace(xri)
-	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err == nil && host != "" {
-		return host
-	}
-	return r.RemoteAddr
+	return remoteHost
 }
