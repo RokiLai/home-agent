@@ -1,0 +1,209 @@
+  <!-- Mobile Sidebar Backdrop -->
+  <div id="sidebarBackdrop" class="sidebar-backdrop hidden"></div>
+
+  <div class="admin-wrapper">
+    <!-- Left Navigation Sidebar -->
+    <aside id="appSidebar" class="app-sidebar">
+      <div class="sidebar-header">
+        <div class="brand">
+          <div class="logo-badge">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+              <polyline points="9 22 9 12 15 12 15 22"/>
+            </svg>
+          </div>
+          <div class="brand-text">
+            <div class="brand-title">HomeAgent</div>
+            <div class="brand-subtitle">Control Plane</div>
+          </div>
+        </div>
+        <button id="sidebarCloseBtn" class="btn-sidebar-close" title="收起菜单" aria-label="收起管理菜单">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <line x1="18" y1="6" x2="6" y2="18"/>
+            <line x1="6" y1="6" x2="18" y2="18"/>
+          </svg>
+        </button>
+      </div>
+
+      <!-- Navigation Menu -->
+      <!-- Navigation Menu -->
+      <nav class="sidebar-nav">
+        <div class="nav-section-label">管理菜单</div>
+        <a href="#/dashboard" class="nav-item active" data-page="dashboard" id="navDashboard">
+          <svg class="nav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="3" y="3" width="7" height="7"/>
+            <rect x="14" y="3" width="7" height="7"/>
+            <rect x="14" y="14" width="7" height="7"/>
+            <rect x="3" y="14" width="7" height="7"/>
+          </svg>
+          <span class="nav-text">首页概览</span>
+        </a>
+
+        <a href="#/devices" class="nav-item" data-page="devices" id="navDevices">
+          <svg class="nav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="2" y="2" width="20" height="8" rx="2" ry="2"/>
+            <rect x="2" y="14" width="20" height="8" rx="2" ry="2"/>
+            <line x1="6" y1="6" x2="6.01" y2="6"/>
+            <line x1="6" y1="18" x2="6.01" y2="18"/>
+          </svg>
+          <span class="nav-text">设备管理</span>
+          <span class="nav-badge" id="navDeviceBadge">0</span>
+        </a>
+
+        <a href="#/routerMonitor" class="nav-item hidden" data-page="routerMonitor" id="navRouterMonitor">
+          <svg class="nav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="2" y="14" width="20" height="8" rx="2"/>
+            <line x1="6" y1="18" x2="6.01" y2="18"/>
+            <line x1="10" y1="18" x2="10.01" y2="18"/>
+            <line x1="15" y1="10" x2="15" y2="14"/>
+            <path d="M17.8 7.2a6 6 0 0 0-11.6 0"/>
+          </svg>
+          <span class="nav-text">路由器</span>
+        </a>
+        <a href="#/commands" class="nav-item" data-page="commands" id="navCommands">
+          <svg class="nav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <polyline points="4 17 10 11 4 5"/>
+            <line x1="12" y1="19" x2="20" y2="19"/>
+          </svg>
+          <span class="nav-text">操作记录</span>
+        </a>
+
+        <a href="#/files" class="nav-item" data-page="files" id="navFiles">
+          <svg class="nav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/>
+          </svg>
+          <span class="nav-text">文件中转</span>
+        </a>
+
+        <div class="nav-section-label">系统与接入</div>
+        <a href="#/settings" class="nav-item" data-page="settings" id="navSettings">
+          <svg class="nav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+          </svg>
+          <span class="nav-text">系统设置</span>
+        </a>
+
+        <a href="#/onboarding" class="nav-item" data-page="onboarding" id="navOnboarding">
+          <svg class="nav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
+          </svg>
+          <span class="nav-text">快速接入向导</span>
+        </a>
+      </nav>
+
+      <!-- Sidebar Footer Info -->
+      <div class="sidebar-footer">
+        <div class="sidebar-status-card">
+          <div class="status-indicator">
+            <span class="pulse-dot"></span>
+            <span id="liveStatusText">实时连接中</span>
+          </div>
+          <div class="sidebar-meta-row">
+            <span class="text-muted">凭据状态:</span>
+            <span id="sidebarTokenStatus" class="font-mono text-emerald">已配置</span>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Content Area -->
+    <div class="admin-main" id="adminMain">
+      <!-- Top Header / Bar -->
+      <header class="top-header">
+        <div class="top-header-left">
+          <button id="sidebarToggleBtn" class="btn-sidebar-toggle" title="展开/收起菜单" aria-label="展开或收起管理菜单" aria-expanded="false">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="3" y1="12" x2="21" y2="12"/>
+              <line x1="3" y1="6" x2="21" y2="6"/>
+              <line x1="3" y1="18" x2="21" y2="18"/>
+            </svg>
+          </button>
+          <div class="page-title-group">
+            <h1 class="page-title" id="currentPageTitle" tabindex="-1" title="仪表盘概览" aria-label="仪表盘概览">仪表盘概览</h1>
+            <span class="page-desc text-muted" id="currentPageDesc">全网设备状态监控与控制平面总览</span>
+          </div>
+        </div>
+
+        <div class="header-actions" id="headerActions">
+          <button id="refreshBtn" class="btn btn-icon" title="刷新数据" aria-label="刷新数据">
+            <svg id="refreshIcon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/>
+            </svg>
+          </button>
+          <div class="user-profile-widget" id="userProfileWidget">
+            <span class="role-badge role-owner" id="adminRoleBadge">所有者 (Owner)</span>
+            <span class="user-badge" id="adminUsernameDisplay">admin</span>
+            <button id="btnOpenChangePassword" class="btn btn-icon btn-secondary" onclick="window.openChangePasswordModal()" title="修改登录密码" aria-label="修改登录密码">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+                <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+              </svg>
+            </button>
+            <button id="btnLogout" class="btn btn-secondary btn-sm" title="退出当前管理会话" aria-label="退出当前管理会话">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
+                <polyline points="16 17 21 12 16 7"/>
+                <line x1="21" y1="12" x2="9" y2="12"/>
+              </svg>
+              <span>登出</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <!-- Global Stats Bar -->
+      <section class="stats-grid">
+        <div class="stat-card">
+          <div class="stat-icon icon-indigo">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="2" y="2" width="20" height="8" rx="2" ry="2"/>
+              <rect x="2" y="14" width="20" height="8" rx="2" ry="2"/>
+              <line x1="6" y1="6" x2="6.01" y2="6"/>
+              <line x1="6" y1="18" x2="6.01" y2="18"/>
+            </svg>
+          </div>
+          <div class="stat-data">
+            <div class="stat-label">已接入设备</div>
+            <div class="stat-value" id="statTotalDevices">-</div>
+          </div>
+        </div>
+
+        <div class="stat-card">
+          <div class="stat-icon icon-emerald">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+              <polyline points="9 12 11 14 15 10"/>
+            </svg>
+          </div>
+          <div class="stat-data">
+            <div class="stat-label">已同步 (Synced)</div>
+            <div class="stat-value text-emerald" id="statSyncedDevices">-</div>
+          </div>
+        </div>
+
+        <div class="stat-card">
+          <div class="stat-icon icon-amber">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="10"/>
+              <polyline points="12 6 12 12 16 14"/>
+            </svg>
+          </div>
+          <div class="stat-data">
+            <div class="stat-label">待处理 / 异常</div>
+            <div class="stat-value text-amber" id="statPendingDevices">-</div>
+          </div>
+        </div>
+
+        <div class="stat-card">
+          <div class="stat-icon icon-violet">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
+            </svg>
+          </div>
+          <div class="stat-data">
+            <div class="stat-label">服务端配置 Hash</div>
+            <div class="stat-value text-violet" id="statLatestVersion">-</div>
+          </div>
+        </div>
+      </section>

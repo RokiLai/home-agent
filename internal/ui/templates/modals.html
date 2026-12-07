@@ -1,0 +1,364 @@
+  <dialog id="fileLinksDialog" class="file-links-dialog">
+    <div class="modal-header"><h3 id="fileLinksTitle" class="modal-title">限时下载链接</h3><button id="closeFileLinksBtn" class="modal-close" aria-label="关闭">&times;</button></div>
+    <div class="modal-body">
+      <div class="file-link-create"><select id="fileLinkDuration" class="form-control" aria-label="链接有效期"><option value="600">10 分钟</option><option value="3600">1 小时</option><option value="86400" selected>24 小时</option><option value="604800">7 天</option></select><button id="createFileLinkBtn" class="btn btn-primary">生成并复制</button></div>
+      <div id="fileLinksList" class="file-links-list"></div>
+    </div>
+  </dialog>
+
+  <!-- Modal: IP List Modal -->
+  <div id="ipModal" class="modal-backdrop hidden">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3 class="modal-title" id="ipModalTitle">IP 地址列表</h3>
+        <button id="closeIpModalBtn" class="modal-close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-desc" id="ipModalDesc">点击任意地址即可一键复制到剪贴板：</p>
+        <div id="ipModalList" class="ip-modal-list">
+          <!-- Dynamically populated IP rows -->
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="doneIpModalBtn" class="btn btn-primary">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Edit Device Modal -->
+  <div id="renameModal" class="modal-backdrop hidden">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3 class="modal-title">编辑设备备注名</h3>
+        <button id="closeRenameModalBtn" class="modal-close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-desc">为设备设置自定义备注名（别名），便于在控制台和网络拓扑中快速辨识：</p>
+        <div class="form-group">
+          <label>设备 ID / 原始主机名</label>
+          <div id="renameDeviceInfo" class="device-info-preview text-muted"></div>
+        </div>
+        <div class="form-group">
+          <label>物理 MAC 地址 (客户端自动上报)</label>
+          <div id="renameDeviceMac" class="device-info-preview text-muted"></div>
+        </div>
+        <div class="form-group">
+          <label for="deviceAliasInput">设备备注名 / 别名</label>
+          <input type="text" id="deviceAliasInput" class="form-control" placeholder="例如：客厅软路由、办公电脑、备份NAS...">
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="cancelRenameModalBtn" class="btn btn-secondary">取消</button>
+        <button id="saveRenameBtn" class="btn btn-primary">保存配置</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: GitHub Device Flow Modal -->
+  <div id="githubDeviceModal" class="modal-backdrop hidden">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3 class="modal-title">GitHub 设备授权登录</h3>
+        <button id="closeGithubDeviceModalBtn" class="modal-close">&times;</button>
+      </div>
+      <div class="modal-body" style="text-align:center;">
+        <p class="modal-desc">请在 GitHub 授权页面中输入下方验证码以完成绑定：</p>
+        <div style="margin:20px 0;">
+          <div style="font-size:0.85rem;color:var(--text-muted);margin-bottom:6px;">一次性验证码 (User Code)</div>
+          <div id="githubUserCodeDisplay" style="font-size:2rem;font-weight:700;letter-spacing:4px;font-family:monospace;color:var(--primary);">-</div>
+          <button id="copyGithubUserCodeBtn" class="btn btn-secondary btn-sm" style="margin-top:8px;">复制验证码</button>
+        </div>
+        <div style="margin:20px 0;">
+          <a id="githubVerifyLink" href="https://github.com/login/device" target="_blank" class="btn btn-primary" style="display:inline-flex;align-items:center;text-decoration:none;padding:8px 18px;">
+            打开 GitHub 授权页面
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-left:6px;">
+              <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
+              <polyline points="15 3 21 3 21 9"/>
+              <line x1="10" y1="14" x2="21" y2="3"/>
+            </svg>
+          </a>
+        </div>
+        <div id="githubAuthPollingStatus" class="text-muted" style="font-size:0.85rem;">
+          <span class="pulse-dot" style="display:inline-block;width:8px;height:8px;background:var(--primary);border-radius:50%;margin-right:6px;"></span>
+          等待您在浏览器中授权确认...
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="cancelGithubDeviceModalBtn" class="btn btn-secondary">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Device Health & Metrics Modal -->
+  <div id="deviceHealthModal" class="modal-backdrop hidden">
+    <div class="modal-dialog" style="max-width: 650px;">
+      <div class="modal-header">
+        <div>
+          <h3 class="modal-title" id="healthModalTitle">设备健康与运行详情</h3>
+          <div class="font-mono text-muted" id="healthModalSubtitle" style="font-size:0.75rem;margin-top:2px;"></div>
+        </div>
+        <button id="closeHealthModalBtn" class="modal-close">&times;</button>
+      </div>
+      <div class="modal-body" style="max-height: 70vh; overflow-y: auto;">
+        <!-- Status Header -->
+        <div style="display:flex;align-items:center;justify-content:space-between;padding:10px 14px;background:rgba(255,255,255,0.03);border-radius:8px;margin-bottom:14px;border:1px solid var(--border-color);">
+          <span style="font-size:0.88rem;font-weight:600;">综合健康状态</span>
+          <span id="healthModalStatusBadge" style="font-size:0.78rem;font-weight:700;padding:3px 10px;border-radius:6px;">-</span>
+        </div>
+
+        <!-- Active Issues Section -->
+        <div style="margin-bottom:14px;">
+          <h4 style="font-size:0.85rem;margin-bottom:8px;color:var(--text-secondary);">活跃异常与规则判定</h4>
+          <div id="healthModalReasonsList" style="display:flex;flex-direction:column;gap:8px;">
+            <!-- Dynamic reasons -->
+          </div>
+        </div>
+
+        <!-- Runtime Metrics Section -->
+        <div style="margin-bottom:14px;">
+          <h4 style="font-size:0.85rem;margin-bottom:8px;color:var(--text-secondary);">运行指标事实 (Facts)</h4>
+          <div id="healthModalFactsGrid" class="health-facts-grid">
+            <!-- Dynamic metrics -->
+          </div>
+        </div>
+
+        <!-- Health Events Timeline Section -->
+        <div>
+          <h4 style="font-size:0.85rem;margin-bottom:8px;color:var(--text-secondary);">健康状态变动历史</h4>
+          <div id="healthModalEventsTimeline" style="font-size:0.8rem;display:flex;flex-direction:column;gap:6px;">
+            <!-- Dynamic events -->
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="closeHealthModalBtnFooter" class="btn btn-secondary">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Create User Modal -->
+  <div id="createUserModal" class="modal-backdrop hidden">
+    <div class="modal-dialog" style="max-width: 480px;">
+      <div class="modal-header">
+        <h3 class="modal-title">新建用户账号</h3>
+        <button class="modal-close" onclick="window.closeCreateUserModal()">&times;</button>
+      </div>
+      <form id="createUserForm" onsubmit="window.handleCreateUserSubmit(event)">
+        <div class="modal-body">
+          <div id="createUserAlert" class="alert-error hidden" style="margin-bottom: 12px; font-size: 0.84rem; padding: 8px 12px; border-radius: 6px; background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.3); color: #ef4444;"></div>
+          <div class="form-group">
+            <label for="newUserNameInput">用户名</label>
+            <input type="text" id="newUserNameInput" class="form-control" placeholder="如 alice" required autocomplete="off">
+          </div>
+          <div class="form-group">
+            <label for="newUserPasswordInput">初始登录密码</label>
+            <input type="password" id="newUserPasswordInput" class="form-control" placeholder="••••••••" required minlength="6" autocomplete="new-password">
+          </div>
+          <div class="form-group">
+            <label for="newUserRoleSelect">权限角色</label>
+            <select id="newUserRoleSelect" class="form-control">
+              <option value="admin">管理员 (Admin - 可管理自身设备)</option>
+              <option value="viewer">只读访客 (Viewer - 仅查看已获授权设备)</option>
+              <option value="owner">系统所有者 (Owner - 拥有全量管理权限)</option>
+            </select>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" onclick="window.closeCreateUserModal()">取消</button>
+          <button type="submit" id="btnSubmitCreateUser" class="btn btn-primary">确认创建</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Reset User Password Modal -->
+  <div id="resetUserPasswordModal" class="modal-backdrop hidden">
+    <div class="modal-dialog" style="max-width: 450px;">
+      <div class="modal-header">
+        <h3 class="modal-title">重置用户密码</h3>
+        <button class="modal-close" onclick="window.closeResetUserPasswordModal()">&times;</button>
+      </div>
+      <form id="resetUserPasswordForm" onsubmit="window.handleResetUserPasswordSubmit(event)">
+        <div class="modal-body">
+          <div id="resetUserPasswordAlert" class="alert-error hidden" style="margin-bottom: 12px; font-size: 0.84rem; padding: 8px 12px; border-radius: 6px; background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.3); color: #ef4444;"></div>
+          <p style="font-size:0.85rem; color:var(--text-secondary); margin-bottom:12px;">正在为用户 <strong id="resetPasswordUsernameDisplay" style="color:var(--text-primary);">-</strong> 重置登录密码：</p>
+          <div class="form-group">
+            <label for="resetUserNewPasswordInput">新登录密码</label>
+            <input type="password" id="resetUserNewPasswordInput" class="form-control" placeholder="••••••••" required minlength="6" autocomplete="new-password">
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" onclick="window.closeResetUserPasswordModal()">取消</button>
+          <button type="submit" class="btn btn-primary">确认重置</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Change Password Modal (Self) -->
+  <div id="changePasswordModal" class="modal-backdrop hidden">
+    <div class="modal-dialog" style="max-width: 480px;">
+      <div class="modal-header">
+        <h3 class="modal-title">修改个人密码</h3>
+        <button class="modal-close" onclick="window.closeChangePasswordModal()">&times;</button>
+      </div>
+      <form id="changePasswordForm">
+        <div class="modal-body">
+          <div id="changePasswordAlert" class="alert-error hidden" style="margin-bottom: 12px; font-size: 0.84rem; padding: 8px 12px; border-radius: 6px; background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.3); color: #ef4444;"></div>
+          <div class="form-group">
+            <label for="oldPasswordInput">当前旧密码</label>
+            <input type="password" id="oldPasswordInput" class="form-control" placeholder="••••••••" required autocomplete="current-password">
+          </div>
+          <div class="form-group">
+            <label for="newPasswordInput">新密码 (至少 6 位)</label>
+            <input type="password" id="newPasswordInput" class="form-control" placeholder="••••••••" required minlength="6" autocomplete="new-password">
+          </div>
+          <div class="form-group">
+            <label for="confirmPasswordInput">确认新密码</label>
+            <input type="password" id="confirmPasswordInput" class="form-control" placeholder="••••••••" required minlength="6" autocomplete="new-password">
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" onclick="window.closeChangePasswordModal()">取消</button>
+          <button type="submit" id="savePasswordBtn" class="btn btn-primary">更新密码</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Device Share Modal -->
+  <div id="deviceShareModal" class="modal-backdrop hidden">
+    <div class="modal-dialog" style="max-width: 520px;">
+      <div class="modal-header">
+        <div>
+          <h3 class="modal-title">设备共享与访问授权</h3>
+          <div class="font-mono text-muted" id="shareModalDeviceTitle" style="font-size:0.75rem;margin-top:2px;"></div>
+        </div>
+        <button class="modal-close" onclick="window.closeDeviceShareModal()">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div id="shareModalAlert" class="alert-error hidden" style="margin-bottom: 12px; font-size: 0.84rem; padding: 8px 12px; border-radius: 6px; background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.3); color: #ef4444;"></div>
+
+        <!-- Add New Grant Form -->
+        <form id="addGrantForm" onsubmit="window.handlePutGrantSubmit(event)" style="padding:12px; background:rgba(255,255,255,0.02); border-radius:8px; border:1px solid var(--border-color); margin-bottom:16px;">
+          <h4 style="font-size:0.84rem; margin-bottom:10px; color:var(--text-primary);">授予新访问权限</h4>
+          <div class="form-group">
+            <label for="shareTargetUserSelect">目标用户</label>
+            <select id="shareTargetUserSelect" class="form-control" required>
+              <option value="">请选择目标用户...</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="shareLevelSelect">权限级别</label>
+            <select id="shareLevelSelect" class="form-control">
+              <option value="read">只读 (Read - 查看状态与告警)</option>
+              <option value="operate">操作 (Operate - 同步、升级、唤醒与关机)</option>
+              <option value="manage">管理 (Manage - 修改别名与设备告警配置)</option>
+            </select>
+          </div>
+          <button type="submit" class="btn btn-primary btn-sm" style="width:100%; margin-top:8px;">确认授权</button>
+        </form>
+
+        <!-- Current Grants List -->
+        <div>
+          <h4 style="font-size:0.84rem; margin-bottom:8px; color:var(--text-secondary);">已获授权用户清单</h4>
+          <div id="deviceGrantsList" style="display:flex; flex-direction:column; gap:6px;">
+            <!-- Dynamically populated -->
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" onclick="window.closeDeviceShareModal()">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Device Transfer Modal -->
+  <div id="deviceTransferModal" class="modal-backdrop hidden">
+    <div class="modal-dialog" style="max-width: 480px;">
+      <div class="modal-header">
+        <div>
+          <h3 class="modal-title">转移设备所有权</h3>
+          <div class="font-mono text-muted" id="transferModalDeviceTitle" style="font-size:0.75rem;margin-top:2px;"></div>
+        </div>
+        <button class="modal-close" onclick="window.closeDeviceTransferModal()">&times;</button>
+      </div>
+      <form id="deviceTransferForm" onsubmit="window.handleTransferSubmit(event)">
+        <div class="modal-body">
+          <div id="transferModalAlert" class="alert-error hidden" style="margin-bottom: 12px; font-size: 0.84rem; padding: 8px 12px; border-radius: 6px; background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.3); color: #ef4444;"></div>
+          <p style="font-size:0.85rem; color:var(--text-secondary); line-height:1.5; margin-bottom:14px;">
+            转移所有权后，该设备将直接归属于目标用户管理。原所有者将默认失去全部访问权限。
+          </p>
+          <div class="form-group">
+            <label for="transferNewOwnerSelect">新所有者用户</label>
+            <select id="transferNewOwnerSelect" class="form-control" required>
+              <option value="">请选择新所有者...</option>
+            </select>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" onclick="window.closeDeviceTransferModal()">取消</button>
+          <button type="submit" class="btn btn-primary">确认转移所有权</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Login Overlay Modal -->
+  <div id="loginOverlay" class="login-overlay hidden">
+    <div class="login-card">
+      <div class="login-header">
+        <div class="logo-badge" style="margin: 0 auto 12px; width: 44px; height: 44px; display:flex; align-items:center; justify-content:center; background: var(--primary); border-radius:10px;">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+            <polyline points="9 22 9 12 15 12 15 22"/>
+          </svg>
+        </div>
+        <h2 class="login-title">HomeAgent 控制台</h2>
+        <p class="login-subtitle">请输入管理员账号密码以管理家庭网络与设备</p>
+      </div>
+
+      <form id="loginForm" class="login-form">
+        <div id="loginError" class="alert-error hidden" style="margin-bottom: 12px; font-size: 0.84rem; padding: 8px 12px; border-radius: 6px; background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.3); color: #ef4444;"></div>
+        
+        <div class="form-group">
+          <label for="loginUsername">管理员账号</label>
+          <input type="text" id="loginUsername" class="form-control" placeholder="admin" required autocomplete="username">
+        </div>
+
+        <div class="form-group">
+          <label for="loginPassword">登录密码</label>
+          <input type="password" id="loginPassword" class="form-control" placeholder="••••••••" required autocomplete="current-password">
+        </div>
+
+        <div class="form-group-checkbox" style="display:flex;align-items:center;gap:8px;margin: 12px 0 18px;">
+          <input type="checkbox" id="loginRememberMe" checked>
+          <label for="loginRememberMe" style="font-size:0.85rem;color:var(--text-secondary);cursor:pointer;">记住登录状态 (7天)</label>
+        </div>
+
+        <button type="submit" id="loginSubmitBtn" class="btn btn-primary" style="width:100%;padding:10px;justify-content:center;">
+          <span>登入控制台</span>
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <dialog id="fileTokensDialog" class="file-links-dialog file-tokens-dialog" aria-labelledby="fileTokensTitle">
+    <div class="modal-header"><h3 id="fileTokensTitle">快捷指令令牌</h3><button id="fileTokensClose" type="button" class="btn btn-secondary" aria-label="关闭令牌管理">关闭</button></div>
+    <div class="modal-body">
+      <p>仅允许上传、列表、下载和创建分享链接。撤销令牌不会撤销已生成的下载链接。修改密码或吊销全部会话后，旧令牌失效。</p>
+      <form id="fileTokensForm" class="file-token-form">
+        <label>名称<input id="fileTokenName" class="form-control" required maxlength="64" placeholder="例如 iPhone 快捷指令"></label>
+        <label>有效期<select id="fileTokenDays" class="form-control"><option value="30">30 天</option><option value="90">90 天</option><option value="365" selected>一年</option><option value="-1">永久</option></select></label>
+        <button id="fileTokensCreate" type="submit" class="btn btn-primary">创建令牌</button>
+      </form>
+      <p id="fileTokensMessage" role="status" aria-live="polite"></p>
+      <div id="fileTokenSecretPanel" hidden><p>仅显示一次，关闭后无法再次查看。</p><code id="fileTokenSecret"></code><button id="fileTokenCopy" type="button" class="btn btn-secondary">复制令牌</button></div>
+      <div id="fileTokensList" class="file-tokens-list" aria-label="专用令牌列表"></div>
+    </div>
+  </dialog>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast hidden">
+    <span id="toastMsg">已复制到剪贴板</span>
+  </div>

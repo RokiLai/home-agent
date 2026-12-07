@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { readIndexHTML } from './helpers/assets.mjs';
 
 globalThis.localStorage = {
   getItem() { return null; },
@@ -18,7 +19,7 @@ globalThis.fetch = async () => ({
 // ---------------------------------------------------------------------------
 
 test('index.html contract: sidebar navigation has no isolated github/users and retains 4 core navs', async () => {
-  const html = await readFile(new URL('../static/index.html', import.meta.url), 'utf8');
+  const html = await readIndexHTML();
 
   // Extract the sidebar nav
   const sidebarMatch = html.match(/<nav class="sidebar-nav">([\s\S]*?)<\/nav>/i);
@@ -40,7 +41,7 @@ test('index.html contract: sidebar navigation has no isolated github/users and r
 });
 
 test('index.html contract: settings tab bar contains 7 unified in-page tabs and no external redirects', async () => {
-  const html = await readFile(new URL('../static/index.html', import.meta.url), 'utf8');
+  const html = await readIndexHTML();
 
   const tabNavMatch = html.match(/<div class="[^"]*settings-tab-nav[^"]*"[^>]*>([\s\S]*?)<\/div>/i);
   assert.ok(tabNavMatch, 'settings-tab-nav must exist in index.html');
@@ -73,7 +74,7 @@ test('index.html contract: settings tab bar contains 7 unified in-page tabs and 
 });
 
 test('index.html contract: settings sections container holds users and github with single card hierarchy', async () => {
-  const html = await readFile(new URL('../static/index.html', import.meta.url), 'utf8');
+  const html = await readIndexHTML();
 
   // Negative assertion: no top-level page-view sections for github or users
   assert.equal(/<section id="pageGithub" class="page-view"/i.test(html), false, 'pageGithub must not be a top-level page-view');

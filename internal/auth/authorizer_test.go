@@ -107,13 +107,13 @@ func TestAuthorizer_OwnerPermissions(t *testing.T) {
 func TestAuthorizer_AdminIDORProtectionAndGrants(t *testing.T) {
 	resolver := &mockDeviceScopeResolver{
 		devices: map[string]bool{
-			"dev-alice-owned":   true,
-			"dev-shared-to-bob": true,
+			"dev-alice-owned":    true,
+			"dev-shared-to-bob":  true,
 			"dev-secret-charlie": true,
 		},
 		owners: map[string]string{
-			"dev-alice-owned":   "alice",
-			"dev-shared-to-bob": "alice",
+			"dev-alice-owned":    "alice",
+			"dev-shared-to-bob":  "alice",
 			"dev-secret-charlie": "charlie",
 		},
 		grants: map[string]map[string]GrantType{

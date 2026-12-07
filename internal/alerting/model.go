@@ -86,12 +86,12 @@ type DeliveryAttempt struct {
 
 // Notification 封装投递给各通道的标准化告警载荷。
 type Notification struct {
-	SchemaVersion int             `json:"schema_version"`
-	Event         string          `json:"event"` // alert.firing, alert.resolved, alert.test
-	DeliveryID    string          `json:"delivery_id"`
-	SentAt        time.Time       `json:"sent_at"`
+	SchemaVersion int               `json:"schema_version"`
+	Event         string            `json:"event"` // alert.firing, alert.resolved, alert.test
+	DeliveryID    string            `json:"delivery_id"`
+	SentAt        time.Time         `json:"sent_at"`
 	Alert         NotificationAlert `json:"alert"`
-	Device        NotificationDev `json:"device"`
+	Device        NotificationDev   `json:"device"`
 }
 
 // NotificationAlert 包含脱敏后的告警详情。
@@ -113,4 +113,3 @@ type NotificationDev struct {
 	HealthStatus health.Status `json:"health_status"`
 	LastSeenAt   *time.Time    `json:"last_seen_at,omitempty"`
 }
-

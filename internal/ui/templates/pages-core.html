@@ -1,0 +1,260 @@
+        <!-- 1. PAGE: DASHBOARD -->
+        <section id="pageDashboard" class="page-view active">
+          <!-- Focus Bar: Health summary pills -->
+          <div class="content-panel mb-3">
+            <div class="panel-header">
+              <div class="panel-title-group">
+                <h2 class="panel-title">健康统计看板</h2>
+                <span class="panel-count" id="dashboardDeviceCount">0 台设备</span>
+              </div>
+              <div id="dashboardHealthStatsSummary" class="health-stats-summary-row" style="display: flex; gap: 10px; flex-wrap: wrap;"></div>
+            </div>
+          </div>
+
+          <div class="dashboard-grid">
+            <!-- Left: Quick Status & Device Overview -->
+            <div class="dashboard-main-col">
+              <div class="content-panel">
+                <div class="panel-header">
+                  <div class="panel-title-group">
+                    <h2 class="panel-title">待处理与异常设备</h2>
+                    <span class="panel-count text-muted">离线与告警节点（最多10台）</span>
+                  </div>
+                  <a href="#/devices" class="btn btn-secondary btn-sm">进入设备管理 &rarr;</a>
+                </div>
+                <div id="dashboardActionableList" class="actionable-device-list" style="display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px;">
+                  <!-- Actionable devices list rendered by renderDashboardFocus -->
+                </div>
+                <div id="dashboardDeviceSummary" class="device-summary-grid" style="display: none;">
+                  <!-- Maintained for backward compatibility -->
+                </div>
+              </div>
+
+              <!-- Quick Onboarding Banner -->
+              <div class="content-panel onboarding-banner-card">
+                <div class="onboarding-banner-header">
+                  <div>
+                    <h3 class="panel-title" style="font-size: 1rem;">快速接入新设备</h3>
+                    <p class="sidebar-card-desc" style="margin-top: 4px;">无需手动配置密钥，在新机器上运行单行命令即刻接入控制平面：</p>
+                  </div>
+                  <a href="#/onboarding" class="btn btn-primary btn-sm">接入向导 &rarr;</a>
+                </div>
+                <div class="code-box" style="margin-top: 10px;">
+                  <code id="dashboardInstallPreviewCode">正在生成安装命令...</code>
+                  <button id="dashboardCopyBtn" class="btn btn-copy" title="复制命令">复制</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Right: Activity Logs & GitHub Widget -->
+            <div class="dashboard-side-col">
+              <!-- Recent Commands Preview -->
+              <div class="sidebar-card">
+                <div class="sidebar-card-header">
+                  <div class="sidebar-card-title">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <polyline points="4 17 10 11 4 5"/>
+                      <line x1="12" y1="19" x2="20" y2="19"/>
+                    </svg>
+                    <span>最近操作记录</span>
+                  </div>
+                  <a href="#/commands" class="btn-text">全部 &rarr;</a>
+                </div>
+                <div id="dashboardRecentCommandsList" class="recent-commands-container" style="padding: 10px 14px;">
+                  <!-- Dynamic recent commands list -->
+                </div>
+              </div>
+
+              <!-- GitHub Widget Preview -->
+              <div class="sidebar-card">
+                <div class="sidebar-card-header">
+                  <div class="sidebar-card-title">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+                      <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0 0 24 12c0-6.63-5.37-12-12-12z"/>
+                    </svg>
+                    <span>GitHub 凭据同步状态</span>
+                  </div>
+                  <a href="#/github" class="btn-text">管理 &rarr;</a>
+                </div>
+                <div id="dashboardGithubContent">
+                  <!-- Synced brief state -->
+                </div>
+              </div>
+
+              <!-- Live Activity Log -->
+              <div class="sidebar-card">
+                <div class="sidebar-card-header">
+                  <div class="sidebar-card-title">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
+                    </svg>
+                    <span>控制平面动态日志</span>
+                  </div>
+                  <button id="clearLogsBtn" class="btn-text">清空</button>
+                </div>
+                <div id="eventLogContainer" class="event-log-list">
+                  <div class="log-item">
+                    <span class="log-time">00:00:00</span>
+                    <span class="log-badge badge-info">INIT</span>
+                    <span class="log-msg">页面初始化就绪</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2. PAGE: DEVICES -->
+        <section id="pageDevices" class="page-view">
+          <!-- Global Batch Actions Panel -->
+          <div class="content-panel batch-actions-panel dashboard-actions-panel">
+            <div class="panel-header">
+              <div class="panel-title-group">
+                <h2 class="panel-title">全网设备批量控制</h2>
+                <span class="panel-count text-muted">向全网受管节点下发最新配置同步或自升级指令</span>
+              </div>
+              <div class="batch-actions-group dashboard-actions-group">
+                <span id="agentBatchVersionSummary" class="text-muted">Agent 版本尚未检查</span>
+                <button id="btnSyncAll" class="btn btn-primary" title="向全网所有设备触发一次配置下发与公钥同步">
+                  <svg id="syncAllIcon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/>
+                  </svg>
+                  <span id="syncAllBtnText">全网同步</span>
+                </button>
+                <button id="btnUpgradeAll" class="btn btn-secondary" title="向全网所有已连接设备下发通道内自升级指令">
+                  <svg id="upgradeAllIcon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M12 19V5M5 12l7-7 7 7"/>
+                  </svg>
+                  <span id="upgradeAllBtnText">全网升级</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="content-panel">
+            <div class="panel-header">
+              <div class="panel-title-group" style="display: flex; align-items: center; gap: 10px;">
+                <h2 class="panel-title">已接入设备矩阵</h2>
+                <span class="panel-count" id="deviceListCount">0 台设备</span>
+                <a href="#/onboarding" class="btn btn-primary btn-sm" id="btnAddDevice" style="text-decoration: none;">+ 添加设备</a>
+              </div>
+              <div class="panel-filter-row">
+                <div class="filter-pills" id="deviceFilterPills">
+                  <button class="filter-pill active" data-filter="all">全部</button>
+                  <button class="filter-pill" data-filter="healthy">健康</button>
+                  <button class="filter-pill" data-filter="degraded">异常</button>
+                  <button class="filter-pill" data-filter="offline">离线</button>
+                </div>
+                <input type="search" id="deviceSearchInput" name="device_search" class="search-input" placeholder="搜索设备名、IP 或 ID..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+              </div>
+            </div>
+
+            <div id="deviceContainer" class="device-grid">
+              <!-- Dynamically populated device cards -->
+              <div class="loading-state">
+                <div class="spinner"></div>
+                <p>正在拉取设备接入列表...</p>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2.1 PAGE: DEVICE DETAIL -->
+        <section id="pageDeviceDetail" class="page-view">
+          <div class="content-panel">
+            <div class="panel-header">
+              <div class="panel-title-group">
+                <div class="detail-breadcrumb" style="margin-bottom: 6px;">
+                  <a href="#/devices" class="text-muted font-sm" style="text-decoration: none;">&larr; 返回设备管理</a>
+                </div>
+                <h2 class="panel-title" id="deviceDetailTitle">设备详情</h2>
+              </div>
+              <div id="deviceDetailBadge"></div>
+            </div>
+            <div class="detail-tab-nav">
+              <button class="filter-pill detail-tab active" data-section="overview" onclick="navigateDeviceDetailSection('overview')">运行概览</button>
+              <button class="filter-pill detail-tab" data-section="health" onclick="navigateDeviceDetailSection('health')">健康诊断</button>
+              <button class="filter-pill detail-tab" data-section="ssh" onclick="navigateDeviceDetailSection('ssh')">SSH 与访问</button>
+              <button class="filter-pill detail-tab" data-section="network" onclick="navigateDeviceDetailSection('network')">网络详情</button>
+              <button class="filter-pill detail-tab" data-section="commands" onclick="navigateDeviceDetailSection('commands')">操作记录</button>
+              <button class="filter-pill detail-tab" data-section="settings" onclick="navigateDeviceDetailSection('settings')">设备设置</button>
+            </div>
+            <div id="deviceDetailContainer">
+              <!-- Dynamically populated by renderDeviceDetailView -->
+            </div>
+          </div>
+        </section>
+
+        <!-- 3. PAGE: ONBOARDING -->
+        <section id="pageOnboarding" class="page-view">
+          <div class="onboarding-container">
+            <div class="content-panel">
+              <div class="panel-header">
+                <div class="panel-title-group">
+                  <h2 class="panel-title">单行快速接入向导 (Zero-Touch)</h2>
+                </div>
+              </div>
+              <p class="sidebar-card-desc" style="font-size: 0.88rem; margin-bottom: 12px;">
+                在待接入主机上运行下方单行命令，将自动使用短期 Claim Token 完成设备认领并生成专属凭证：
+              </p>
+
+              <div class="claim-token-status-bar" style="display:flex;align-items:center;justify-content:space-between;background:#070a12;padding:10px 14px;border-radius:8px;margin-bottom:14px;border:1px solid var(--border-color);">
+                <div style="display:flex;align-items:center;gap:8px;">
+                  <span class="pulse-dot"></span>
+                  <span id="claimTokenCountdown" style="font-size:0.82rem;font-weight:600;color:#38bdf8;">正在生成设备接入凭据...</span>
+                </div>
+                <button id="btnRefreshClaimToken" class="btn btn-secondary btn-sm" title="刷新并重新生成 15 分钟临时凭据">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/>
+                  </svg>
+                  <span>刷新凭据</span>
+                </button>
+              </div>
+
+              <!-- OS Tabs -->
+              <div class="tab-group" style="margin-bottom: 14px;">
+                <button class="tab-btn active" data-os="darwin">macOS (Launchd)</button>
+                <button class="tab-btn" data-os="linux">Linux (Systemd)</button>
+                <button class="tab-btn" data-os="openwrt">OpenWrt (Procd)</button>
+                <button class="tab-btn" data-os="windows">Windows (Service)</button>
+              </div>
+
+              <div class="code-box" style="padding: 16px;">
+                <code id="installCommandCode" style="font-size: 0.82rem;">正在生成安装命令...</code>
+                <button id="copyCommandBtn" class="btn btn-primary" title="复制命令">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
+                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+                  </svg>
+                  <span>一键复制</span>
+                </button>
+              </div>
+
+              <div class="onboarding-guide-grid">
+                <div class="guide-step-card">
+                  <div class="step-num">1</div>
+                  <div class="step-content">
+                    <div class="step-title">执行安装命令</div>
+                    <div class="step-desc">复制上述单行命令至目标主机的终端（Terminal / PowerShell）中运行。</div>
+                  </div>
+                </div>
+
+                <div class="guide-step-card">
+                  <div class="step-num">2</div>
+                  <div class="step-content">
+                    <div class="step-title">自动注册接入</div>
+                    <div class="step-desc">客户端将自动采集主机名、MAC、内网 IPv4 与公网 IPv6 地址上报至中心。</div>
+                  </div>
+                </div>
+
+                <div class="guide-step-card">
+                  <div class="step-num">3</div>
+                  <div class="step-content">
+                    <div class="step-title">实时安全互联</div>
+                    <div class="step-desc">建立 SSE 实时控制通道，享受 SSH 免密连接、通道内静默升级与 Wake on LAN 唤醒。</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>

@@ -1,0 +1,97 @@
+        <!-- 4. PAGE: ROUTER MONITOR -->
+        <section id="pageRouterMonitor" class="page-view">
+          <div class="content-panel router-monitor-panel">
+            <div class="panel-header router-monitor-header">
+              <div class="panel-title-group">
+                <h2 class="panel-title">路由器监控</h2>
+                <span class="panel-subtitle">Router Guard 探测与多节点只读快照</span>
+              </div>
+              <div class="router-monitor-actions">
+                <button type="button" id="routerMonitorRefresh" class="btn btn-secondary">刷新状态</button>
+              </div>
+            </div>
+
+            <!-- 兼容既有测试/旧访问入口 -->
+            <p id="routerMonitorStatus" role="status" class="visually-hidden"></p>
+            <p id="routerMonitorUpdated" class="visually-hidden"></p>
+            <ul id="routerMonitorChecks" class="router-monitor-checks visually-hidden"></ul>
+
+            <!-- 1. 健康总览 -->
+            <div id="routerMonitorSummary" class="router-monitor-section router-monitor-overview">
+              <div class="overview-grid">
+                <div class="overview-item">
+                  <span class="overview-label">整体健康状态</span>
+                  <div class="overview-value" id="routerMonitorOverviewHealth">正在读取…</div>
+                </div>
+                <div class="overview-item">
+                  <span class="overview-label">采集运行状态</span>
+                  <div class="overview-value" id="routerMonitorOverviewMode">-</div>
+                </div>
+                <div class="overview-item">
+                  <span class="overview-label">最近接收时间</span>
+                  <div class="overview-value" id="routerMonitorOverviewReceived">-</div>
+                </div>
+                <div class="overview-item">
+                  <span class="overview-label">最后成功采集</span>
+                  <div class="overview-value" id="routerMonitorOverviewSuccess">-</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 2. 监控流程拓扑 -->
+            <div id="routerMonitorFlow" class="router-monitor-section">
+              <h3 class="section-title">监控流程拓扑</h3>
+              <div id="routerMonitorPipeline" class="pipeline-container"></div>
+            </div>
+
+            <!-- 3. 组件状态卡片 -->
+            <div class="router-monitor-section">
+              <h3 class="section-title">组件状态</h3>
+              <div id="routerMonitorCards" class="component-cards-grid"></div>
+            </div>
+
+            <!-- 4. 恢复过程时间线/说明 -->
+            <div id="routerMonitorRecovery" class="router-monitor-section router-monitor-recovery-box">
+              <div class="recovery-header">
+                <h3 class="section-title">恢复过程</h3>
+                <span id="routerMonitorRecoveryNotice" class="badge badge-warning">恢复事件已接入</span>
+              </div>
+              <p class="recovery-desc">从部署开始记录状态变化、恢复请求、恢复命令结果、限频和下一轮复查。只有同一动作对应的后续健康复查才能显示「已恢复」。</p>
+              <div id="routerMonitorTimeline" class="recovery-timeline"></div>
+            </div>
+          </div>
+        </section>
+        <section id="pageCommands" class="page-view">
+          <div class="content-panel">
+            <div class="panel-header"><div class="panel-title-group"><h2 class="panel-title">操作历史</h2><span class="panel-count" id="commandCount">0 条</span></div></div>
+            <div class="table-responsive"><table class="data-table"><thead><tr><th>时间</th><th>设备</th><th>类型</th><th>状态</th><th>结果</th></tr></thead><tbody id="commandsTableBody"><tr><td colspan="5">正在加载…</td></tr></tbody></table></div>
+          </div>
+        </section>
+
+        <!-- 7. PAGE: SETTINGS -->
+        <section id="pageFiles" class="page-view">
+          <div class="files-toolbar">
+            <div class="files-upload-control">
+              <input id="fileUploadInput" type="file" class="file-upload-input" aria-label="选择要上传的文件">
+              <button id="fileUploadBtn" type="button" class="btn btn-primary">选择并上传文件</button>
+              <span id="fileUploadSelection" class="file-upload-selection" title="未选择文件">未选择文件</span>
+            </div>
+            <div class="file-token-control"><button id="fileTokensOpen" type="button" class="btn btn-secondary">快捷指令令牌</button></div>
+            <div class="files-usage" aria-label="文件存储用量">
+              <span id="fileUsageText">0 B / 20 GiB</span>
+              <div class="files-usage-track"><div id="fileUsageBar" class="files-usage-bar"></div></div>
+            </div>
+          </div>
+          <div id="fileUploadProgress" class="file-upload-progress hidden" aria-live="polite">
+            <div class="files-usage-track"><div id="fileUploadProgressBar" class="files-usage-bar"></div></div>
+            <span id="fileUploadProgressText">准备上传</span>
+          </div>
+          <p id="fileLoadError" class="form-error hidden" role="alert"></p>
+          <div class="table-responsive files-table-wrap">
+            <table class="data-table">
+              <thead><tr><th>文件名</th><th>大小</th><th>上传时间</th><th>到期时间</th><th>操作</th></tr></thead>
+              <tbody id="filesTableBody"></tbody>
+            </table>
+            <p id="fileEmptyState" class="text-center text-muted py-6">暂无临时文件</p>
+          </div>
+        </section>

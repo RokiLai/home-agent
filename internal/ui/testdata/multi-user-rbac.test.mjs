@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { readIndexHTML } from './helpers/assets.mjs';
 
 function parseElements(html) {
   const elements = new Map();
@@ -50,7 +51,7 @@ function parseElements(html) {
 }
 
 test('RBAC: Owner role reveals user management navigation and renders user table actions', async () => {
-  const html = await readFile(new URL('../static/index.html', import.meta.url), 'utf8');
+  const html = await readIndexHTML();
   const elements = parseElements(html);
 
   const settingsTabUsers = elements.get('settingsTabUsers');
@@ -113,7 +114,7 @@ test('RBAC: Owner role reveals user management navigation and renders user table
 });
 
 test('RBAC: Viewer role hides user management navigation and restricts dangerous write actions', async () => {
-  const html = await readFile(new URL('../static/index.html', import.meta.url), 'utf8');
+  const html = await readIndexHTML();
   const elements = parseElements(html);
 
   const settingsTabUsers = elements.get('settingsTabUsers');

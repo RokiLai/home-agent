@@ -22,4 +22,3 @@ type DeliveryResult struct {
 	ErrorCode         string
 	ErrorMessage      string
 }
-

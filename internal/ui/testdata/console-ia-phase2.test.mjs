@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { readIndexHTMLSync } from './helpers/assets.mjs';
 
 // Global mocks for Node environment
 globalThis.localStorage = {
@@ -80,7 +81,7 @@ test('router parseRoute parses all 6 device detail sections and normalizes inval
   }
 
   state.currentDetailDeviceId = 'macbook-pro-8-local-0e93c101';
-  const html = fs.readFileSync(new URL('../static/index.html', import.meta.url), 'utf8');
+  const html = readIndexHTMLSync();
   for (const sec of validSections) {
     assert.match(html, new RegExp(`data-section="${sec}" onclick="navigateDeviceDetailSection\\('${sec}'\\)"`));
     navigateDeviceDetailSection(sec);

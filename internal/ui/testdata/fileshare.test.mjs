@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { readIndexHTML } from './helpers/assets.mjs';
 
 test('file relay page and settings controls are present in the real HTML', async () => {
-  const html = await readFile(new URL('../static/index.html', import.meta.url), 'utf8');
+  const html = await readIndexHTML();
   for (const id of ['navFiles', 'pageFiles', 'fileUploadInput', 'fileUploadBtn', 'fileUsageText', 'fileUsageBar', 'filesTableBody', 'settingsSecFiles', 'fileRetentionDaysInput', 'saveFileSettingsBtn']) {
     assert.match(html, new RegExp(`id="${id}"`), `${id} must exist`);
   }

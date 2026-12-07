@@ -90,11 +90,10 @@ type HealthEvent struct {
 
 // Summary 表示全局设备健康状态的统计摘要。
 type Summary struct {
-	Total       int `json:"total"`
-	Healthy     int `json:"healthy"`
-	Degraded    int `json:"degraded"`
-	Offline     int `json:"offline"`
-	Unknown     int `json:"unknown"`
+	Total          int `json:"total"`
+	Healthy        int `json:"healthy"`
+	Degraded       int `json:"degraded"`
+	Offline        int `json:"offline"`
+	Unknown        int `json:"unknown"`
 	UnhealthyCount int `json:"unhealthy_count"`
 }
-
