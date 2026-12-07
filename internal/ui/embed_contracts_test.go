@@ -154,6 +154,7 @@ func TestFrontendBackendFieldContracts(t *testing.T) {
 	validFields["connected"] = true
 	validFields["ddns_domain"] = true
 	validFields["health"] = true
+	validFields["owner_username"] = true
 	validFields["status"] = true // MVP legacy status compatibility check
 
 	// 2. 提取前端代码中所有形如 `d.<property>` 的访问

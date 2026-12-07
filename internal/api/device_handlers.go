@@ -14,39 +14,9 @@ import (
 	"homeagent/internal/broker"
 	"homeagent/internal/command"
 	"homeagent/internal/device"
-	"homeagent/internal/health"
 	"homeagent/internal/sshsync"
 	"homeagent/internal/wol"
 )
-
-type deviceDTO struct {
-	device.Device
-	Connected       bool                   `json:"connected"`
-	CanEditSSHPort  bool                   `json:"can_edit_ssh_port"`
-	SSHPortReported int                    `json:"ssh_port_reported"`
-	SSHPortOverride int                    `json:"ssh_port_override"`
-	Health          *health.HealthSnapshot `json:"health,omitempty"`
-}
-
-func (s *Server) toDeviceDTO(d device.Device) deviceDTO {
-	connected := false
-	if s.Broker != nil {
-		connected = s.Broker.IsConnected(d.ID)
-	}
-	var snap *health.HealthSnapshot
-	if s.Health != nil {
-		if sp, err := s.Health.GetSnapshot(context.Background(), d.ID); err == nil {
-			snap = sp
-		}
-	}
-	return deviceDTO{
-		Device:          d,
-		SSHPortReported: d.SSHPortReported,
-		SSHPortOverride: d.SSHPortOverride,
-		Connected:       connected,
-		Health:          snap,
-	}
-}
 
 func (s *Server) deviceDTOForRequest(r *http.Request, d device.Device) deviceDTO {
 	dto := s.toDeviceDTO(d)

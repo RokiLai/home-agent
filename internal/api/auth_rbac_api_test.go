@@ -144,6 +144,22 @@ func TestMultiUser_DeviceIsolationAndGrants(t *testing.T) {
 		t.Fatalf("Owner should see 2 devices, got %d", len(ownerListResp.Devices))
 	}
 
+	for _, d := range ownerListResp.Devices {
+		want := map[string]string{"dev-admin": "sub_admin", "dev-owner-only": "admin"}
+		if d["owner_username"] != want[d["id"].(string)] {
+			t.Errorf("device %v owner username = %v", d["id"], d["owner_username"])
+		}
+	}
+
+	detailReq := httptest.NewRequest("GET", "/api/v1/devices/dev-admin", nil)
+	detailReq.AddCookie(ownerCookie)
+	detailRec := httptest.NewRecorder()
+	h.ServeHTTP(detailRec, detailReq)
+	var detail deviceDTO
+	if err := json.Unmarshal(detailRec.Body.Bytes(), &detail); err != nil || detailRec.Code != http.StatusOK || detail.OwnerUsername != "sub_admin" || detail.OwnerUserID != adminUser.ID {
+		t.Fatalf("unexpected device detail status %d or owner %q (%q): %v", detailRec.Code, detail.OwnerUsername, detail.OwnerUserID, err)
+	}
+
 	// b. Admin 仅能看到自己拥有的 1 台设备 (dev-admin)
 	reqListAdmin := httptest.NewRequest("GET", "/api/v1/devices", nil)
 	reqListAdmin.AddCookie(adminCookie)

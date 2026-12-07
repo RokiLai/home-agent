@@ -172,12 +172,10 @@ export function createDeviceCardHTML(d) {
           </div>
 
           <!-- Owner Info Row -->
-          ${d.owner_user_id ? `
           <div class="detail-row">
-            <span class="detail-label">归属所有者</span>
-            <span class="detail-value font-mono text-xs" style="color:var(--indigo); font-weight:600;">${escapeHTML(d.owner_user_id)}</span>
+            <span class="detail-label">归属账号</span>
+            <span class="detail-value font-mono text-xs" style="color:var(--indigo); font-weight:600;">${escapeHTML(d.owner_username || d.owner_user_id || '系统默认')}</span>
           </div>
-          ` : ''}
 
           <!-- Last Sync Time -->
           <div class="detail-row">
