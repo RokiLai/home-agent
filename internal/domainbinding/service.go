@@ -11,10 +11,19 @@ import (
 	"homeagent/internal/store"
 )
 
+const NewBindingPattern = "*.mac." + ManagedSuffix
+
+// IsNewBindingName checks whether a normalized name is in the new binding namespace.
+func IsNewBindingName(normalized string) bool {
+	label, ok := strings.CutSuffix(normalized, NewBindingPattern[1:])
+	return ok && label != "" && !strings.Contains(label, ".")
+}
+
 type Service struct {
-	control  *store.ControlPlaneService
-	now      func() time.Time
-	provider Provider
+	control          *store.ControlPlaneService
+	now              func() time.Time
+	provider         Provider
+	restrictNewNames bool
 }
 
 type CreateCommand struct {
@@ -50,6 +59,9 @@ func NewService(control *store.ControlPlaneService, now func() time.Time) *Servi
 	}
 	return &Service{control: control, now: now}
 }
+
+// RestrictNewBindingNames enables the creation policy before serving requests.
+func (service *Service) RestrictNewBindingNames() { service.restrictNewNames = true }
 
 func (service *Service) AttachProvider(provider Provider) { service.provider = provider }
 
@@ -97,6 +109,9 @@ func (service *Service) PreflightWithOptions(ctx context.Context, command Prefli
 		if binding.EffectiveRecordType() == RecordTypeCNAME && binding.TargetFQDN != "" {
 			cnameTargets[binding.FQDN] = binding.TargetFQDN
 		}
+	}
+	if service.restrictNewNames && !IsNewBindingName(normalized) {
+		return PreflightResult{}, fmt.Errorf("%w: new bindings require %s", ErrInvalidFQDN, NewBindingPattern)
 	}
 	if recordType == RecordTypeCNAME {
 		visited := map[string]bool{normalized: true}
