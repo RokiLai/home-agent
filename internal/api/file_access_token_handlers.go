@@ -50,26 +50,38 @@ func (s *Server) fileCommitGuard(r *http.Request) func(func() error) error {
 	}
 	return func(commit func() error) error { return s.FileAccess.Guard(c.raw, commit) }
 }
-func (s *Server) fileCredentialError(w http.ResponseWriter, err error) {
-	code := http.StatusInternalServerError
-	label := "server_error"
+func (s *Server) logFileTokenReject(r *http.Request, status int, reason, userID, pattern string) {
+	if s.Log == nil {
+		return
+	}
+	s.Log.Warn("file_token_request_rejected",
+		"method", r.Method,
+		"path", r.URL.Path,
+		"ip", auth.ExtractClientIP(r),
+		"status", status,
+		"reason", reason,
+		"matched_pattern", pattern,
+		"user_id", userID,
+	)
+}
+func fileCredentialStatus(err error) (int, string) {
 	switch {
 	case errors.Is(err, fileaccess.ErrUnauthorized):
-		code = 401
-		label = "unauthorized"
+		return http.StatusUnauthorized, "unauthorized"
 	case errors.Is(err, fileaccess.ErrUnavailable):
-		code = 503
-		label = "file_token_service_unavailable"
+		return http.StatusServiceUnavailable, "file_token_service_unavailable"
 	case errors.Is(err, fileaccess.ErrInvalid):
-		code = 400
-		label = "invalid_request"
+		return http.StatusBadRequest, "invalid_request"
 	case errors.Is(err, fileaccess.ErrNotFound):
-		code = 404
-		label = "not_found"
+		return http.StatusNotFound, "not_found"
 	case errors.Is(err, fileaccess.ErrLimit):
-		code = 409
-		label = "token_limit_reached"
+		return http.StatusConflict, "token_limit_reached"
+	default:
+		return http.StatusInternalServerError, "server_error"
 	}
+}
+func (s *Server) fileCredentialError(w http.ResponseWriter, err error) {
+	code, label := fileCredentialStatus(err)
 	writeJSON(w, code, map[string]string{"error": label})
 }
 func (s *Server) fileCredentialBoundary(mux *http.ServeMux) http.Handler {
@@ -83,6 +95,7 @@ func (s *Server) fileCredentialBoundary(mux *http.ServeMux) http.Handler {
 		for _, v := range r.Header.Values("Authorization") {
 			if strings.Contains(v, "agt_file_") {
 				if raw != "" || !strings.HasPrefix(v, "Bearer agt_file_") {
+					s.logFileTokenReject(r, http.StatusUnauthorized, "malformed_authorization_header", "", "")
 					s.fileCredentialError(w, fileaccess.ErrUnauthorized)
 					return
 				}
@@ -92,6 +105,7 @@ func (s *Server) fileCredentialBoundary(mux *http.ServeMux) http.Handler {
 		for _, values := range r.URL.Query() {
 			for _, value := range values {
 				if strings.HasPrefix(value, "agt_file_") {
+					s.logFileTokenReject(r, http.StatusUnauthorized, "disallowed_query_transport", "", "")
 					s.fileCredentialError(w, fileaccess.ErrUnauthorized)
 					return
 				}
@@ -99,6 +113,7 @@ func (s *Server) fileCredentialBoundary(mux *http.ServeMux) http.Handler {
 		}
 		for _, c := range r.Cookies() {
 			if strings.HasPrefix(c.Value, "agt_file_") {
+				s.logFileTokenReject(r, http.StatusUnauthorized, "disallowed_cookie_transport", "", "")
 				s.fileCredentialError(w, fileaccess.ErrUnauthorized)
 				return
 			}
@@ -108,11 +123,18 @@ func (s *Server) fileCredentialBoundary(mux *http.ServeMux) http.Handler {
 			return
 		}
 		if s.FileAccess == nil {
+			s.logFileTokenReject(r, http.StatusServiceUnavailable, "file_token_service_unavailable", "", "")
 			s.fileCredentialError(w, fileaccess.ErrUnavailable)
 			return
 		}
 		user, err := s.FileAccess.Validate(raw)
 		if err != nil {
+			status, _ := fileCredentialStatus(err)
+			reason := "file_token_service_unavailable"
+			if errors.Is(err, fileaccess.ErrUnauthorized) {
+				reason = "invalid_or_expired_token"
+			}
+			s.logFileTokenReject(r, status, reason, "", "")
 			s.fileCredentialError(w, err)
 			return
 		}
@@ -120,14 +142,17 @@ func (s *Server) fileCredentialBoundary(mux *http.ServeMux) http.Handler {
 		if s.SessionManager != nil {
 			u, lookupErr := s.SessionManager.GetUser(user.ID)
 			if errors.Is(lookupErr, auth.ErrUserNotFound) {
+				s.logFileTokenReject(r, http.StatusUnauthorized, "user_not_found", user.ID, "")
 				s.fileCredentialError(w, fileaccess.ErrUnauthorized)
 				return
 			}
 			if lookupErr != nil {
+				s.logFileTokenReject(r, http.StatusServiceUnavailable, "user_lookup_unavailable", user.ID, "")
 				s.fileCredentialError(w, fileaccess.ErrUnavailable)
 				return
 			}
 			if u.Role == auth.RoleViewer {
+				s.logFileTokenReject(r, http.StatusForbidden, "viewer_forbidden", user.ID, "")
 				writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
 				return
 			}
@@ -135,6 +160,7 @@ func (s *Server) fileCredentialBoundary(mux *http.ServeMux) http.Handler {
 		}
 		_, pattern := mux.Handler(r)
 		if !allowed[pattern] {
+			s.logFileTokenReject(r, http.StatusForbidden, "route_not_allowed", user.ID, pattern)
 			writeJSON(w, 403, map[string]string{"error": "forbidden"})
 			return
 		}

@@ -1,0 +1,320 @@
+#include 'actions/documents'
+#include 'actions/web'
+#include 'actions/text'
+#include 'actions/device'
+#include 'actions/sharing'
+
+action 'text.split' splitLines(text input: 'text') {
+    "WFTextSeparator": "New Lines"
+}
+action 'getvalueforkey' dictValue(variable input: 'WFInput', text key: 'WFDictionaryKey')
+
+#define name HomeAgent文件助手
+#define from sharesheet
+#define mac true
+#define color blue
+#define glyph folder
+
+const serverFile = getFile("HomeAgent-server.txt", nil, false)
+if serverFile {
+    const serverTrimmed = trimWhitespace("{serverFile}")
+    const serverClean = replaceText("/+$", "", "{serverTrimmed}", false, true)
+    @server = serverClean
+} else {
+    const enteredServer = prompt("输入 HomeAgent HTTPS 地址（末尾不要加 /）", nil, "https://homeagent.rokilai.online")
+    const enteredTrimmed = trimWhitespace("{enteredServer}")
+    const enteredClean = replaceText("/+$", "", "{enteredTrimmed}", false, true)
+    if !enteredClean {
+        show("未填写服务地址，已取消。")
+        stop()
+    }
+    @server = enteredClean
+    saveFile("HomeAgent-server.txt", @server, true)
+}
+
+const tokenFile = getFile("HomeAgent-token.txt", nil, false)
+if tokenFile {
+    const tokenTrimmed = trimWhitespace("{tokenFile}")
+    @tokenValue = tokenTrimmed
+    @authHeader = text("Bearer {@tokenValue}")
+} else {
+    const enteredToken = prompt("输入 HomeAgent 专用令牌（agt_file_…）")
+    const enteredTokenTrimmed = trimWhitespace("{enteredToken}")
+    if !enteredTokenTrimmed {
+        show("未填写专用令牌，已取消。")
+        stop()
+    }
+    @tokenValue = enteredTokenTrimmed
+    saveFile("HomeAgent-token.txt", @tokenValue, true)
+    @authHeader = text("Bearer {@tokenValue}")
+}
+
+const filesEndpoint = text("{@server}/api/v1/files")
+
+if ShortcutInput {
+    @quickLastId = nil
+    @quickLastName = nil
+    @quickInputs = ShortcutInput
+    const quickResults = for sharedItem in @quickInputs {
+        @quickUploadFile = @sharedItem
+        // build_file_helper.py upgrades compiled WFFormValues "file" fields to WFItemType 5 (WFTokenAttachmentParameterState).
+        const quickResp = formRequest(filesEndpoint, "POST", {"file": "{@quickUploadFile}"}, {"Authorization": "{@authHeader}"})
+        const quickErr = dictValue(quickResp, "error")
+        @quickLine = nil
+        if quickErr {
+            const quickErrText = text("{quickErr}")
+            if quickErrText == "unauthorized" {
+                menu "令牌已失效（例如刚修改过密码），是否立即更新？" {
+                    item "立即更新令牌":
+                        const freshToken = prompt("输入新的 HomeAgent 专用令牌（agt_file_…）")
+                        const freshTokenTrimmed = trimWhitespace("{freshToken}")
+                        if !freshTokenTrimmed {
+                            show("未填写专用令牌，已取消。")
+                            stop()
+                        }
+                        @nextQuickToken = freshTokenTrimmed
+                        saveFile("HomeAgent-token.txt", @nextQuickToken, true)
+                        show("新令牌已保存，请重新运行快捷指令。")
+                        stop()
+                    item "取消":
+                        stop()
+                }
+            }
+            @quickLine = text("上传失败：{quickErrText}")
+        } else {
+            const uploadedId = dictValue(quickResp, "id")
+            const uploadedName = dictValue(quickResp, "name")
+            @quickLastId = uploadedId
+            @quickLastName = uploadedName
+            @quickLine = text("已上传：{uploadedName}")
+        }
+        text("{@quickLine}")
+    }
+    const quickCount = count(quickResults)
+    if quickCount == 1 {
+        if @quickLastId {
+            menu "已上传：{@quickLastName}" {
+                item "完成":
+                    stop()
+                item "创建分享链接（24小时）并复制":
+                    const quickLinkUrl = text("{filesEndpoint}/{@quickLastId}/links")
+                    const quickLinkResp = jsonRequest(quickLinkUrl, "POST", {"expires_in_seconds": 86400}, {"Authorization": "{@authHeader}"})
+                    const quickLinkErr = dictValue(quickLinkResp, "error")
+                    if quickLinkErr {
+                        show("创建分享链接失败：{quickLinkErr}")
+                        stop()
+                    }
+                    const quickPublicUrl = dictValue(quickLinkResp, "download_url")
+                    if !quickPublicUrl {
+                        show("未获取到分享链接")
+                        stop()
+                    }
+                    setClipboard(quickPublicUrl)
+                    show("分享链接已复制到剪贴板：\n{quickPublicUrl}")
+            }
+            stop()
+        }
+    }
+    show("{quickResults}")
+    stop()
+}
+
+menu "HomeAgent文件助手" {
+    item "上传文件":
+        const pickedFiles = selectFile(true)
+        if !pickedFiles {
+            stop()
+        }
+        @batchLastId = nil
+        @batchLastName = nil
+        @batchInputs = pickedFiles
+        const batchResults = for pickedItem in @batchInputs {
+            @uploadFile = @pickedItem
+            // build_file_helper.py upgrades compiled WFFormValues "file" fields to WFItemType 5 (WFTokenAttachmentParameterState).
+            const uploadResp = formRequest(filesEndpoint, "POST", {"file": "{@uploadFile}"}, {"Authorization": "{@authHeader}"})
+            const uploadErr = dictValue(uploadResp, "error")
+            @batchLine = nil
+            if uploadErr {
+                const uploadErrText = text("{uploadErr}")
+                if uploadErrText == "unauthorized" {
+                    menu "令牌已失效（例如刚修改过密码），是否立即更新？" {
+                        item "立即更新令牌":
+                            const freshBatchToken = prompt("输入新的 HomeAgent 专用令牌（agt_file_…）")
+                            const freshBatchTokenTrimmed = trimWhitespace("{freshBatchToken}")
+                            if !freshBatchTokenTrimmed {
+                                show("未填写专用令牌，已取消。")
+                                stop()
+                            }
+                            @nextBatchToken = freshBatchTokenTrimmed
+                            saveFile("HomeAgent-token.txt", @nextBatchToken, true)
+                            show("新令牌已保存，请重新运行快捷指令。")
+                            stop()
+                        item "取消":
+                            stop()
+                    }
+                }
+                @batchLine = text("上传失败：{uploadErrText}")
+            } else {
+                const batchUploadedId = dictValue(uploadResp, "id")
+                const batchUploadedName = dictValue(uploadResp, "name")
+                @batchLastId = batchUploadedId
+                @batchLastName = batchUploadedName
+                @batchLine = text("已上传：{batchUploadedName}")
+            }
+            text("{@batchLine}")
+        }
+        const batchCount = count(batchResults)
+        if batchCount == 1 {
+            if @batchLastId {
+                menu "已上传：{@batchLastName}" {
+                    item "完成":
+                        stop()
+                    item "创建分享链接（24小时）并复制":
+                        const batchLinkUrl = text("{filesEndpoint}/{@batchLastId}/links")
+                        const batchLinkResp = jsonRequest(batchLinkUrl, "POST", {"expires_in_seconds": 86400}, {"Authorization": "{@authHeader}"})
+                        const batchLinkErr = dictValue(batchLinkResp, "error")
+                        if batchLinkErr {
+                            show("创建分享链接失败：{batchLinkErr}")
+                            stop()
+                        }
+                        const batchPublicUrl = dictValue(batchLinkResp, "download_url")
+                        if !batchPublicUrl {
+                            show("未获取到分享链接")
+                            stop()
+                        }
+                        setClipboard(batchPublicUrl)
+                        show("分享链接已复制到剪贴板：\n{batchPublicUrl}")
+                }
+                stop()
+            }
+        }
+        show("{batchResults}")
+    item "查看文件":
+        const listResp = downloadURL(filesEndpoint, {"Authorization": "{@authHeader}"})
+        const listError = dictValue(listResp, "error")
+        if listError {
+            const listErrorText = text("{listError}")
+            if listErrorText == "unauthorized" {
+                menu "令牌已失效（例如刚修改过密码），是否立即更新？" {
+                    item "立即更新令牌":
+                        const freshListToken = prompt("输入新的 HomeAgent 专用令牌（agt_file_…）")
+                        const freshListTokenTrimmed = trimWhitespace("{freshListToken}")
+                        if !freshListTokenTrimmed {
+                            show("未填写专用令牌，已取消。")
+                            stop()
+                        }
+                        @nextListToken = freshListTokenTrimmed
+                        saveFile("HomeAgent-token.txt", @nextListToken, true)
+                        show("新令牌已保存，请重新运行快捷指令。")
+                        stop()
+                    item "取消":
+                        stop()
+                }
+            }
+            show("获取文件列表失败：{listErrorText}")
+            stop()
+        }
+        const fileItems = dictValue(listResp, "files")
+        const fileEntries = for item in fileItems {
+            const fileName = dictValue(@item, "name")
+            const fileId = dictValue(@item, "id")
+            text("{fileName}\n{fileId}")
+        }
+        if !fileEntries {
+            show("当前中转站暂无文件")
+            stop()
+        }
+        const chosenFile = chooseFromList(fileEntries, "选择文件")
+        if !chosenFile {
+            stop()
+        }
+        const chosenLines = splitLines("{chosenFile}")
+        const chosenName = getFirstItem(chosenLines)
+        const chosenId = getLastItem(chosenLines)
+        if !chosenId {
+            show("未获取到有效文件 ID")
+            stop()
+        }
+        menu "{chosenName}" {
+            item "下载并查看":
+                const downloadUrl = text("{filesEndpoint}/{chosenId}/download")
+                const downloadedFile = downloadURL(downloadUrl, {"Authorization": "{@authHeader}"})
+                const savedFile = saveFilePrompt(downloadedFile, false)
+                const deviceModel = getDeviceDetail("Device Model")
+                const deviceModelText = text("{deviceModel}")
+                if deviceModelText contains "Mac" {
+                    @revealTarget = savedFile
+                    reveal(@revealTarget)
+                } else {
+                    quicklook(savedFile)
+                }
+            item "创建分享链接":
+                const createLinkUrl = text("{filesEndpoint}/{chosenId}/links")
+                @linkResp = nil
+                menu "选择分享链接有效期" {
+                    item "10 分钟":
+                        const link10m = jsonRequest(createLinkUrl, "POST", {"expires_in_seconds": 600}, {"Authorization": "{@authHeader}"})
+                        @linkResp = link10m
+                    item "1 小时":
+                        const link1h = jsonRequest(createLinkUrl, "POST", {"expires_in_seconds": 3600}, {"Authorization": "{@authHeader}"})
+                        @linkResp = link1h
+                    item "24 小时":
+                        const link24h = jsonRequest(createLinkUrl, "POST", {"expires_in_seconds": 86400}, {"Authorization": "{@authHeader}"})
+                        @linkResp = link24h
+                    item "7 天":
+                        const link7d = jsonRequest(createLinkUrl, "POST", {"expires_in_seconds": 604800}, {"Authorization": "{@authHeader}"})
+                        @linkResp = link7d
+                }
+                const linkError = dictValue(@linkResp, "error")
+                if linkError {
+                    show("创建分享链接失败：{linkError}")
+                    stop()
+                }
+                const publicUrl = dictValue(@linkResp, "download_url")
+                if !publicUrl {
+                    show("未获取到分享链接")
+                    stop()
+                }
+                setClipboard(publicUrl)
+                show("分享链接已复制到剪贴板：\n{publicUrl}")
+        }
+    item "设置":
+        menu "设置" {
+            item "仅更新令牌":
+                const onlyToken = prompt("输入 HomeAgent 专用令牌（agt_file_…）")
+                const onlyTokenTrimmed = trimWhitespace("{onlyToken}")
+                if onlyTokenTrimmed {
+                    @nextOnlyToken = onlyTokenTrimmed
+                    saveFile("HomeAgent-token.txt", @nextOnlyToken, true)
+                    show("专用令牌已保存，下次运行生效")
+                } else {
+                    show("未填写专用令牌，已取消。")
+                }
+            item "仅更新服务地址":
+                const onlyServer = prompt("输入 HomeAgent HTTPS 地址（末尾不要加 /）", nil, "{@server}")
+                const onlyServerTrimmed = trimWhitespace("{onlyServer}")
+                const onlyServerClean = replaceText("/+$", "", "{onlyServerTrimmed}", false, true)
+                if onlyServerClean {
+                    @nextOnlyServer = onlyServerClean
+                    saveFile("HomeAgent-server.txt", @nextOnlyServer, true)
+                    show("服务地址已保存，下次运行生效")
+                } else {
+                    show("未填写服务地址，已取消。")
+                }
+            item "全部更新":
+                const newServer = prompt("输入 HomeAgent HTTPS 地址（末尾不要加 /）", nil, "{@server}")
+                const newServerTrimmed = trimWhitespace("{newServer}")
+                const newServerClean = replaceText("/+$", "", "{newServerTrimmed}", false, true)
+                if newServerClean {
+                    @nextServer = newServerClean
+                    saveFile("HomeAgent-server.txt", @nextServer, true)
+                }
+                const newToken = prompt("输入 HomeAgent 专用令牌（agt_file_…）")
+                const newTokenTrimmed = trimWhitespace("{newToken}")
+                if newTokenTrimmed {
+                    @nextToken = newTokenTrimmed
+                    saveFile("HomeAgent-token.txt", @nextToken, true)
+                }
+                show("服务地址和令牌已保存，下次运行生效")
+        }
+}

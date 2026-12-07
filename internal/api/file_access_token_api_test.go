@@ -7,6 +7,7 @@ import (
 	"homeagent/internal/fileaccess"
 	"homeagent/internal/fileshare"
 	"io"
+	"log/slog"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -331,5 +332,81 @@ func TestFileAccessTokenRoleRestrictionsAndDemotion(t *testing.T) {
 	h.ServeHTTP(wDemoted, reqDemoted)
 	if wDemoted.Code != http.StatusUnauthorized {
 		t.Fatalf("demoted viewer agt_file_ token=%d, want 401: %s", wDemoted.Code, wDemoted.Body.String())
+	}
+}
+
+func TestFileTokenBoundaryLogsRejectionsWithoutSecrets(t *testing.T) {
+	sm, _ := auth.NewSessionManager("")
+	sm.InitAdminBootstrap("owner", "StrongPass123!")
+	owner, err := sm.AuthenticateUser("owner", "StrongPass123!")
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := fileaccess.Open("", fileTokenUserLookup(sm), time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rawToken, err := svc.Create(owner.ID, "phone", 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logBuf, nil))
+	h := (&Server{SessionManager: sm, FileAccess: svc, Log: logger}).Handler()
+
+	send := func(method, target, authHeader string) int {
+		t.Helper()
+		req := httptest.NewRequest(method, target, nil)
+		if authHeader != "" {
+			req.Header.Set("Authorization", authHeader)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	if code := send(http.MethodGet, "/api/v1/files", "Bearer agt_file_invalid00000000000000000000000000000000"); code != http.StatusUnauthorized {
+		t.Fatalf("invalid token status = %d, want 401", code)
+	}
+	if code := send(http.MethodGet, "/api/v1/files?token="+rawToken, ""); code != http.StatusUnauthorized {
+		t.Fatalf("query token status = %d, want 401", code)
+	}
+	if code := send(http.MethodGet, "/api/v1/files//download", "Bearer "+rawToken); code != http.StatusForbidden {
+		t.Fatalf("empty id download status = %d, want 403", code)
+	}
+	if code := send(http.MethodDelete, "/api/v1/files/fake", "Bearer "+rawToken); code != http.StatusForbidden {
+		t.Fatalf("disallowed route status = %d, want 403", code)
+	}
+
+	rawLogs := logBuf.String()
+	if strings.Contains(rawLogs, rawToken) || strings.Contains(rawLogs, "agt_file_") {
+		t.Fatalf("rejection log leaked token material: %s", rawLogs)
+	}
+	lines := strings.Split(strings.TrimSpace(rawLogs), "\n")
+	if len(lines) != 4 {
+		t.Fatalf("expected 4 rejection log entries, got %d:\n%s", len(lines), rawLogs)
+	}
+	want := []struct {
+		status  float64
+		reason  string
+		path    string
+		pattern string
+	}{
+		{401, "invalid_or_expired_token", "/api/v1/files", ""},
+		{401, "disallowed_query_transport", "/api/v1/files", ""},
+		{403, "route_not_allowed", "/api/v1/files//download", ""},
+		{403, "route_not_allowed", "/api/v1/files/fake", "DELETE /api/v1/files/{id}"},
+	}
+	for i, line := range lines {
+		var entry map[string]any
+		if err := json.Unmarshal([]byte(line), &entry); err != nil {
+			t.Fatalf("invalid json log line %q: %v", line, err)
+		}
+		if entry["level"] != "WARN" || entry["msg"] != "file_token_request_rejected" {
+			t.Fatalf("unexpected log header in entry %d: %v", i, entry)
+		}
+		if entry["status"] != want[i].status || entry["reason"] != want[i].reason || entry["path"] != want[i].path || entry["matched_pattern"] != want[i].pattern {
+			t.Fatalf("entry %d = %v, want %+v", i, entry, want[i])
+		}
 	}
 }
