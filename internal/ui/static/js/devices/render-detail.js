@@ -276,7 +276,7 @@ export function renderDeviceDetailView(deviceId, section = 'overview', options =
           <div class="card-header"><strong>设备基本设置</strong></div>
           <div class="card-body detail-grid">
             <div><span class="text-muted">当前备注名:</span> <strong>${escapeHTML(device.alias || '未设置')}</strong></div>
-            <div><span class="text-muted">设备所有权:</span> <span class="font-mono text-indigo">${escapeHTML(device.owner_user_id || '系统默认')}</span></div>
+            <div><span class="text-muted">归属账号</span> <span class="font-mono text-indigo">${escapeHTML(device.owner_username || device.owner_user_id || '系统默认')}</span></div>
           </div>
         </div>
         <div class="card mb-3 ssh-port-settings">

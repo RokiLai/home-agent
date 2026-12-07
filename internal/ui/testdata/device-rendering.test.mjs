@@ -39,6 +39,8 @@ test('a real device-list response replaces the loading state without render erro
       id: 'macbook-pro-8-local-0e93c101',
       hostname: 'MacBook-Pro-8.local',
       alias: 'MacBook Pro',
+      owner_username: 'roki',
+      owner_user_id: 'usr_example',
       mac: '02:00:00:aa:bb:cc',
       agent_version: 'v0.5.4',
       os: 'darwin',
@@ -86,6 +88,8 @@ test('a real device-list response replaces the loading state without render erro
     assert.equal(renderErrors.length, 0, `unexpected render errors: ${renderErrors.flat().join(' ')}`);
     assert.doesNotMatch(nodes.get('deviceContainer').innerHTML, /正在拉取设备接入列表/);
     assert.match(nodes.get('deviceContainer').innerHTML, /MacBook Pro/);
+    assert.match(nodes.get('deviceContainer').innerHTML, /归属账号<\/span>\s*<span[^>]*>roki<\/span>/);
+    assert.doesNotMatch(nodes.get('deviceContainer').innerHTML, /usr_example/);
     assert.match(nodes.get('deviceContainer').innerHTML, /ssh exampleuser@192\.168\.50\.174/);
   } finally {
     console.error = originalConsoleError;
@@ -451,6 +455,12 @@ test('device detail buttons keep hostnames out of inline onclick JS strings', as
     assert.doesNotMatch(container.innerHTML, /onclick="[^"]*alert\(1\)/);
 
     renderDeviceDetailView(dev.id, 'settings', { resetInputs: true });
+    assert.match(container.innerHTML, /归属账号<\/span>\s*<span[^>]*>系统默认<\/span>/);
+    dev.owner_username = 'roki';
+    dev.owner_user_id = 'usr_example';
+    renderDeviceDetailView(dev.id, 'settings', { resetInputs: true });
+    assert.match(container.innerHTML, /归属账号<\/span>\s*<span[^>]*>roki<\/span>/);
+    assert.doesNotMatch(container.innerHTML, /usr_example/);
     assert.match(container.innerHTML, /onclick="handleDetailShutdown\(this\.dataset\.deviceId, this\.dataset\.deviceHostname\)"/);
     assert.match(container.innerHTML, /onclick="handleDetailRemove\(this\.dataset\.deviceId, this\.dataset\.deviceHostname\)"/);
     assert.doesNotMatch(container.innerHTML, /onclick="[^"]*alert\(1\)/);
