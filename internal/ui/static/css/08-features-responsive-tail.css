@@ -1,0 +1,81 @@
+@media (max-width: 700px) {
+  .files-toolbar, .files-upload-control, .file-link-create { align-items: stretch; flex-direction: column; }
+  .file-upload-selection { max-width: 100%; }
+  .files-usage { width: 100%; }
+  .files-table-wrap th:nth-child(3), .files-table-wrap td:nth-child(3) { display: none; }
+  .file-actions { gap: 6px; }
+}
+
+.ssh-port-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.ssh-port-controls input {
+  width: 120px;
+  max-width: 100%;
+}
+
+.ssh-port-controls :focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 3px;
+}
+
+@media (max-width: 600px) {
+  .ssh-port-controls {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .ssh-port-controls input {
+    width: 100%;
+    box-sizing: border-box;
+  }
+}
+
+.detail-section-settings .detail-grid > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ssh-port-settings {
+  margin-block: 16px;
+}
+
+.ssh-port-settings p {
+  margin-block: 8px;
+}
+
+.file-token-control { flex-shrink: 0; }
+.file-tokens-dialog { box-sizing: border-box; }
+.file-tokens-dialog .modal-body { min-width: 0; overflow-wrap: anywhere; }
+.file-token-form { display: flex; align-items: end; gap: 12px; flex-wrap: wrap; }
+.file-token-form label { min-width: 0; flex: 1 1 160px; }
+.file-token-form input, .file-token-form select { width: 100%; box-sizing: border-box; }
+.file-token-form button, .file-tokens-dialog button { min-height: 44px; }
+.file-tokens-list { max-height: 320px; overflow: auto; margin-top: 16px; }
+.file-token-row { display: flex; justify-content: space-between; gap: 12px; align-items: center; border-top: 1px solid var(--border-color); padding: 12px 0; }
+.file-token-row > div { min-width: 0; }
+.file-token-row p { font-size: 0.8rem; }
+.file-token-row button { flex-shrink: 0; }
+#fileTokenSecret { display: block; overflow-wrap: anywhere; margin: 8px 0; user-select: all; }
+.file-tokens-dialog button:focus-visible, .file-tokens-dialog input:focus-visible, .file-tokens-dialog select:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+@media (max-width: 700px) {
+  .file-token-form { flex-direction: column; align-items: stretch; }
+  .file-token-form label { flex: auto; }
+  .file-token-row { flex-direction: column; align-items: stretch; }
+}
+
+.visually-hidden {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  margin: -1px !important;
+  overflow: hidden !important;
+  clip: rect(0, 0, 0, 0) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+}

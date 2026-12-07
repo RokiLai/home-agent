@@ -390,4 +390,3 @@ func (s *fileStorage) persistDeliveriesLocked() error {
 	}
 	return os.Rename(tmp, s.deliveriesPath)
 }
-

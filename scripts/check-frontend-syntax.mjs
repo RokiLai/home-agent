@@ -58,7 +58,6 @@ export function checkCSS(css, filename = 'style.css') {
       }
     } else if (inString) {
       if (char === '\\') {
-        // Skip escaped char
         i++;
         col += 2;
         continue;
@@ -66,7 +65,6 @@ export function checkCSS(css, filename = 'style.css') {
         inString = null;
       }
     } else {
-      // Normal code outside comment & string
       if (char === '/' && nextChar === '*') {
         inComment = true;
         commentStart = { line, col };
@@ -82,7 +80,6 @@ export function checkCSS(css, filename = 'style.css') {
         if (sel.startsWith('@media')) mediaQueriesCount++;
         else rulesCount++;
 
-        // 检查关键全局类是否被误包在 @media 内部
         if (scopeStack.some(s => s.selector.startsWith('@media'))) {
           for (const reqSel of REQUIRED_TOP_LEVEL_SELECTORS) {
             if (sel === reqSel || sel.startsWith(reqSel + ' ') || sel.startsWith(reqSel + '{')) {
@@ -144,8 +141,6 @@ export function checkCSS(css, filename = 'style.css') {
   };
 }
 
-import { spawnSync } from 'node:child_process';
-
 /**
  * 校验 JavaScript / ESM 文件的语法合法性
  * @param {string} js
@@ -160,14 +155,12 @@ export function checkJS(js, filename = 'script.js') {
       return { valid: true, errors: [] };
     }
   } catch (err) {
-    // If SourceTextModule throws syntax error directly, report it
     if (!err.message || !err.message.includes('experimental') && !err.message.includes('not enabled')) {
       errors.push(`${filename}: JS 语法错误: ${err.message}`);
       return { valid: false, errors };
     }
   }
 
-  // Fallback syntax check with vm.compileFunction
   try {
     const stripped = js
       .replace(/import\s+.*?from\s+['"].*?['"];?/g, '// import')
@@ -187,6 +180,33 @@ export function checkJS(js, filename = 'script.js') {
   };
 }
 
+function trimSingleTrailingEOL(text) {
+  return text.replace(/\r?\n$/, '');
+}
+
+export function resolveHTMLIncludes(html, rootDir = ROOT_DIR) {
+  const uiDir = resolve(rootDir, 'internal/ui');
+  const includeRegex = /^[ \t]*<!--\s*@include\s+(templates\/[a-zA-Z0-9._/-]+)\s*-->[ \t]*\r?$/gm;
+  return html.replace(includeRegex, (full, relPath) => {
+    const target = resolve(uiDir, relPath);
+    if (!existsSync(target)) {
+      throw new Error(`缺失 HTML 模板分片: ${relPath}`);
+    }
+    return trimSingleTrailingEOL(readFileSync(target, 'utf8'));
+  });
+}
+
+export function resolveCSSImports(css, staticDir) {
+  const importRegex = /^[ \t]*@import\s+url\(["']?(\.\/css\/[a-zA-Z0-9._/-]+)["']?\);\s*\r?$/gm;
+  return css.replace(importRegex, (full, relPath) => {
+    const target = resolve(staticDir, relPath.slice(2));
+    if (!existsSync(target)) {
+      throw new Error(`缺失 CSS 模块文件: ${relPath}`);
+    }
+    return trimSingleTrailingEOL(readFileSync(target, 'utf8'));
+  });
+}
+
 /**
  * 校验 HTML 文件的 DOM ID 唯一性与关键静态资源引用有效性
  * @param {string} html
@@ -200,7 +220,6 @@ export function checkHTML(html, baseDir = ROOT_DIR, filename = 'index.html') {
   const idRegex = /\sid=["']([^"']+)["']/g;
   let match;
 
-  // 1. 检查 ID 唯一性
   while ((match = idRegex.exec(html)) !== null) {
     const id = match[1];
     const index = match.index;
@@ -214,7 +233,6 @@ export function checkHTML(html, baseDir = ROOT_DIR, filename = 'index.html') {
     }
   }
 
-  // 2. 检查静态资源引用是否存在
   if (baseDir) {
     const staticDir = resolve(baseDir, 'internal/ui/static');
     const linkRegex = /<link\s+[^>]*href=["']\/static\/([^"'?]+)(?:\?[^"']*)?["']/g;
@@ -243,9 +261,6 @@ export function checkHTML(html, baseDir = ROOT_DIR, filename = 'index.html') {
   };
 }
 
-/**
- * 递归收集指定目录下的所有特定后缀文件
- */
 function walkDir(dir, extensions = ['.js', '.mjs', '.css', '.html']) {
   let results = [];
   if (!existsSync(dir)) return results;
@@ -270,16 +285,23 @@ export function runAllChecks(rootDir = ROOT_DIR) {
   const allErrors = [];
   let checkedFiles = 0;
 
-  // 1. 检查 CSS 文件
   const cssFiles = walkDir(uiStaticDir, ['.css']);
   for (const file of cssFiles) {
     checkedFiles++;
     const content = readFileSync(file, 'utf8');
-    const res = checkCSS(content, relative(rootDir, file));
+    let checkContent = content;
+    if (relative(uiStaticDir, file) === 'style.css') {
+      try {
+        checkContent = resolveCSSImports(content, uiStaticDir);
+      } catch (err) {
+        allErrors.push(err.message);
+        continue;
+      }
+    }
+    const res = checkCSS(checkContent, relative(rootDir, file));
     if (!res.valid) allErrors.push(...res.errors);
   }
 
-  // 2. 检查 JS / MJS 文件
   const jsFiles = walkDir(uiStaticDir, ['.js', '.mjs']);
   for (const file of jsFiles) {
     checkedFiles++;
@@ -288,13 +310,16 @@ export function runAllChecks(rootDir = ROOT_DIR) {
     if (!res.valid) allErrors.push(...res.errors);
   }
 
-  // 3. 检查 HTML 文件
   const htmlPath = resolve(uiStaticDir, 'index.html');
   if (existsSync(htmlPath)) {
     checkedFiles++;
-    const content = readFileSync(htmlPath, 'utf8');
-    const res = checkHTML(content, rootDir, relative(rootDir, htmlPath));
-    if (!res.valid) allErrors.push(...res.errors);
+    try {
+      const content = resolveHTMLIncludes(readFileSync(htmlPath, 'utf8'), rootDir);
+      const res = checkHTML(content, rootDir, relative(rootDir, htmlPath));
+      if (!res.valid) allErrors.push(...res.errors);
+    } catch (err) {
+      allErrors.push(err.message);
+    }
   }
 
   return {
@@ -304,7 +329,6 @@ export function runAllChecks(rootDir = ROOT_DIR) {
   };
 }
 
-// CLI 执行入口
 if (process.argv[1] && resolve(process.argv[1]) === resolve(__filename)) {
   const res = runAllChecks(ROOT_DIR);
   if (res.success) {

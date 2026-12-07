@@ -100,4 +100,3 @@ type CommandPort interface {
 type VersionPolicyPort interface {
 	GetVersionPolicy(ctx context.Context) (recommended string, minSupported string, err error)
 }
-

@@ -14,8 +14,8 @@ type setGrantReq struct {
 }
 
 type transferDeviceReq struct {
-	NewOwnerID     string             `json:"new_owner_id"`
-	RetainGrant    *device.GrantLevel `json:"retain_grant,omitempty"`
+	NewOwnerID  string             `json:"new_owner_id"`
+	RetainGrant *device.GrantLevel `json:"retain_grant,omitempty"`
 }
 
 func (s *Server) listDeviceGrants(w http.ResponseWriter, r *http.Request) {

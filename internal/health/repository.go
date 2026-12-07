@@ -28,12 +28,12 @@ type Repository interface {
 }
 
 type fileStorage struct {
-	mu             sync.RWMutex
-	dir            string
-	snapshotsPath  string
-	eventsPath     string
-	snapshots      map[string]HealthSnapshot
-	events         []HealthEvent
+	mu              sync.RWMutex
+	dir             string
+	snapshotsPath   string
+	eventsPath      string
+	snapshots       map[string]HealthSnapshot
+	events          []HealthEvent
 	maxEventsPerDev int
 }
 
@@ -55,10 +55,10 @@ func NewFileRepository(dataDir string) (Repository, error) {
 
 	repo := &fileStorage{
 		dir:             dataDir,
-		snapshotsPath:  filepath.Join(dataDir, "health_snapshots.json"),
-		eventsPath:     filepath.Join(dataDir, "health_events.json"),
-		snapshots:      make(map[string]HealthSnapshot),
-		events:         make([]HealthEvent, 0),
+		snapshotsPath:   filepath.Join(dataDir, "health_snapshots.json"),
+		eventsPath:      filepath.Join(dataDir, "health_events.json"),
+		snapshots:       make(map[string]HealthSnapshot),
+		events:          make([]HealthEvent, 0),
 		maxEventsPerDev: 1000,
 	}
 

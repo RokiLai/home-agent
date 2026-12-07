@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { readIndexHTML } from './helpers/assets.mjs';
 
 function parseElements(html) {
   const elements = new Map();
@@ -49,7 +50,7 @@ function parseElements(html) {
 }
 
 test('logout response replaces the authenticated view with a visible login panel', async () => {
-  const html = await readFile(new URL('../static/index.html', import.meta.url), 'utf8');
+  const html = await readIndexHTML();
   const elements = parseElements(html);
   const loginOverlay = elements.get('loginOverlay');
   assert.ok(loginOverlay, 'login overlay must exist');
@@ -100,7 +101,7 @@ test('logout response replaces the authenticated view with a visible login panel
 });
 
 test('app initialization executes checkAuthStatus and shows login overlay when document is already complete', async () => {
-  const html = await readFile(new URL('../static/index.html', import.meta.url), 'utf8');
+  const html = await readIndexHTML();
   const elements = parseElements(html);
   const loginOverlay = elements.get('loginOverlay');
   const btnLogout = elements.get('btnLogout');

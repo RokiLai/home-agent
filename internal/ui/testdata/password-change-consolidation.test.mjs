@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { readIndexHTML } from './helpers/assets.mjs';
 
 function parseElements(html) {
   const elements = new Map();
@@ -67,7 +68,7 @@ globalThis.window = {
 };
 
 test('Password Consolidation: DOM structure contracts', async () => {
-  const html = await readFile(new URL('../static/index.html', import.meta.url), 'utf8');
+  const html = await readIndexHTML();
   const elements = parseElements(html);
 
   // 1. settingsSecPassword must be removed from general settings
@@ -93,7 +94,7 @@ test('Password Consolidation: DOM structure contracts', async () => {
 });
 
 test('Password Consolidation: open and close change password modal', async () => {
-  const html = await readFile(new URL('../static/index.html', import.meta.url), 'utf8');
+  const html = await readIndexHTML();
   const elements = parseElements(html);
 
   globalThis.document = {
@@ -127,7 +128,7 @@ test('Password Consolidation: open and close change password modal', async () =>
 });
 
 test('Password Consolidation: handleChangePassword input validation and failure paths', async () => {
-  const html = await readFile(new URL('../static/index.html', import.meta.url), 'utf8');
+  const html = await readIndexHTML();
   const elements = parseElements(html);
 
   globalThis.document = {
@@ -176,7 +177,7 @@ test('Password Consolidation: handleChangePassword input validation and failure 
 });
 
 test('Password Consolidation: handleChangePassword API success and error handling', async () => {
-  const html = await readFile(new URL('../static/index.html', import.meta.url), 'utf8');
+  const html = await readIndexHTML();
   const elements = parseElements(html);
 
   const modal = elements.get('changePasswordModal');
@@ -232,7 +233,7 @@ test('Password Consolidation: handleChangePassword API success and error handlin
 });
 
 test('Password Consolidation: renderUsersTable displays change password button for self', async () => {
-  const html = await readFile(new URL('../static/index.html', import.meta.url), 'utf8');
+  const html = await readIndexHTML();
   const elements = parseElements(html);
 
   globalThis.document = {

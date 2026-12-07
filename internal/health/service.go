@@ -15,17 +15,17 @@ type EventListener func(ctx context.Context, events []HealthEvent)
 
 // Service 编排健康评估流程、存储快照与历史并向外部提供统一查询接口。
 type Service struct {
-	mu            sync.Mutex
-	cfg           EvaluatorConfig
-	repo          Repository
-	factsPort     DeviceFactsPort
-	sshPort       SSHDesiredPort
-	ddnsPort      DDNSPort
-	cmdPort       CommandPort
-	versionPort   VersionPolicyPort
-	clock         Clock
-	listeners     []EventListener
-	evaluatingMu  sync.Map
+	mu           sync.Mutex
+	cfg          EvaluatorConfig
+	repo         Repository
+	factsPort    DeviceFactsPort
+	sshPort      SSHDesiredPort
+	ddnsPort     DDNSPort
+	cmdPort      CommandPort
+	versionPort  VersionPolicyPort
+	clock        Clock
+	listeners    []EventListener
+	evaluatingMu sync.Map
 }
 
 // ServiceConfig 封装创建健康服务所需的各项参数。
@@ -250,4 +250,3 @@ func (s *Service) notifyListeners(ctx context.Context, events []HealthEvent) {
 		l(ctx, events)
 	}
 }
-
