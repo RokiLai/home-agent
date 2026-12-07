@@ -1,0 +1,16 @@
+task: router-ddns-provider
+description: 通过路由器发布设备域名，支持保留现有直连模式；不切换生产。
+allowed_paths:
+  - changes/router-ddns-provider.yaml
+  - cmd/homeagent-ddns-router/main.go
+  - cmd/homeagent-ddns-router/main_test.go
+  - cmd/homeagent-server/serve_subsystems.go
+  - cmd/homeagent-server/domain_binding_e2e_test.go
+  - internal/domainbinding/config.go
+  - internal/domainbinding/config_test.go
+  - internal/domainbinding/router/provider.go
+  - internal/domainbinding/router/handler.go
+  - internal/domainbinding/router/provider_test.go
+  - internal/version/version.go
+  - internal/version/version_test.go
+  - docs/deployment/路由器域名发布.md

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 	"homeagent/internal/domainbinding"
 	"homeagent/internal/networkaddr"
 	"homeagent/internal/prefixstate"
+	"homeagent/internal/registry"
 	"homeagent/internal/store"
 	"homeagent/internal/store/filestore"
 )
@@ -124,5 +126,33 @@ func TestReportedAddressConvergesThroughDomainBinding(t *testing.T) {
 	state, err := recovered.Get("d")
 	if err != nil || state.DesiredAddress != "240e:3::3" || state.Revision != 4 {
 		t.Fatalf("state=%+v err=%v", state, err)
+	}
+}
+
+func TestRouterDNSModeDoesNotStartLegacyCloudflareWriters(t *testing.T) {
+	t.Setenv("HOMEAGENT_CLOUDFLARE_TOKEN", "legacy-test-token")
+	t.Setenv("HOMEAGENT_CLOUDFLARE_ZONE_ID", "legacy-test-zone")
+	cfg := config{dataDir: t.TempDir(), serverIPv6SelfUpdate: true}
+	repo, err := filestore.OpenControlPlane(filepath.Join(cfg.dataDir, "control.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle := &authControlPlaneBundle{
+		domainBindingService: domainbinding.NewService(store.NewControlPlaneService(repo), nil),
+		domainBindingConfig: domainbinding.ConfigResult{
+			Enabled:    true,
+			RouterMode: true,
+			Config: &domainbinding.Config{
+				Provider: "router", RouterURL: "https://192.168.31.1:9443",
+				RouterToken: "router-only-test-token-32-characters",
+			},
+		},
+	}
+	services, err := initNetworkAndDDNS(cfg, &registry.Registry{}, bundle, slog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if services.domainBindingCoordinator == nil || services.ddnsSvc != nil || services.serverNetworkCoord != nil {
+		t.Fatal("router mode must start the domain coordinator exclusively")
 	}
 }

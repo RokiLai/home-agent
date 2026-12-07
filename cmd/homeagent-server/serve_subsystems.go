@@ -20,6 +20,7 @@ import (
 	"homeagent/internal/devicestate"
 	"homeagent/internal/domainbinding"
 	domaincloudflare "homeagent/internal/domainbinding/cloudflare"
+	domainrouter "homeagent/internal/domainbinding/router"
 	"homeagent/internal/fileaccess"
 	"homeagent/internal/githubrelease"
 	"homeagent/internal/health"
@@ -195,7 +196,7 @@ func initNetworkAndDDNS(c config, r *registry.Registry, authCP *authControlPlane
 	var cfClient *legacycloudflare.Client
 	cfToken := os.Getenv("HOMEAGENT_CLOUDFLARE_TOKEN")
 	cfZoneID := os.Getenv("HOMEAGENT_CLOUDFLARE_ZONE_ID")
-	if cfToken != "" {
+	if cfToken != "" && !authCP.domainBindingConfig.RouterMode {
 		var err error
 		cfClient, err = legacycloudflare.NewClient(legacycloudflare.Config{
 			APIToken: cfToken,
@@ -233,13 +234,18 @@ func initNetworkAndDDNS(c config, r *registry.Registry, authCP *authControlPlane
 	serverIPv6Collector := servernetwork.NewAutoCollector(networkaddr.NewDefaultProvider())
 	var domainBindingCoordinator *domainbinding.Coordinator
 	if authCP.domainBindingConfig.Enabled && authCP.domainBindingConfig.Config != nil {
-		provider, providerErr := domaincloudflare.New(domaincloudflare.Config{
-			APIToken:      authCP.domainBindingConfig.Config.Token(),
-			ZoneID:        authCP.domainBindingConfig.Config.ZoneID,
-			ManagedSuffix: authCP.domainBindingConfig.Config.ManagedSuffix,
-		})
+		bindingConfig := authCP.domainBindingConfig.Config
+		var provider domainbinding.Provider
+		var providerErr error
+		if authCP.domainBindingConfig.RouterMode {
+			provider, providerErr = domainrouter.NewClient(bindingConfig.RouterURL, bindingConfig.RouterToken, bindingConfig.RouterCAFile)
+		} else {
+			provider, providerErr = domaincloudflare.New(domaincloudflare.Config{
+				APIToken: bindingConfig.Token(), ZoneID: bindingConfig.ZoneID, ManagedSuffix: bindingConfig.ManagedSuffix,
+			})
+		}
 		if providerErr != nil {
-			return nil, fmt.Errorf("initialize domain binding cloudflare provider: %w", providerErr)
+			return nil, fmt.Errorf("initialize domain binding DNS provider: %w", providerErr)
 		}
 		authCP.domainBindingService.AttachProvider(provider)
 		domainBindingCoordinator = domainbinding.NewCoordinator(authCP.domainBindingService, provider, bindingSourceResolver{

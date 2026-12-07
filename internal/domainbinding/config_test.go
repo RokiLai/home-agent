@@ -66,3 +66,24 @@ func TestPermissionsDirectCheck(t *testing.T) {
 		t.Fatalf("expected file to be owned by current user")
 	}
 }
+
+func TestLoadRouterConfigSeparatesPublisherCredentials(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cloudflare-ddns.json")
+	router := `{"provider":"router","router_url":"https://192.168.31.1:9443","router_token":"test-router-token","managed_suffix":"rokilai.online"}`
+	if err := os.WriteFile(path, []byte(router), 0600); err != nil {
+		t.Fatal(err)
+	}
+	result := LoadConfig(path)
+	if !result.Enabled || !result.RouterMode || result.Config.APIToken != "" ||
+		result.Config.RouterURL != "https://192.168.31.1:9443" {
+		t.Fatalf("unexpected router config state: %s", result.State)
+	}
+	mixed := strings.TrimSuffix(router, "}") + `,"api_token":"must-not-coexist","zone_id":"zone"}`
+	if err := os.WriteFile(path, []byte(mixed), 0600); err != nil {
+		t.Fatal(err)
+	}
+	result = LoadConfig(path)
+	if result.Enabled || !result.RouterMode || result.State != ConfigInvalid {
+		t.Fatalf("mixed configuration: %s", result.State)
+	}
+}
