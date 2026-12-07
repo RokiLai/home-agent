@@ -218,12 +218,7 @@ func serve(c config) error {
 	}
 
 	serverUpgradeRunner := buildServerUpgradeRunner(c, releaseClient, logger, stop)
-	monitor, routerEvents, monitorAgent, monitorID := initRouterMonitor(c.dataDir)
 	handler := (&api.Server{
-		RouterMonitor:            monitor,
-		RouterEvents:             routerEvents,
-		RouterMonitorAgent:       monitorAgent,
-		RouterMonitorID:          monitorID,
 		Registry:                 r,
 		Broker:                   eventBroker,
 		SessionManager:           authCP.sessionMgr,

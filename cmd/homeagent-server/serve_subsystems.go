@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -27,7 +26,6 @@ import (
 	"homeagent/internal/networkaddr"
 	"homeagent/internal/prefixstate"
 	"homeagent/internal/registry"
-	"homeagent/internal/routermonitor"
 	"homeagent/internal/servernetwork"
 	"homeagent/internal/serverupgrade"
 	"homeagent/internal/sshsync"
@@ -420,18 +418,6 @@ func buildServerUpgradeRunner(c config, releaseClient *githubrelease.Client, log
 		}
 		return nil
 	}
-}
-
-func initRouterMonitor(dataDir string) (*routermonitor.Latest, *routermonitor.EventStore, string, string) {
-	monitorAgent, monitorID := os.Getenv("HOMEAGENT_ROUTER_MONITOR_AGENT"), os.Getenv("HOMEAGENT_ROUTER_MONITOR_ID")
-	var monitor *routermonitor.Latest
-	var routerEvents *routermonitor.EventStore
-	if monitorAgent != "" && monitorID != "" {
-		binding := sha256.Sum256([]byte(monitorAgent + "\x00" + monitorID))
-		monitor = routermonitor.NewLatest(filepath.Join(dataDir, fmt.Sprintf("router-monitor-%x.json", binding)))
-		routerEvents = routermonitor.NewEventStore(dataDir, monitorAgent, monitorID)
-	}
-	return monitor, routerEvents, monitorAgent, monitorID
 }
 
 func startVersionStatusRefreshLoop(ctx context.Context, versionStatusSvc *versionstatus.Service, logger *slog.Logger) {

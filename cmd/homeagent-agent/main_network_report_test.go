@@ -1,12 +1,10 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"homeagent/internal/routermonitor"
 	"homeagent/internal/sshsync"
 )
 
@@ -334,50 +331,6 @@ func TestJoinCommandRetiredWithMigrationGuidance(t *testing.T) {
 				t.Fatalf("join(%v) error %q missing %q", args, msg, want)
 			}
 		}
-	}
-}
-
-func TestSyncRouterMonitorEventsResetsOnGapAndLogsCollectError(t *testing.T) {
-	var logBuf bytes.Buffer
-	logger := slog.New(slog.NewTextHandler(&logBuf, nil))
-
-	gen, cur := syncRouterMonitorEvents(
-		context.Background(),
-		func(context.Context, string, int64, int) (routermonitor.EventBatch, error) {
-			return routermonitor.EventBatch{
-				Generation: "g1",
-				Events:     []routermonitor.Event{{Seq: 12}},
-			}, nil
-		},
-		func(context.Context, routermonitor.EventBatch) (int64, error) {
-			return 0, fmt.Errorf("status 409: %w", routermonitor.ErrGapDetected)
-		},
-		"g1", 10, logger,
-	)
-	if gen != "" || cur != 0 {
-		t.Fatalf("expected reset cursor (\"\", 0) on ErrGapDetected, got (%q, %d)", gen, cur)
-	}
-	if !strings.Contains(logBuf.String(), "router_events_gap_detected_resetting_cursor") {
-		t.Fatalf("expected gap reset warning log, got: %s", logBuf.String())
-	}
-
-	logBuf.Reset()
-	gen, cur = syncRouterMonitorEvents(
-		context.Background(),
-		func(context.Context, string, int64, int) (routermonitor.EventBatch, error) {
-			return routermonitor.EventBatch{}, errors.New("ssh timeout")
-		},
-		func(context.Context, routermonitor.EventBatch) (int64, error) {
-			t.Fatal("publish must not be called when collect fails")
-			return 0, nil
-		},
-		"g1", 10, logger,
-	)
-	if gen != "g1" || cur != 10 {
-		t.Fatalf("expected preserved cursor (\"g1\", 10) on collect failure, got (%q, %d)", gen, cur)
-	}
-	if !strings.Contains(logBuf.String(), "router_events_collect_failed") {
-		t.Fatalf("expected collect failed warning log, got: %s", logBuf.String())
 	}
 }
 

@@ -100,7 +100,7 @@ test('Device detail health facts, SSH grants loading, and safe input preservatio
   assert.match(grantsEl.innerHTML, /alice/);
 });
 
-test('Device card .gh-sync-check toggles PATCH and reverts on failure; sync/upgrade/transfer/version/polling/router-monitor regressions', async () => {
+test('Device card .gh-sync-check toggles PATCH and reverts on failure; sync/upgrade/transfer/version/polling regressions', async () => {
   const toastEl = makeEl({ id: 'toast' });
   const toastMsg = makeEl({ id: 'toastMsg' });
   const logContainer = makeEl({ id: 'eventLogContainer' });
@@ -113,12 +113,6 @@ test('Device card .gh-sync-check toggles PATCH and reverts on failure; sync/upgr
   const agentLatestVersion = makeEl({ id: 'agentLatestVersion' });
   const serverUpgradeBtn = makeEl({ id: 'serverUpgradeBtn' });
   const transferSelect = makeEl({ id: 'transferNewOwnerSelect', value: 'u-new' });
-  const timelineEl = makeEl({ id: 'routerMonitorTimeline' });
-  const recoveryNoticeEl = makeEl({ id: 'routerMonitorRecoveryNotice' });
-  const statusEl = makeEl({ id: 'routerMonitorStatus' });
-  const updatedEl = makeEl({ id: 'routerMonitorUpdated' });
-  const checksEl = makeEl({ id: 'routerMonitorChecks' });
-  const refreshEl = makeEl({ id: 'routerMonitorRefresh' });
 
   const ghCheckbox = makeEl({ checked: false, dataset: { id: 'dev-1' } });
   const map = new Map([
@@ -127,9 +121,7 @@ test('Device card .gh-sync-check toggles PATCH and reverts on failure; sync/upgr
     ['versionRefreshBtn', versionRefreshBtn], ['serverCurrentVersion', serverCurrentVersion],
     ['serverLatestVersion', serverLatestVersion], ['aboutServerVersion', aboutServerVersion],
     ['agentLatestVersion', agentLatestVersion], ['serverUpgradeBtn', serverUpgradeBtn],
-    ['transferNewOwnerSelect', transferSelect], ['routerMonitorTimeline', timelineEl],
-    ['routerMonitorRecoveryNotice', recoveryNoticeEl], ['routerMonitorStatus', statusEl],
-    ['routerMonitorUpdated', updatedEl], ['routerMonitorChecks', checksEl], ['routerMonitorRefresh', refreshEl]
+    ['transferNewOwnerSelect', transferSelect]
   ]);
 
   globalThis.window = { location: { origin: 'http://homeagent.test' } };
@@ -149,7 +141,6 @@ test('Device card .gh-sync-check toggles PATCH and reverts on failure; sync/upgr
   const actions = await import('../static/js/devices/actions.js');
   const { loadVersionStatus } = await import('../static/js/settings.js');
   const { startPolling } = await import('../static/js/polling.js');
-  const { openRouterMonitor, clearRouterMonitorView } = await import('../static/js/router-monitor.js');
 
   // 1. .gh-sync-check listener reverts on PATCH error.
   state.currentUser = { id: 'u1', username: 'owner', role: 'owner', permissions: [] };
@@ -220,29 +211,6 @@ test('Device card .gh-sync-check toggles PATCH and reverts on failure; sync/upgr
   await poller.refresh({ force: true });
   assert.equal(githubCalls, 0);
   poller.stop();
-
-  // 7. router-monitor ignores stale /events responses when page changes and clearRouterMonitorView clears timeline.
-  state.currentUser.role = 'owner';
-  state.currentPage = 'routerMonitor';
-  let releaseEvents;
-  globalThis.fetch = async (url) => {
-    if (url.includes('/router-monitor/events')) {
-      return new Promise(resolve => { releaseEvents = resolve; });
-    }
-    return new Response(JSON.stringify({ state: 'monitoring', snapshot: { mode: 'monitoring', checks: [] } }), { status: 200 });
-  };
-  const rmPromise = openRouterMonitor();
-  await new Promise(r => setTimeout(r, 10));
-  state.currentPage = 'dashboard';
-  releaseEvents(new Response(JSON.stringify({
-    items: [{ component: 'wan', display_status: '已恢复', description: 'late event' }]
-  }), { status: 200 }));
-  await rmPromise;
-  assert.equal(timelineEl.children.length, 0, 'stale router-monitor events must not append after navigation');
-
-  timelineEl.children.push(makeEl());
-  clearRouterMonitorView();
-  assert.equal(timelineEl.children.length, 0, 'clearRouterMonitorView must empty timeline');
 
   // 8. Late onboarding claim-token response arriving after logout or user switch must be discarded.
   const claimTokenCountdown = makeEl({ id: 'claimTokenCountdown' });

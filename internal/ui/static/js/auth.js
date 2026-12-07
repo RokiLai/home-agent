@@ -1,4 +1,3 @@
-import { openRouterMonitor, clearRouterMonitorView } from './router-monitor.js';
 import { state } from './state.js';
 import { apiFetch, setAuthFailureHandler } from './api.js';
 import { showToast, addLog } from './utils.js';
@@ -34,13 +33,6 @@ export function showLoginError(msg) {
 export function updateRBACVisibility() {
   const isOwner = state.currentUser && state.currentUser.role === 'owner';
   const isViewer = state.currentUser && state.currentUser.role === 'viewer';
-
-  const routerNav = document.getElementById('navRouterMonitor');
-  if (routerNav) {
-    if (isOwner || state.currentUser?.role === 'admin') routerNav.classList.remove('hidden');
-    else routerNav.classList.add('hidden');
-  }
-  if (state.currentPage === 'routerMonitor') openRouterMonitor();
 
   // 1. 用户管理入口仅对 Owner 可见
   const navUsers = document.getElementById('navUsers');
@@ -277,7 +269,6 @@ export async function handleLogout() {
       secUsers.classList.add('hidden');
     }
   }
-  clearRouterMonitorView();
   showLoginOverlay();
   showToast('已安全登出');
   addLog('info', '用户已退出登录');

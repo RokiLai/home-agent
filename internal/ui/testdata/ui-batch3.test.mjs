@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { readStyleCSS } from './helpers/assets.mjs';
 import { makeClassList, makeEl } from './helpers/dom-mock.mjs';
 
-test('single files.js module specifier in app.js and style.css defines router-monitor/device variables', async () => {
+test('single files.js module specifier in app.js and style.css defines device variables', async () => {
   const appSource = await readFile(new URL('../static/js/app.js', import.meta.url), 'utf8');
   const settingsSource = await readFile(new URL('../static/js/settings.js', import.meta.url), 'utf8');
   assert.match(appSource, /from '\.\/files\.js';/);
@@ -97,7 +97,7 @@ test('window.copyToClipboard is exposed and parseRoute survives malformed percen
 test('Viewer RBAC retains #savePasswordBtn while hiding/disabling onboarding/settings write controls', async () => {
   const ids = [
     'btnUpgradeAll', 'btnSyncAll', 'btnRefreshClaimToken', 'settingsSaveBtn', 'settingsClearBtn',
-    'savePasswordBtn', 'settingsTabUsers', 'settingsSecUsers', 'adminRoleBadge', 'navRouterMonitor'
+    'savePasswordBtn', 'settingsTabUsers', 'settingsSecUsers', 'adminRoleBadge'
   ];
   const map = new Map(ids.map(id => [id, makeEl({ id })]));
   map.get('settingsSecUsers').classList.add('active');

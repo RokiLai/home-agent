@@ -11,10 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
-	"time"
 
 	"homeagent/internal/daemon"
-	"homeagent/internal/routermonitor"
 )
 
 // runDaemon 启动 Agent 守护进程，监听操作系统信号并维持与服务端的 SSE 长连接和 IPv6 地址变动监听。
@@ -123,92 +121,10 @@ func runDaemonWithContext(ctx context.Context, args []string, logger *slog.Logge
 			startIPv6Reporter(ctx, serverURLs, d.GetActiveServerURL, *token, devID, *networkID, *iface, revStore, logger)
 		}
 	}
-	collector, monitorErr := routermonitor.NewCollector(
-		os.Getenv("HOMEAGENT_ROUTER_MONITOR_MODE"), os.Getenv("HOMEAGENT_ROUTER_MONITOR_SSH_HOST"),
-		os.Getenv("HOMEAGENT_ROUTER_MONITOR_ID"), devID,
-	)
-	if monitorErr != nil {
-		logger.Warn("router_monitor_configuration_invalid", "error", monitorErr)
-	} else if collector.RouterID != "" {
-		go func() {
-			ticker := time.NewTicker(time.Minute)
-			defer ticker.Stop()
-			var currentGen string
-			var currentCursor int64
-
-			for ctx.Err() == nil {
-				server := d.GetActiveServerURL()
-				if server == "" && len(serverURLs) > 0 {
-					server = serverURLs[0]
-				}
-
-				// 1. 采集并上报状态快照
-				report := collector.Collect(ctx)
-				if err := routermonitor.Publish(ctx, server, devID, collector.RouterID, *token, report); err != nil {
-					logger.Warn("router_monitor_upload_failed", "error", err)
-				}
-
-				// 2. 采集并上报恢复事件批次（串行采集会话）
-				currentGen, currentCursor = syncRouterMonitorEvents(
-					ctx,
-					collector.CollectEvents,
-					func(pubCtx context.Context, batch routermonitor.EventBatch) (int64, error) {
-						return routermonitor.PublishEvents(pubCtx, server, devID, collector.RouterID, *token, batch)
-					},
-					currentGen,
-					currentCursor,
-					logger,
-				)
-
-				select {
-				case <-ctx.Done():
-					return
-				case <-ticker.C:
-				}
-			}
-		}()
-	}
 
 	startDeviceFactsReporter(ctx, serverURLs, d.GetActiveServerURL, *token, devID, finalSSHUser, finalSSHPort, logger)
 
 	return d.Run(ctx)
-}
-
-func syncRouterMonitorEvents(
-	ctx context.Context,
-	collect func(context.Context, string, int64, int) (routermonitor.EventBatch, error),
-	publish func(context.Context, routermonitor.EventBatch) (int64, error),
-	currentGen string,
-	currentCursor int64,
-	logger *slog.Logger,
-) (string, int64) {
-	batch, err := collect(ctx, currentGen, currentCursor, 64)
-	if err != nil {
-		if logger != nil {
-			logger.Warn("router_events_collect_failed", "generation", currentGen, "cursor", currentCursor, "error", err)
-		}
-		return currentGen, currentCursor
-	}
-	if len(batch.Events) == 0 {
-		if currentGen != "" && batch.Generation != "" && batch.Generation != currentGen {
-			return batch.Generation, 0
-		}
-		return currentGen, currentCursor
-	}
-	ack, pubErr := publish(ctx, batch)
-	if pubErr == nil {
-		return batch.Generation, ack
-	}
-	if errors.Is(pubErr, routermonitor.ErrGapDetected) {
-		if logger != nil {
-			logger.Warn("router_events_gap_detected_resetting_cursor", "generation", currentGen, "cursor", currentCursor, "error", pubErr)
-		}
-		return "", 0
-	}
-	if logger != nil {
-		logger.Warn("router_events_upload_failed", "error", pubErr)
-	}
-	return currentGen, currentCursor
 }
 
 func envOrDefault(key, fallback string) string {
