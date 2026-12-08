@@ -26,6 +26,10 @@ docker run --rm -v "$source:/source:ro" -e "VERSION=v$version" -e "NEXT_VERSION=
   make -C /source OUT=/tmp/agent-ipk ARCH=mipsle VERSION="$VERSION"
   make -C /source OUT=/tmp/next-ipk ARCH=mipsle VERSION="$NEXT_VERSION"
   python3 /source/tests/integration.py /tmp/agent-ipk --upgrade /tmp/next-ipk --https --openwrt-package
+  printf "DISTRIB_ARCH=\047aarch64_cortex-a53\047\n" > /etc/openwrt_release
+  make -C /source OUT=/tmp/agent-arm64-ipk ARCH=arm64 VERSION="$VERSION"
+  make -C /source OUT=/tmp/next-arm64-ipk ARCH=arm64 VERSION="$NEXT_VERSION"
+  python3 /source/tests/integration.py /tmp/agent-arm64-ipk --upgrade /tmp/next-arm64-ipk --https --openwrt-package
 '
 
 fetch() {
@@ -43,26 +47,47 @@ fetch source.tar.gz https://codeload.github.com/openwrt/openwrt/tar.gz/refs/tags
 fetch packages.tar.gz https://codeload.github.com/openwrt/packages/tar.gz/953b6d47b4e9f0ad3c39547c6d3f9a828f10e206 \
   dd3a77550e377f3ad3e74c57580577632090def6f359ad9e5d54d884b9948e89
 
+fetch immortal-base.tar.gz https://codeload.github.com/immortalwrt/immortalwrt/tar.gz/refs/tags/v24.10.7 \
+  3c6a8eb0c60a85bf0b59f1744bf1a19aa5d362718c186821072a86dd0624ed0a
+fetch immortal-packages.tar.gz https://codeload.github.com/immortalwrt/packages/tar.gz/171d5f9203379f77693807d7283515a873f95df9 \
+  f8fcd3579c14e461f3b4cb564bbbcb3ed6b33b4f187ed958673e8e2226de3c6a
+sdk=immortalwrt-sdk-24.10.7-mediatek-filogic_gcc-13.3.0_musl.Linux-x86_64.tar.zst
+fetch "$sdk" "https://mirror.nju.edu.cn/immortalwrt/releases/24.10.7/targets/mediatek/filogic/$sdk" \
+  d0d5552a3f91be9e3bd44e770c17d90aee7b6dc98e5884ac04773ec691e1d332
+
 build() {
-  local image=$1 arch=$2
+  local image=$1 arch=$2 base=${3:-source.tar.gz} packages=${4:-packages.tar.gz} sdk_archive=${5:-}
   mkdir "$stage/$arch"
   chmod 777 "$stage/$arch"
   docker run --rm --platform linux/amd64 \
     -v "$recipe:/recipe:ro" -v "$source:/source:ro" \
-    -v "$stage/source.tar.gz:/sources/base.tar.gz:ro" \
-    -v "$stage/packages.tar.gz:/sources/packages.tar.gz:ro" \
+    -v "$stage:/sources:ro" \
+    -e "BASE_ARCHIVE=$base" -e "PACKAGES_ARCHIVE=$packages" -e "SDK_ARCHIVE=$sdk_archive" \
     -v "$stage/$arch:/out" \
     -e "PACKAGE_ARCH=$arch" -e "PACKAGE_VERSION=$version-r$package_release" \
     "$image" bash -euc '
       cd /builder
+      if [[ -n "$SDK_ARCHIVE" ]]; then
+        mkdir /tmp/immortal-sdk
+        /builder/staging_dir/host/bin/zstd -dc "/sources/$SDK_ARCHIVE" |
+          tar -xf - -C /tmp/immortal-sdk --strip-components=1
+        cd /tmp/immortal-sdk
+      fi
       mkdir -p /tmp/base /tmp/packages package/homeagent-agent-openwrt package/homeagent-deps
-      tar -xzf /sources/base.tar.gz -C /tmp/base --strip-components=1
-      tar -xzf /sources/packages.tar.gz -C /tmp/packages --strip-components=1
+      tar -xzf "/sources/$BASE_ARCHIVE" -C /tmp/base --strip-components=1
+      tar -xzf "/sources/$PACKAGES_ARCHIVE" -C /tmp/packages --strip-components=1
       cp -R /recipe/. package/homeagent-agent-openwrt/
       cp -R /tmp/base/package/libs/{libjson-c,mbedtls,zlib,libubox} package/homeagent-deps/
       cp -R /tmp/base/package/utils/lua /tmp/base/package/network/services/dropbear \
         /tmp/base/package/system/{ca-certificates,ubus} package/homeagent-deps/
       cp -R /tmp/packages/net/curl /tmp/packages/libs/nghttp2 /tmp/packages/utils/zstd package/homeagent-deps/
+      if [[ -n "$SDK_ARCHIVE" ]]; then
+        cp -R /tmp/base/package/libs/openssl package/homeagent-deps/
+        # Build only this package and its dependencies. The SDK enables all
+        # modules by default, including an OpenSSL engine that packages the kernel.
+        printf "# CONFIG_ALL is not set\n# CONFIG_ALL_NONSHARED is not set\n# CONFIG_ALL_KMODS is not set\n# CONFIG_PACKAGE_libopenssl-afalg is not set\n" >> .config
+        printf "\nCONFIG_TARGET_mediatek=y\nCONFIG_TARGET_mediatek_filogic=y\n" >> .config
+      fi
       # Keep the target and subtarget supplied by the SDK.
       printf "\nCONFIG_PACKAGE_homeagent-agent-openwrt=m\n" >> .config
       make defconfig > /out/config.log 2>&1 || { tail -100 /out/config.log; exit 1; }
@@ -84,7 +109,10 @@ build ghcr.io/openwrt/sdk:ath79-generic-24.10.5@sha256:c35f843d26d4408a068a3aaa5
 big_endian=$!
 build ghcr.io/openwrt/sdk:ramips-mt7621-24.10.5@sha256:efe8def92808098479899e0ccdbc769e457881bb5e94c722b1979b34e56c5ab0 mipsel_24kc &
 little_endian=$!
+build ghcr.io/openwrt/sdk:ath79-generic-24.10.5@sha256:c35f843d26d4408a068a3aaa5d1e6ce7931aaf93ca113ac74f1b79d7baf15cba aarch64_cortex-a53 immortal-base.tar.gz immortal-packages.tar.gz "$sdk" &
+arm64=$!
 status=0
 wait "$big_endian" || status=1
 wait "$little_endian" || status=1
+wait "$arm64" || status=1
 exit "$status"

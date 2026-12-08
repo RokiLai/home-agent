@@ -16,15 +16,21 @@ import (
 	"homeagent/internal/device"
 	"homeagent/internal/githubrelease"
 	"homeagent/internal/registry"
+	"homeagent/internal/version"
+	"homeagent/internal/versionstatus"
 )
 
-func openWrtUpgradeFixture(t *testing.T) *githubrelease.Client {
+func openWrtUpgradeFixture(t *testing.T, additionalAssets ...string) *githubrelease.Client {
 	t.Helper()
 	var upstream *httptest.Server
 	upstream = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/releases") {
 			release := githubrelease.Release{ID: 7, TagName: "agent-openwrt-v0.6.35"}
-			for i, name := range githubrelease.RequiredAssetNames(githubrelease.ComponentAgentOpenWrt) {
+			if len(additionalAssets) > 0 {
+				release.TagName = "agent-openwrt-v0.6.36"
+			}
+			names := append(githubrelease.RequiredAssetNames(githubrelease.ComponentAgentOpenWrt), additionalAssets...)
+			for i, name := range names {
 				release.Assets = append(release.Assets, githubrelease.Asset{
 					ID: int64(i + 1), Name: name, Size: 100, BrowserDownloadURL: upstream.URL + "/" + name,
 				})
@@ -72,6 +78,17 @@ func TestOpenWrtUpgradeSelectsPackageAndProtectsSignedDevices(t *testing.T) {
 }
 
 func TestOpenWrtBridgePersistsPackageCommandForReconnect(t *testing.T) {
+	t.Run("MIPSLE", func(t *testing.T) {
+		testOpenWrtBridge(t, "mipsle", "mipsel_24kc", openWrtUpgradeFixture(t))
+	})
+	t.Run("ImmortalWrt ARM64", func(t *testing.T) {
+		testOpenWrtBridge(t, "arm64", "aarch64_cortex-a53", openWrtUpgradeFixture(t,
+			"homeagent-agent-openwrt-aarch64_cortex-a53.ipk", "homeagent-agent-openwrt-aarch64_cortex-a53.ipk.sha256"))
+	})
+}
+
+func testOpenWrtBridge(t *testing.T, arch, packageArch string, releases *githubrelease.Client) {
+	t.Helper()
 	dir := t.TempDir()
 	reg, err := registry.Open(filepath.Join(dir, "devices.json"))
 	if err != nil {
@@ -81,11 +98,11 @@ func TestOpenWrtBridgePersistsPackageCommandForReconnect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &Server{Registry: reg, Broker: broker.New(), Commands: command.NewService(repo, nil), GitHubReleaseClient: openWrtUpgradeFixture(t)}
-	d := device.Device{ID: "router", Hostname: "router", OS: "linux", Arch: "mipsle",
-		AgentVersion: "v0.6.34", ControlProtocols: []int{1, 2}, SSHUser: "root", SSHPort: 22,
+	s := &Server{Registry: reg, Broker: broker.New(), Commands: command.NewService(repo, nil), GitHubReleaseClient: releases}
+	d := device.Device{ID: "router", Hostname: "router", OS: "linux", Arch: arch,
+		AgentVersion: version.GetAgent(), ControlProtocols: []int{1, 2}, SSHUser: "root", SSHPort: 22,
 		PublicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleValidKey",
-		OpenWrt:   device.OpenWrtAgent{Kind: "go", PackageArch: "mipsel_24kc"}}
+		OpenWrt:   device.OpenWrtAgent{Kind: "go", PackageArch: packageArch}}
 	d, err = reg.Save(d)
 	if err != nil {
 		t.Fatal(err)
@@ -117,7 +134,7 @@ func TestOpenWrtBridgePersistsPackageCommandForReconnect(t *testing.T) {
 	s.continueOpenWrtBridge(r, d)
 	s.continueOpenWrtBridge(r, d)
 	queued, err := s.Commands.QueuedForDevice(d.ID, 10)
-	if err != nil || len(queued) != 1 || !strings.Contains(string(queued[0].Request), "mipsel_24kc") {
+	if err != nil || len(queued) != 1 || !strings.Contains(string(queued[0].Request), packageArch) {
 		t.Fatalf("queued commands = %+v, %v", queued, err)
 	}
 	events, unsubscribe := s.Broker.Subscribe(d.ID)
@@ -127,10 +144,71 @@ func TestOpenWrtBridgePersistsPackageCommandForReconnect(t *testing.T) {
 	case ev := <-events:
 		var received UpgradePayload
 		if err := json.Unmarshal([]byte(ev.Data), &received); err != nil ||
-			ev.Type != "upgrade" || received.OpenWrtPackageArch != "mipsel_24kc" {
+			ev.Type != "upgrade" || received.OpenWrtPackageArch != packageArch {
 			t.Fatalf("replayed package command = %+v, %v", ev, err)
 		}
 	case <-time.After(time.Second):
 		t.Fatal("missing package command after reconnect")
+	}
+}
+
+func TestOpenWrtARM64RequiresMatchingAssetAndCurrentBridge(t *testing.T) {
+	const asset = "homeagent-agent-openwrt-aarch64_cortex-a53.ipk"
+	d := device.Device{ID: "router", OS: "linux", Arch: "arm64", AgentVersion: "v0.6.34"}
+	r := httptest.NewRequest(http.MethodPost, "/", nil)
+	for _, assets := range [][]string{nil, {asset}} {
+		s := &Server{GitHubReleaseClient: openWrtUpgradeFixture(t, assets...)}
+		oldBridge, err := s.ResolveUpgradePayload(d, UpgradeRequest{
+			TargetVersion: "v0.6.34", SnapshotID: "fixture",
+		}, r)
+		if err != nil || oldBridge.OpenWrtBridge {
+			t.Fatalf("old generic Agent selected as an ARM64 bridge: %+v, %v", oldBridge, err)
+		}
+		qualified := d
+		qualified.OpenWrt = device.OpenWrtAgent{Kind: "go", PackageArch: "aarch64_cortex-a53"}
+		if _, err := s.ResolveUpgradePayload(qualified, UpgradeRequest{}, r); err == nil {
+			t.Fatal("ARM64 release without complete package and checksum was accepted")
+		}
+	}
+	s := &Server{GitHubReleaseClient: openWrtUpgradeFixture(t, asset, asset+".sha256")}
+	d.OpenWrt = device.OpenWrtAgent{Kind: "c", PackageArch: "aarch64_cortex-a53"}
+	payload, err := s.ResolveUpgradePayload(d, UpgradeRequest{}, r)
+	if err != nil || payload.ReleaseTag != "agent-openwrt-v0.6.36" || !strings.HasSuffix(payload.URL, "/"+asset) {
+		t.Fatalf("ARM64 package upgrade = %+v, %v", payload, err)
+	}
+}
+
+func TestOpenWrtDeviceSummaryUsesPackageForEachArchitecture(t *testing.T) {
+	const armPackage = "homeagent-agent-openwrt-aarch64_cortex-a53.ipk"
+	reg, err := registry.Open(filepath.Join(t.TempDir(), "devices.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := broker.New()
+	for arch, packageArch := range map[string]string{"arm64": "aarch64_cortex-a53", "mipsle": "mipsel_24kc"} {
+		d := device.Device{ID: arch, Hostname: arch, OS: "linux", Arch: arch, AgentVersion: "v0.6.35",
+			SSHUser: "root", SSHPort: 22, PublicKey: "ssh-ed25519 AAAA",
+			OpenWrt: device.OpenWrtAgent{Kind: "go", PackageArch: packageArch}}
+		if _, err := reg.Save(d); err != nil {
+			t.Fatal(err)
+		}
+		_, unsubscribe := b.Subscribe(d.ID)
+		t.Cleanup(unsubscribe)
+	}
+	for _, tc := range []struct {
+		name        string
+		assets      []string
+		unavailable int
+	}{
+		{name: "missing checksum", assets: []string{armPackage}, unavailable: 1},
+		{name: "complete", assets: []string{armPackage, armPackage + ".sha256"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &Server{Registry: reg, Broker: b, GitHubReleaseClient: openWrtUpgradeFixture(t, tc.assets...)}
+			got := s.agentDeviceSummary(versionstatus.Snapshot{})
+			if got["artifact_unavailable"] != tc.unavailable || got["update_available"] != 2-tc.unavailable {
+				t.Fatalf("unexpected device summary: %+v", got)
+			}
+		})
 	}
 }

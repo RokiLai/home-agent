@@ -6,7 +6,8 @@
     "builder": "scripts/release-c-agent/build-openwrt.sh",
     "assets": [
       "homeagent-agent-openwrt-mips_24kc.ipk",
-      "homeagent-agent-openwrt-mipsel_24kc.ipk"
+      "homeagent-agent-openwrt-mipsel_24kc.ipk",
+      "homeagent-agent-openwrt-aarch64_cortex-a53.ipk"
     ]
   }
 }

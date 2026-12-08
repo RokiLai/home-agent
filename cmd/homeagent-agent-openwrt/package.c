@@ -7,7 +7,8 @@
 const char *openwrt_package_arch(void)
 {
     const char *expected = !strcmp(HA_ARCH, "mips") ? "mips_24kc" :
-                           !strcmp(HA_ARCH, "mipsle") ? "mipsel_24kc" : NULL;
+                           !strcmp(HA_ARCH, "mipsle") ? "mipsel_24kc" :
+                           !strcmp(HA_ARCH, "arm64") ? "aarch64_cortex-a53" : NULL;
     Buffer contents = {0};
     bool matches = false;
     if (expected && read_file("/etc/openwrt_release", &contents) == 0 && contents.data) {

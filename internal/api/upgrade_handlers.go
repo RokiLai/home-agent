@@ -18,6 +18,7 @@ import (
 	"homeagent/internal/command"
 	"homeagent/internal/device"
 	"homeagent/internal/githubrelease"
+	"homeagent/internal/openwrtagent"
 	"homeagent/internal/upgradeplan"
 	"homeagent/internal/version"
 	"homeagent/internal/versionstatus"
@@ -182,11 +183,12 @@ func (s *Server) ResolveUpgradePayload(d device.Device, req UpgradeRequest, r *h
 		return UpgradePayload{}, fmt.Errorf("could not determine download URL for device %s (%s/%s)", d.ID, d.OS, d.Arch)
 	}
 
+	bridgeVersion := openwrtagent.BridgeVersion(d.OS, d.Arch)
 	return UpgradePayload{
-		OpenWrtBridge: d.OS == "linux" && (d.Arch == "mips" || d.Arch == "mipsle") &&
+		OpenWrtBridge: bridgeVersion != "" &&
 			d.UpgradeSecurityMode != "v2_locked" && req.URL == "" && req.SHA256 == "" &&
 			(req.TargetVersion == "" && req.Version == "" || req.SnapshotID != "") &&
-			githubrelease.CompareVersions(targetVer, "v0.6.34") >= 0,
+			githubrelease.CompareVersions(targetVer, bridgeVersion) >= 0,
 		TargetVersion: targetVer,
 		Version:       targetVer,
 		ReleaseID:     frozen.ReleaseID,

@@ -15,7 +15,23 @@ const ReleaseFile = "/etc/openwrt_release"
 // Matches verifies the ABI exposed by the OpenWrt package feed and executable.
 func Matches(packageArch, osName, arch string) bool {
 	return osName == "linux" && (packageArch == "mips_24kc" && arch == "mips" ||
-		packageArch == "mipsel_24kc" && arch == "mipsle")
+		packageArch == "mipsel_24kc" && arch == "mipsle" ||
+		packageArch == "aarch64_cortex-a53" && arch == "arm64")
+}
+
+// BridgeVersion is the first Go Agent that reports the architecture's package ABI.
+func BridgeVersion(osName, arch string) string {
+	if osName != "linux" {
+		return ""
+	}
+	switch arch {
+	case "mips", "mipsle":
+		return "v0.6.34"
+	case "arm64":
+		return "v0.6.35"
+	default:
+		return ""
+	}
 }
 
 func LocalGoTarget() *device.OpenWrtAgent {
