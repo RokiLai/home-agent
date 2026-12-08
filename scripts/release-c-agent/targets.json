@@ -1,0 +1,12 @@
+{
+  "openwrt": {
+    "runner": "ubuntu-latest",
+    "version_file": "packaging/openwrt/homeagent-agent/Makefile",
+    "version_pattern": "^PKG_VERSION:=([0-9]+\\.[0-9]+\\.[0-9]+)$",
+    "builder": "scripts/release-c-agent/build-openwrt.sh",
+    "assets": [
+      "homeagent-agent-openwrt-mips_24kc.ipk",
+      "homeagent-agent-openwrt-mipsel_24kc.ipk"
+    ]
+  }
+}

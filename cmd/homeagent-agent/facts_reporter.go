@@ -13,9 +13,11 @@ import (
 	"time"
 
 	"homeagent/internal/device"
+	"homeagent/internal/openwrtagent"
 )
 
 type deviceFactsPayload struct {
+	OpenWrt                 *device.OpenWrtAgent           `json:"openwrt,omitempty"`
 	Hostname                string                         `json:"hostname"`
 	MAC                     string                         `json:"mac,omitempty"`
 	AgentVersion            string                         `json:"agent_version,omitempty"`
@@ -45,6 +47,7 @@ func collectDeviceFacts(sshUser string, port int) (deviceFactsPayload, error) {
 		OS: d.OS, Arch: d.Arch, SSHUser: d.SSHUser, SSHPort: d.SSHPort,
 		Addresses:        d.Addresses,
 		ControlProtocols: []int{1, 2},
+		OpenWrt:          openwrtagent.LocalGoTarget(),
 		Runtime:          getSystemRuntimeFacts(),
 		HardwareIdentity: collectHardwareIdentity(),
 	}, nil
@@ -96,7 +99,8 @@ func sendDeviceFactsWithStatus(ctx context.Context, client *http.Client, serverU
 		if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed {
 			// 降级重试：若旧 Server 拒绝 control_protocols 或 runtime 扩展字段
 			legacyFacts := facts
-			modified := false
+			modified := facts.OpenWrt != nil
+			legacyFacts.OpenWrt = nil
 			if len(facts.ControlProtocols) > 0 {
 				legacyFacts.ControlProtocols = nil
 				modified = true
@@ -170,6 +174,7 @@ func startDeviceFactsReporter(ctx context.Context, serverURLs []string, getActiv
 				facts.Runtime = nil
 				facts.ControlProtocols = nil
 				facts.HardwareIdentity = nil
+				facts.OpenWrt = nil
 			}
 			current, _ := json.Marshal(facts)
 			if !force && bytes.Equal(current, lastSuccessful) {

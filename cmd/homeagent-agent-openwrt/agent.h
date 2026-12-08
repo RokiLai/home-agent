@@ -29,6 +29,8 @@ typedef struct {
     int port;
     bool report_prefixes;
     bool restart;
+    int startup_argc;
+    char **startup_argv;
     char state[HA_PATH];
     time_t next_report;
 } Agent;
@@ -52,6 +54,9 @@ int endpoint(const Agent *agent, const char *operation, char out[HA_PATH]);
 
 json_object *facts(const Agent *agent);
 void report(Agent *agent);
+int probe_facts(const Agent *agent);
+const char *openwrt_package_arch(void);
+int unpack_openwrt_package(char *path, const char *arch, const char *version);
 int stream_events(Agent *agent);
 int handle_event(Agent *agent, const char *event, const char *id, const char *data);
 int install_keys(const Agent *agent, json_object *keys);

@@ -18,30 +18,32 @@ test('upgrade-all reports dispatch outcomes and waits for command plus facts con
   const { state } = await import('../static/js/state.js');
   const response = {
     target_version: 'v0.6.1',
-    dispatched_count: 2,
+    dispatched_count: 3,
     skipped_count: 1,
     failed_count: 1,
     device_results: [
       { device_id: 'converged', status: 'dispatched', command_id: 'cmd-ok' },
       { device_id: 'failed', status: 'dispatched', command_id: 'cmd-fail' },
+      { device_id: 'openwrt', status: 'dispatched', command_id: 'cmd-openwrt', target_version: 'v0.6.35' },
       { device_id: 'offline', status: 'skipped', reason: 'device_offline' },
       { device_id: 'missing', status: 'failed', reason: 'artifact_unavailable' }
     ]
   };
 
   assert.deepEqual(summarizeUpgradeAllResponse(response), {
-    dispatched: 2, skipped: 1, failed: 1, results: response.device_results
+    dispatched: 3, skipped: 1, failed: 1, results: response.device_results
   });
 
-  state.upgradingDevices = new Set(['converged', 'failed']);
+  state.upgradingDevices = new Set(['converged', 'failed', 'openwrt']);
   const outcomes = await monitorUpgradeResults(response.device_results, response.target_version, {
     refreshDevices: async () => {
       state.devices = [
         { id: 'converged', hostname: 'ok', agent_version: 'v0.6.1', os: 'darwin', arch: 'arm64', addresses: [], connected: true },
-        { id: 'failed', hostname: 'bad', agent_version: 'v0.5.4', os: 'windows', arch: 'amd64', addresses: [], connected: true }
+        { id: 'failed', hostname: 'bad', agent_version: 'v0.5.4', os: 'windows', arch: 'amd64', addresses: [], connected: true },
+        { id: 'openwrt', hostname: 'router', agent_version: 'v0.6.35', os: 'linux', arch: 'mipsle', addresses: [], connected: true }
       ];
     },
-    fetchJSON: async url => url.endsWith('cmd-ok')
+    fetchJSON: async url => (url.endsWith('cmd-ok') || url.endsWith('cmd-openwrt'))
       ? { status: 'succeeded' }
       : { status: 'timed_out', error_message: 'command deadline exceeded' },
     sleep: async () => {},
@@ -50,7 +52,8 @@ test('upgrade-all reports dispatch outcomes and waits for command plus facts con
 
   assert.deepEqual(outcomes, [
     { device_id: 'converged', status: 'converged' },
-    { device_id: 'failed', status: 'timed_out', error: 'command deadline exceeded' }
+    { device_id: 'failed', status: 'timed_out', error: 'command deadline exceeded' },
+    { device_id: 'openwrt', status: 'converged' }
   ]);
   assert.equal(state.upgradingDevices.size, 0);
 });

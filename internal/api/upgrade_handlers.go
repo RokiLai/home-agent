@@ -35,18 +35,23 @@ type UpgradeRequest struct {
 
 // UpgradePayload 表示通过 SSE 下发给 Agent 的 upgrade 事件载荷。
 type UpgradePayload struct {
-	Version       string `json:"version,omitempty"`
-	TargetVersion string `json:"target_version,omitempty"`
-	ReleaseID     int64  `json:"release_id,omitempty"`
-	ReleaseTag    string `json:"release_tag,omitempty"`
-	AssetID       int64  `json:"asset_id,omitempty"`
-	URL           string `json:"url"`
-	SHA256        string `json:"sha256,omitempty"`
-	Force         bool   `json:"force,omitempty"`
+	OpenWrtBridge      bool   `json:"openwrt_bridge,omitempty"`
+	OpenWrtPackageArch string `json:"openwrt_package_arch,omitempty"`
+	Version            string `json:"version,omitempty"`
+	TargetVersion      string `json:"target_version,omitempty"`
+	ReleaseID          int64  `json:"release_id,omitempty"`
+	ReleaseTag         string `json:"release_tag,omitempty"`
+	AssetID            int64  `json:"asset_id,omitempty"`
+	URL                string `json:"url"`
+	SHA256             string `json:"sha256,omitempty"`
+	Force              bool   `json:"force,omitempty"`
 }
 
 // ResolveUpgradePayload 根据目标设备的操作系统和 CPU 架构解析并填充可执行文件下载 URL、目标版本号与 SHA256 校验和。
 func (s *Server) ResolveUpgradePayload(d device.Device, req UpgradeRequest, r *http.Request) (UpgradePayload, error) {
+	if d.OpenWrt.PackageArch != "" {
+		return s.resolveOpenWrtUpgrade(d, req, r)
+	}
 	var frozen versionstatus.Snapshot
 	if req.SnapshotID != "" && s.VersionStatus != nil {
 		frozen = s.VersionStatus.Snapshot(githubrelease.ComponentAgent)
@@ -178,6 +183,10 @@ func (s *Server) ResolveUpgradePayload(d device.Device, req UpgradeRequest, r *h
 	}
 
 	return UpgradePayload{
+		OpenWrtBridge: d.OS == "linux" && (d.Arch == "mips" || d.Arch == "mipsle") &&
+			d.UpgradeSecurityMode != "v2_locked" && req.URL == "" && req.SHA256 == "" &&
+			(req.TargetVersion == "" && req.Version == "" || req.SnapshotID != "") &&
+			githubrelease.CompareVersions(targetVer, "v0.6.34") >= 0,
 		TargetVersion: targetVer,
 		Version:       targetVer,
 		ReleaseID:     frozen.ReleaseID,

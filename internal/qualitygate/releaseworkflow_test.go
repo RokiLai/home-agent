@@ -248,3 +248,32 @@ func TestReleaseWorkflowSSHPortEnvironmentAndRecovery(t *testing.T) {
 		}
 	}
 }
+
+func TestReleaseWorkflowUsesIndependentCAgentMatrix(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "release.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for job, fragments := range map[string][]string{
+		"prepare-c-agent:": {
+			"github.event.pull_request.merged == true", "github.event.pull_request.head.ref == 'dev'",
+			"fetch-depth: 0", "release.py plan", "steps.plan.outputs.matrix", "github.ref == 'refs/heads/main'",
+		},
+		"build-c-agent:": {
+			"needs: prepare-c-agent", `!= '{"include":[]}'`, "fromJSON(needs.prepare-c-agent.outputs.matrix)",
+			"matrix.runner", "matrix.builder", "unittest discover", "release.py seal", "if-no-files-found: error",
+		},
+		"release-c-agent:": {
+			"needs: [prepare-c-agent, build-c-agent]", "needs.build-c-agent.result == 'success'",
+			"fromJSON(needs.prepare-c-agent.outputs.matrix)", "actions/download-artifact@v4",
+			"matrix.tag", "release.py verify", "cmp", "--draft", "--draft=false --latest=false",
+		},
+	} {
+		block := releaseWorkflowJobBlock(string(raw), job)
+		for _, fragment := range fragments {
+			if !strings.Contains(block, fragment) {
+				t.Errorf("job %s missing contract fragment %q", job, fragment)
+			}
+		}
+	}
+}

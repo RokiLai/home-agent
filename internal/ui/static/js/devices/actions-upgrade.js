@@ -54,21 +54,22 @@ export async function monitorUpgradeResults(results, targetVersion, options = {}
       }
 
       const device = state.devices.find(d => d.id === deviceID);
-      if ((commandStatus === 'succeeded' || !result.command_id) && device && device.agent_version === targetVersion) {
+      const expectedVersion = result.target_version || targetVersion;
+      if ((commandStatus === 'succeeded' || !result.command_id) && device && device.agent_version === expectedVersion) {
         state.upgradingDevices.delete(deviceID);
         pending.delete(deviceID);
         outcomes.push({ device_id: deviceID, status: 'converged' });
-        addLog('success', `设备 [${deviceID}] 已重启并收敛至 ${targetVersion}`);
+        addLog('success', `设备 [${deviceID}] 已重启并收敛至 ${expectedVersion}`);
       }
     }
     renderDevices();
     if (pending.size > 0) await sleep(2000);
   }
 
-  for (const deviceID of pending.keys()) {
+  for (const [deviceID, result] of pending) {
     state.upgradingDevices.delete(deviceID);
     outcomes.push({ device_id: deviceID, status: 'not_converged' });
-    addLog('warn', `设备 [${deviceID}] 升级未在规定时间内收敛至 ${targetVersion}`);
+    addLog('warn', `设备 [${deviceID}] 升级未在规定时间内收敛至 ${result.target_version || targetVersion}`);
   }
   renderDevices();
   return outcomes;
@@ -94,7 +95,7 @@ export async function handleUpgradeAll() {
       throw new Error(agent.error_message || 'Agent Release 暂不可用');
     }
     const deviceIDs = state.devices.map(device => device.id);
-    const summaryText = `目标 ${agent.latest_version}，设备 ${deviceIDs.length} 台，离线 ${agent.device_summary?.offline || 0} 台。`;
+    const summaryText = `通用 Agent 版本 ${agent.latest_version}，设备 ${deviceIDs.length} 台，离线 ${agent.device_summary?.offline || 0} 台。`;
     if (!confirm(`确认批量升级？${summaryText}`)) return;
     if (!confirm('再次确认：升级会重启在线 Agent，离线及不可升级设备将被跳过。')) return;
 

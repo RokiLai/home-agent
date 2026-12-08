@@ -315,3 +315,100 @@ jobs:
           test "$(find "$verify_dir" -maxdepth 1 -type f | wc -l)" -eq 18
           (cd "$verify_dir" && sha256sum -c ./*.sha256)
           gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false
+
+  prepare-c-agent:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event.pull_request.merged == true &&
+      github.event.pull_request.head.ref == 'dev')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
+          fetch-depth: 0
+      - name: Select C Agent versions to release
+        id: plan
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || inputs.base_sha }}
+        run: |
+          matrix=$(python3 scripts/release-c-agent/release.py plan "$BASE_SHA")
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
+  build-c-agent:
+    needs: prepare-c-agent
+    if: needs.prepare-c-agent.outputs.matrix != '{"include":[]}'
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prepare-c-agent.outputs.matrix) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test C Agent release tooling
+        shell: bash
+        run: python3 -m unittest discover -s scripts/release-c-agent -p 'test_*.py'
+      - name: Test and build platform assets
+        shell: bash
+        env:
+          BUILDER: ${{ matrix.builder }}
+          VERSION: ${{ matrix.version }}
+          C_AGENT_TARGET: ${{ toJSON(matrix) }}
+        run: |
+          bash "$BUILDER" "$VERSION" dist/c-agent
+          python3 scripts/release-c-agent/release.py seal dist/c-agent
+      - uses: actions/upload-artifact@v4
+        with:
+          name: c-agent-${{ matrix.platform }}-release-assets
+          path: dist/c-agent/
+          if-no-files-found: error
+
+  release-c-agent:
+    needs: [prepare-c-agent, build-c-agent]
+    if: needs.build-c-agent.result == 'success'
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prepare-c-agent.outputs.matrix) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: c-agent-${{ matrix.platform }}-release-assets
+          path: dist/c-agent
+      - name: Verify and publish platform GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
+          TAG: ${{ matrix.tag }}
+          PLATFORM: ${{ matrix.platform }}
+          VERSION: ${{ matrix.version }}
+          C_AGENT_TARGET: ${{ toJSON(matrix) }}
+        run: |
+          python3 scripts/release-c-agent/release.py verify dist/c-agent
+          gh release create "$TAG" dist/c-agent/* --repo "$GITHUB_REPOSITORY" \
+            --target "$MERGE_SHA" --title "Agent $PLATFORM v$VERSION" \
+            --generate-notes --draft
+          verify_dir=$(mktemp -d)
+          trap 'rm -rf "$verify_dir"' EXIT
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$verify_dir"
+          python3 scripts/release-c-agent/release.py verify "$verify_dir"
+          for checksum in dist/c-agent/*.sha256; do
+            cmp "$checksum" "$verify_dir/${checksum##*/}"
+          done
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest=false

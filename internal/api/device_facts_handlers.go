@@ -11,9 +11,11 @@ import (
 
 	"homeagent/internal/daemon/upgrade"
 	"homeagent/internal/device"
+	"homeagent/internal/openwrtagent"
 )
 
 type deviceFactsReq struct {
+	OpenWrt                 *device.OpenWrtAgent           `json:"openwrt,omitempty"`
 	Hostname                string                         `json:"hostname"`
 	MAC                     string                         `json:"mac,omitempty"`
 	AgentVersion            string                         `json:"agent_version,omitempty"`
@@ -56,6 +58,14 @@ func (s *Server) putDeviceFacts(w http.ResponseWriter, r *http.Request) {
 	d.AgentVersion = req.AgentVersion
 	d.OS = req.OS
 	d.Arch = req.Arch
+	if req.OpenWrt != nil {
+		if !openwrtagent.Matches(req.OpenWrt.PackageArch, req.OS, req.Arch) ||
+			(req.OpenWrt.Kind != "go" && req.OpenWrt.Kind != "c") {
+			http.Error(w, "invalid OpenWrt upgrade target", http.StatusBadRequest)
+			return
+		}
+		d.OpenWrt = *req.OpenWrt
+	}
 	if req.SSHUser != "" {
 		if strings.HasSuffix(req.SSHUser, "$") {
 			if s.Log != nil {
@@ -181,6 +191,9 @@ func (s *Server) putDeviceFacts(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if req.OpenWrt != nil && req.OpenWrt.Kind == "go" {
+		s.continueOpenWrtBridge(r, saved)
+	}
 	dto := s.toDeviceDTO(saved)
 	if conf != nil {
 		respMap := make(map[string]any)

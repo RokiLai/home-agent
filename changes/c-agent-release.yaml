@@ -1,0 +1,8 @@
+task: c-agent-release
+description: 为 C 客户端增加可按平台扩展的独立构建与发版流程
+allowed_paths:
+  - changes/c-agent-release.yaml
+  - .github/workflows/release.yml
+  - internal/qualitygate/releaseworkflow_test.go
+  - scripts/release-c-agent/**
+  - cmd/homeagent-agent-openwrt/使用说明.md

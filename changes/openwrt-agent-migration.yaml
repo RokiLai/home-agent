@@ -1,0 +1,25 @@
+task: openwrt-agent-migration
+description: 支持从控制台为 OpenWrt 识别并迁移 C Agent，随后沿 OpenWrt 渠道升级
+allowed_paths:
+  - changes/openwrt-agent-migration.yaml
+  - internal/openwrtagent/**
+  - internal/api/openwrt_upgrade.go
+  - internal/api/openwrt_upgrade_test.go
+  - internal/api/upgrade_batch_handlers.go
+  - internal/api/upgrade_handlers.go
+  - internal/api/device_facts_handlers.go
+  - internal/api/command_handlers.go
+  - internal/ui/static/js/devices/actions-upgrade.js
+  - internal/ui/testdata/upgrade-results.test.mjs
+  - internal/api/system_version_handlers.go
+  - internal/device/device.go
+  - internal/githubrelease/client.go
+  - internal/daemon/events.go
+  - internal/daemon/selfupgrade.go
+  - internal/daemon/selfupgrade_test.go
+  - cmd/homeagent-agent/facts_reporter.go
+  - cmd/homeagent-agent-openwrt/**
+  - packaging/openwrt/homeagent-agent/Makefile
+  - scripts/release-c-agent/build-openwrt.sh
+  - internal/version/version.go
+  - internal/version/version_test.go
