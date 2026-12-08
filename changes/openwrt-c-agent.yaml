@@ -1,0 +1,6 @@
+task: openwrt-c-agent
+description: 在独立模块实现并验证 OpenWrt C 客户端
+allowed_paths:
+  - changes/openwrt-c-agent.yaml
+  - cmd/homeagent-agent-openwrt/**
+  - packaging/openwrt/homeagent-agent/**
