@@ -13,6 +13,8 @@ mkdir -p "$out"
 out=$(cd "$out" && pwd)
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
+# The SDK runs as buildbot, a different user from the Linux runner.
+chmod 711 "$stage"
 
 # Exercise the wire protocol and upgrade path on the runner before cross-compiling.
 next_version="v${version%.*}.$(( ${version##*.} + 1 ))"
@@ -40,6 +42,7 @@ fetch() {
     curl -fLsS --retry 3 --max-time 180 "$url" -o "$stage/$file"
   fi
   (cd "$stage" && printf '%s  %s\n' "$digest" "$file" | shasum -a 256 -c)
+  chmod 644 "$stage/$file"
 }
 
 fetch source.tar.gz https://codeload.github.com/openwrt/openwrt/tar.gz/refs/tags/v24.10.5 \
