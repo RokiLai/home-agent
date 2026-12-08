@@ -140,6 +140,7 @@ func initSessionAndControlPlane(c config, r *registry.Registry, ms *mysqlstore.M
 	}
 	controlPlane := store.NewControlPlaneService(controlPlaneRepository)
 	domainBindingService := domainbinding.NewService(controlPlane, nil)
+	domainBindingService.RestrictNewBindingNames()
 	if recovered, recoverErr := domainBindingService.Recover(context.Background()); recoverErr != nil {
 		return nil, fmt.Errorf("recover domain binding reconcile queue: %w", recoverErr)
 	} else if len(recovered) > 0 {

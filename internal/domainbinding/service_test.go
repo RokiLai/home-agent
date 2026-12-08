@@ -292,3 +292,51 @@ func TestEnableDisabledBindingClearsDeletedProviderRecordID(t *testing.T) {
 		t.Fatalf("configured TTL must be preserved on re-enable after delete, got TTL=%d", enabled.TTL)
 	}
 }
+
+func TestNewBindingNameRestrictionPreservesExistingBindings(t *testing.T) {
+	ctx := context.Background()
+	service, _ := newTestService(t)
+	command := CreateCommand{SourceType: SourceServer, SourceID: LocalServerSourceID, FQDN: "legacy.rokilai.online"}
+	legacy, err := service.Create(ctx, command)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service.RestrictNewBindingNames()
+
+	for _, name := range []string{
+		"rokilai.online", "mac.rokilai.online", "app.rokilai.online",
+		"two.labels.mac.rokilai.online", "app.fake-mac.rokilai.online",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := service.Preflight(ctx, name); !errors.Is(err, ErrInvalidFQDN) {
+				t.Fatalf("preflight error = %v", err)
+			}
+			rejected := command
+			rejected.FQDN = name
+			if _, err := service.Create(ctx, rejected); !errors.Is(err, ErrInvalidFQDN) {
+				t.Fatalf("create error = %v", err)
+			}
+		})
+	}
+	result, err := service.Preflight(ctx, " App.Mac.Rokilai.Online. ")
+	if err != nil || !result.Available || result.FQDN != "app.mac.rokilai.online" {
+		t.Fatalf("preflight = %+v, %v", result, err)
+	}
+	items, err := service.List(ctx, SourceServer, LocalServerSourceID)
+	if err != nil || len(items) != 1 || items[0] != legacy {
+		t.Fatalf("bindings = %+v, %v", items, err)
+	}
+	if _, err := service.Delete(ctx, legacy.BindingID, legacy.Revision); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Create(ctx, command); !errors.Is(err, ErrInvalidFQDN) {
+		t.Fatalf("recreate error = %v", err)
+	}
+	command.FQDN = result.FQDN
+	command.RecordType = RecordTypeCNAME
+	command.TargetFQDN = "rokilai.online"
+	created, err := service.Create(ctx, command)
+	if err != nil || created.TargetFQDN != command.TargetFQDN {
+		t.Fatalf("create = %+v, %v", created, err)
+	}
+}

@@ -6,6 +6,8 @@ allowed_paths:
   - cmd/homeagent-ddns-router/main_test.go
   - cmd/homeagent-server/serve_subsystems.go
   - cmd/homeagent-server/domain_binding_e2e_test.go
+  - internal/domainbinding/service.go
+  - internal/domainbinding/service_test.go
   - internal/domainbinding/config.go
   - internal/domainbinding/config_test.go
   - internal/domainbinding/router/provider.go

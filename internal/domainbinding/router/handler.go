@@ -16,7 +16,12 @@ func NewHandler(token string, names []string, provider domainbinding.Provider) (
 		return nil, errors.New("router DNS handler requires a token, DNS provider and record allowlist")
 	}
 	allowed := make(map[string]bool, len(names))
+	allowNewNames := false
 	for _, name := range names {
+		if strings.EqualFold(strings.TrimSuffix(strings.TrimSpace(name), "."), domainbinding.NewBindingPattern) {
+			allowNewNames = true
+			continue
+		}
 		normalized, err := domainbinding.NormalizeFQDN(name, domainbinding.ManagedSuffix)
 		if err != nil || normalized == domainbinding.ManagedSuffix {
 			return nil, errors.New("router DNS allowlist must contain subdomains only")
@@ -30,7 +35,7 @@ func NewHandler(token string, names []string, provider domainbinding.Provider) (
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/observe", func(w http.ResponseWriter, r *http.Request) {
 		var req domainbinding.ObserveRequest
-		if !decodeRequest(w, r, &req) || !allowRecord(w, req.FQDN, allowed) {
+		if !decodeRequest(w, r, &req) || !allowRecord(w, req.FQDN, allowed, allowNewNames) {
 			return
 		}
 		record, err := provider.Observe(r.Context(), req)
@@ -38,7 +43,7 @@ func NewHandler(token string, names []string, provider domainbinding.Provider) (
 	})
 	mux.HandleFunc("POST /v1/apply", func(w http.ResponseWriter, r *http.Request) {
 		var req domainbinding.ApplyRequest
-		if !decodeRequest(w, r, &req) || !allowRecord(w, req.FQDN, allowed) {
+		if !decodeRequest(w, r, &req) || !allowRecord(w, req.FQDN, allowed, allowNewNames) {
 			return
 		}
 		select {
@@ -70,9 +75,9 @@ func decodeRequest(w http.ResponseWriter, r *http.Request, payload any) bool {
 	return true
 }
 
-func allowRecord(w http.ResponseWriter, name string, allowed map[string]bool) bool {
+func allowRecord(w http.ResponseWriter, name string, allowed map[string]bool, allowNewNames bool) bool {
 	normalized, err := domainbinding.NormalizeFQDN(name, domainbinding.ManagedSuffix)
-	if err != nil || !allowed[normalized] {
+	if err != nil || !(allowed[normalized] || (allowNewNames && domainbinding.IsNewBindingName(normalized))) {
 		http.Error(w, "record not allowed", http.StatusForbidden)
 		return false
 	}

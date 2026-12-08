@@ -175,3 +175,43 @@ func assertCategory(t *testing.T, err error, kind string, retry bool) {
 		t.Fatalf("error = %v, want %s (retryable = %v)", err, kind, retry)
 	}
 }
+
+func TestRouterAuthorizesNewNamespaceAndExactLegacyEntries(t *testing.T) {
+	provider := fakeProvider{
+		apply: func(domainbinding.ApplyRequest) (domainbinding.RecordObservation, error) {
+			return domainbinding.RecordObservation{}, nil
+		},
+	}
+	handler, err := NewHandler(testToken, []string{"*.Mac.Rokilai.Online.", "mbp.rokilai.online"}, provider)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name string
+		want int
+	}{
+		{"App.Mac.Rokilai.Online.", http.StatusOK},
+		{"mbp.rokilai.online", http.StatusOK},
+		{"mac.rokilai.online", http.StatusForbidden},
+		{"app.rokilai.online", http.StatusForbidden},
+		{"app.fake-mac.rokilai.online", http.StatusForbidden},
+		{"nested.app.mac.rokilai.online", http.StatusForbidden},
+		{"app.mac.rokilai.online.example", http.StatusForbidden},
+		{"*.mac.rokilai.online", http.StatusForbidden},
+	} {
+		for _, path := range []string{"/v1/observe", "/v1/apply"} {
+			t.Run(tt.name+path, func(t *testing.T) {
+				req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"FQDN":"`+tt.name+`"}`))
+				req.Header.Set("Authorization", "Bearer "+testToken)
+				resp := httptest.NewRecorder()
+				handler.ServeHTTP(resp, req)
+				if resp.Code != tt.want {
+					t.Fatalf("status = %d, want %d: %s", resp.Code, tt.want, resp.Body)
+				}
+			})
+		}
+	}
+	if _, err := NewHandler(testToken, []string{"*.rokilai.online"}, provider); err == nil {
+		t.Fatal("broader wildcard accepted in allowlist")
+	}
+}
