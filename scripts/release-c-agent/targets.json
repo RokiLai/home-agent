@@ -8,6 +8,20 @@
       "homeagent-agent-openwrt-mips_24kc.ipk",
       "homeagent-agent-openwrt-mipsel_24kc.ipk",
       "homeagent-agent-openwrt-aarch64_cortex-a53.ipk"
+    ],
+    "builds": [
+      {
+        "id": "mips_24kc",
+        "assets": ["homeagent-agent-openwrt-mips_24kc.ipk"]
+      },
+      {
+        "id": "mipsel_24kc",
+        "assets": ["homeagent-agent-openwrt-mipsel_24kc.ipk"]
+      },
+      {
+        "id": "aarch64_cortex-a53",
+        "assets": ["homeagent-agent-openwrt-aarch64_cortex-a53.ipk"]
+      }
     ]
   }
 }

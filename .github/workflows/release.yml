@@ -7,6 +7,16 @@ on:
         description: Commit before the failed component release
         required: true
         type: string
+      target:
+        description: Release targets to process on manual dispatch
+        required: false
+        default: all
+        type: choice
+        options:
+          - all
+          - server
+          - agent
+          - c-agent
   pull_request:
     branches: [main]
     types: [closed]
@@ -21,7 +31,9 @@ concurrency:
 jobs:
   prepare:
     if: >-
-      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      inputs.target != 'c-agent') ||
       (github.event.pull_request.merged == true &&
       github.event.pull_request.head.ref == 'dev')
     runs-on: ubuntu-latest
@@ -29,11 +41,11 @@ jobs:
     outputs:
       server_version: ${{ steps.version.outputs.server_version }}
       agent_version: ${{ steps.version.outputs.agent_version }}
-      server_changed: ${{ steps.version.outputs.server_changed }}
-      agent_changed: ${{ steps.version.outputs.agent_changed }}
+      server_changed: ${{ steps.preflight.outputs.server_changed || 'false' }}
+      agent_changed: ${{ steps.preflight.outputs.agent_changed || 'false' }}
     steps:
       - name: Check out merged commit
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
           fetch-depth: 0
@@ -43,10 +55,13 @@ jobs:
         shell: bash
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || inputs.base_sha }}
+          EVENT_NAME: ${{ github.event_name }}
+          TARGET: ${{ inputs.target || 'all' }}
         run: |
+          base_commit=$(git rev-parse --verify --end-of-options "${BASE_SHA}^{commit}")
           server_version=$(sed -nE 's/^const defaultServerVersion = "([^"]+)"/\1/p' internal/version/version.go)
           agent_version=$(sed -nE 's/^const defaultAgentVersion = "([^"]+)"/\1/p' internal/version/version.go)
-          base_version_source=$(git show "${BASE_SHA}:internal/version/version.go")
+          base_version_source=$(git show "${base_commit}:internal/version/version.go")
           base_server_version=$(printf '%s\n' "$base_version_source" | sed -nE 's/^const defaultServerVersion = "([^"]+)"/\1/p')
           base_agent_version=$(printf '%s\n' "$base_version_source" | sed -nE 's/^const defaultAgentVersion = "([^"]+)"/\1/p')
           if [[ -z "$server_version" || -z "$agent_version" || -z "$base_server_version" || -z "$base_agent_version" ]]; then
@@ -57,6 +72,10 @@ jobs:
           agent_changed=false
           if [[ "$server_version" != "$base_server_version" ]]; then server_changed=true; fi
           if [[ "$agent_version" != "$base_agent_version" ]]; then agent_changed=true; fi
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            if [[ "$TARGET" == "server" ]]; then agent_changed=false; fi
+            if [[ "$TARGET" == "agent" ]]; then server_changed=false; fi
+          fi
           echo "server_version=${server_version}" >> "$GITHUB_OUTPUT"
           echo "agent_version=${agent_version}" >> "$GITHUB_OUTPUT"
           echo "server_changed=${server_changed}" >> "$GITHUB_OUTPUT"
@@ -65,34 +84,48 @@ jobs:
           echo "Agent: ${base_agent_version} -> ${agent_version} (changed=${agent_changed})"
 
       - name: Check release tag conflicts
+        id: preflight
         if: steps.version.outputs.server_changed == 'true' || steps.version.outputs.agent_changed == 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          TARGET: ${{ inputs.target || 'all' }}
           SERVER_CHANGED: ${{ steps.version.outputs.server_changed }}
           AGENT_CHANGED: ${{ steps.version.outputs.agent_changed }}
           SERVER_VERSION: ${{ steps.version.outputs.server_version }}
           AGENT_VERSION: ${{ steps.version.outputs.agent_version }}
         run: |
-          check_tag_absent() {
-            local tag="$1"
-            local response
-            local status
+          check_component_tag() {
+            local tag="$1" changed="$2"
+            local response status
+            if [[ "$changed" != "true" ]]; then
+              echo "false"
+              return 0
+            fi
             set +e
             response=$(gh api -i "repos/${GITHUB_REPOSITORY}/releases/tags/${tag}" 2>&1)
             status=$?
             set -e
             if [[ $status -eq 0 ]]; then
+              if [[ "$EVENT_NAME" == "workflow_dispatch" && "$TARGET" == "all" ]]; then
+                echo "Skipping ${tag}: release already exists" >&2
+                echo "false"
+                return 0
+              fi
               echo "Release ${tag} already exists" >&2
-              exit 1
+              return 1
             fi
             if [[ "$response" != *"HTTP 404"* ]]; then
               printf '%s\n' "$response" >&2
-              exit "$status"
+              return "$status"
             fi
+            echo "true"
           }
-          if [[ "$SERVER_CHANGED" == "true" ]]; then check_tag_absent "server-${SERVER_VERSION}"; fi
-          if [[ "$AGENT_CHANGED" == "true" ]]; then check_tag_absent "agent-${AGENT_VERSION}"; fi
+          effective_server=$(check_component_tag "server-${SERVER_VERSION}" "$SERVER_CHANGED")
+          effective_agent=$(check_component_tag "agent-${AGENT_VERSION}" "$AGENT_CHANGED")
+          echo "server_changed=${effective_server}" >> "$GITHUB_OUTPUT"
+          echo "agent_changed=${effective_agent}" >> "$GITHUB_OUTPUT"
 
   test:
     needs: prepare
@@ -116,17 +149,17 @@ jobs:
           --health-retries=20
     steps:
       - name: Check out merged commit
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true
           cache-dependency-path: go.sum
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '22'
       - name: Verify real browser
@@ -153,11 +186,11 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Check out merged commit
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true
@@ -189,7 +222,7 @@ jobs:
           test "$(find dist -maxdepth 1 -type f | wc -l)" -eq 14
           (cd dist && sha256sum -c ./*.sha256)
       - name: Upload server release assets
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: server-release-assets
           path: dist/
@@ -203,11 +236,11 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Check out merged commit
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true
@@ -241,7 +274,7 @@ jobs:
           test "$(find dist -maxdepth 1 -type f | wc -l)" -eq 18
           (cd dist && sha256sum -c ./*.sha256)
       - name: Upload agent release assets
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: agent-release-assets
           path: dist/
@@ -261,7 +294,7 @@ jobs:
       contents: write
     steps:
       - name: Download server release assets
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: server-release-assets
           path: dist
@@ -295,7 +328,7 @@ jobs:
       contents: write
     steps:
       - name: Download agent release assets
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: agent-release-assets
           path: dist
@@ -314,19 +347,23 @@ jobs:
           gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir "$verify_dir"
           test "$(find "$verify_dir" -maxdepth 1 -type f | wc -l)" -eq 18
           (cd "$verify_dir" && sha256sum -c ./*.sha256)
-          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest=false
 
   prepare-c-agent:
     if: >-
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      inputs.target != 'server' &&
+      inputs.target != 'agent') ||
       (github.event.pull_request.merged == true &&
       github.event.pull_request.head.ref == 'dev')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
+      build_matrix: ${{ steps.plan.outputs.build_matrix }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
           fetch-depth: 0
@@ -334,47 +371,128 @@ jobs:
         id: plan
         shell: bash
         env:
+          GH_TOKEN: ${{ github.token }}
           BASE_SHA: ${{ github.event.pull_request.base.sha || inputs.base_sha }}
+          EVENT_NAME: ${{ github.event_name }}
+          TARGET: ${{ inputs.target || 'all' }}
         run: |
-          matrix=$(python3 scripts/release-c-agent/release.py plan "$BASE_SHA")
-          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          raw_matrix=$(python3 scripts/release-c-agent/release.py plan "$BASE_SHA")
+          existing_tags=()
+          while IFS= read -r tag; do
+            [[ -n "$tag" ]] || continue
+            set +e
+            response=$(gh api -i "repos/${GITHUB_REPOSITORY}/releases/tags/${tag}" 2>&1)
+            status=$?
+            set -e
+            if [[ $status -eq 0 ]]; then
+              if [[ "$EVENT_NAME" == "pull_request" ]]; then
+                echo "Release ${tag} already exists" >&2
+                exit 1
+              fi
+              echo "Skipping ${tag}: release already exists" >&2
+              existing_tags+=("$tag")
+            elif [[ "$response" != *"HTTP 404"* ]]; then
+              printf '%s\n' "$response" >&2
+              exit "$status"
+            fi
+          done < <(printf '%s\n' "$raw_matrix" | python3 -c 'import json,sys; [print(e["tag"]) for e in json.load(sys.stdin)["include"]]')
 
-  build-c-agent:
+          if [[ "${#existing_tags[@]}" -gt 0 ]]; then
+            skip_tags=$(printf '%s\n' "${existing_tags[@]}")
+            matrix=$(SKIP_TAGS="$skip_tags" python3 scripts/release-c-agent/release.py filter <<<"$raw_matrix")
+            if [[ "$EVENT_NAME" == "workflow_dispatch" && "$TARGET" == "c-agent" && "$matrix" == '{"include":[]}' ]]; then
+              echo "All changed C Agent releases already exist" >&2
+              exit 1
+            fi
+          else
+            matrix="$raw_matrix"
+          fi
+          build_matrix=$(python3 scripts/release-c-agent/release.py shards <<<"$matrix")
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "build_matrix=$build_matrix" >> "$GITHUB_OUTPUT"
+
+  test-c-agent:
+    name: test-c-agent (${{ matrix.platform }})
     needs: prepare-c-agent
     if: needs.prepare-c-agent.outputs.matrix != '{"include":[]}'
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.prepare-c-agent.outputs.matrix) }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Test C Agent release tooling
         shell: bash
         run: python3 -m unittest discover -s scripts/release-c-agent -p 'test_*.py'
-      - name: Test and build platform assets
+      - name: Run C Agent integration tests
         shell: bash
         env:
           BUILDER: ${{ matrix.builder }}
           VERSION: ${{ matrix.version }}
+        run: bash "$BUILDER" --test-only "$VERSION"
+
+  build-c-agent:
+    name: build-c-agent (${{ matrix.platform }} / ${{ matrix.build }})
+    needs: prepare-c-agent
+    if: needs.prepare-c-agent.outputs.build_matrix != '{"include":[]}'
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prepare-c-agent.outputs.build_matrix) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Compute build cache key
+        id: cache-key
+        shell: bash
+        env:
+          BUILDER: ${{ matrix.builder }}
+          BUILD_ID: ${{ matrix.build }}
+        run: |
+          key=$(bash "$BUILDER" --cache-key "$BUILD_ID")
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+      - name: Restore build cache
+        if: steps.cache-key.outputs.key != ''
+        uses: actions/cache@v6
+        with:
+          path: .cache/c-agent/${{ matrix.platform }}/${{ matrix.build }}
+          key: ${{ steps.cache-key.outputs.key }}
+      - name: Build platform shard assets
+        shell: bash
+        env:
+          BUILDER: ${{ matrix.builder }}
+          PLATFORM: ${{ matrix.platform }}
+          BUILD_ID: ${{ matrix.build }}
+          VERSION: ${{ matrix.version }}
           C_AGENT_TARGET: ${{ toJSON(matrix) }}
         run: |
-          bash "$BUILDER" "$VERSION" dist/c-agent
+          cache_root="$PWD/.cache/c-agent/${PLATFORM}/${BUILD_ID}"
+          OPENWRT_SOURCE_CACHE="$cache_root/sources" \
+          OPENWRT_DEPS_CACHE="$cache_root/deps" \
+            bash "$BUILDER" --skip-tests --arch "$BUILD_ID" "$VERSION" dist/c-agent
           python3 scripts/release-c-agent/release.py seal dist/c-agent
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
-          name: c-agent-${{ matrix.platform }}-release-assets
+          name: c-agent_${{ matrix.platform }}__${{ matrix.build }}_release-assets
           path: dist/c-agent/
           if-no-files-found: error
+          retention-days: 1
 
   release-c-agent:
-    needs: [prepare-c-agent, build-c-agent]
-    if: needs.build-c-agent.result == 'success'
+    name: release-c-agent (${{ matrix.platform }})
+    needs: [prepare-c-agent, test-c-agent, build-c-agent]
+    if: needs.test-c-agent.result == 'success' && needs.build-c-agent.result == 'success'
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.prepare-c-agent.outputs.matrix) }}
@@ -383,12 +501,13 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
-          name: c-agent-${{ matrix.platform }}-release-assets
+          pattern: c-agent_${{ matrix.platform }}__*
+          merge-multiple: true
           path: dist/c-agent
       - name: Verify and publish platform GitHub Release
         shell: bash
