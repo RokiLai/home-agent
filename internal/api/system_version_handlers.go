@@ -231,8 +231,9 @@ func (s *Server) agentDeviceSummary(snapshot versionstatus.Snapshot) map[string]
 				cancel()
 				openWrtChecked = true
 			}
+			_, available := openWrtPackageAsset(openWrt, d.OpenWrt.PackageArch)
 			switch {
-			case openWrt == nil:
+			case !available:
 				summary["artifact_unavailable"]++
 			case d.OpenWrt.Kind == "go" || githubrelease.CompareVersions(d.AgentVersion, openWrt.Version) < 0:
 				summary["update_available"]++

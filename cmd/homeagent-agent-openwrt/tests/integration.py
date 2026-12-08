@@ -25,7 +25,7 @@ parser.add_argument("--openwrt-package", action="store_true")
 args = parser.parse_args()
 candidate = args.upgrade.read_bytes()
 candidate_info = json.loads(subprocess.check_output([args.upgrade, "info"]))
-package_arch = {"mips": "mips_24kc", "mipsle": "mipsel_24kc"}.get(candidate_info["arch"])
+package_arch = {"mips": "mips_24kc", "mipsle": "mipsel_24kc", "arm64": "aarch64_cortex-a53"}.get(candidate_info["arch"])
 
 
 def archive(entries):

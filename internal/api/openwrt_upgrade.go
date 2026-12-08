@@ -53,22 +53,40 @@ func (s *Server) resolveOpenWrtUpgrade(d device.Device, req UpgradeRequest, r *h
 	if target.Kind == "c" && githubrelease.CompareVersions(d.AgentVersion, release.Version) > 0 {
 		return UpgradePayload{}, errors.New("OpenWrt C Agent downgrade is unavailable")
 	}
-	name := "homeagent-agent-openwrt-" + target.PackageArch + ".ipk"
-	digest, err := client.FetchAssetSHA256(ctx, release.TagName, name)
+	asset, ok := openWrtPackageAsset(release, target.PackageArch)
+	if !ok {
+		return UpgradePayload{}, fmt.Errorf("OpenWrt package for %s is missing or incomplete", target.PackageArch)
+	}
+	digest, err := client.FetchAssetSHA256(ctx, release.TagName, asset.Name)
 	if err != nil {
 		return UpgradePayload{}, fmt.Errorf("fetch OpenWrt package checksum: %w", err)
 	}
+	return UpgradePayload{
+		OpenWrtPackageArch: target.PackageArch, TargetVersion: release.Version, Version: release.Version,
+		ReleaseID: release.ID, ReleaseTag: release.TagName, AssetID: asset.ID,
+		URL: client.BuildAssetDownloadURL(release.TagName, asset.Name), SHA256: digest,
+		Force: req.Force,
+	}, nil
+}
+
+func openWrtPackageAsset(release *githubrelease.Release, packageArch string) (githubrelease.Asset, bool) {
+	if release == nil {
+		return githubrelease.Asset{}, false
+	}
+	name := "homeagent-agent-openwrt-" + packageArch + ".ipk"
+	var binary, checksum githubrelease.Asset
 	for _, asset := range release.Assets {
-		if asset.Name == name {
-			return UpgradePayload{
-				OpenWrtPackageArch: target.PackageArch, TargetVersion: release.Version, Version: release.Version,
-				ReleaseID: release.ID, ReleaseTag: release.TagName, AssetID: asset.ID,
-				URL: client.BuildAssetDownloadURL(release.TagName, name), SHA256: digest,
-				Force: req.Force,
-			}, nil
+		switch asset.Name {
+		case name:
+			binary = asset
+		case name + ".sha256":
+			checksum = asset
 		}
 	}
-	return UpgradePayload{}, errors.New("OpenWrt package is missing")
+	valid := func(asset githubrelease.Asset) bool {
+		return asset.ID > 0 && asset.Size > 0 && asset.BrowserDownloadURL != ""
+	}
+	return binary, valid(binary) && valid(checksum)
 }
 
 func (s *Server) openWrtRelease(ctx context.Context) (*githubrelease.Client, *githubrelease.Release, error) {

@@ -52,3 +52,14 @@ func TestOpenWrtPlatformMatchesArchitecture(t *testing.T) {
 		t.Fatalf("unexpected match for architecture %q", arch)
 	}
 }
+
+func TestImmortalWrtFilogicPlatform(t *testing.T) {
+	arch := packageArchitecture(strings.NewReader("DISTRIB_ID='ImmortalWrt'\nDISTRIB_ARCH='aarch64_cortex-a53'\n"))
+	if arch != "aarch64_cortex-a53" || !Matches(arch, "linux", "arm64") ||
+		Matches("aarch64_generic", "linux", "arm64") || Matches(arch, "linux", "mipsle") {
+		t.Fatalf("unexpected ImmortalWrt ABI match for %q", arch)
+	}
+	if BridgeVersion("linux", "arm64") != "v0.6.35" || BridgeVersion("linux", "mipsle") != "v0.6.34" {
+		t.Fatal("incorrect bridge version per architecture")
+	}
+}
