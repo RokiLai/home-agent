@@ -24,13 +24,13 @@ func TestReleaseWorkflowContract(t *testing.T) {
 		"permissions:\n  contents: read",
 		"github.event.pull_request.merge_commit_sha",
 		"github.event.pull_request.base.sha",
-		"actions/checkout@v4",
+		"actions/checkout@v7",
 		"fetch-depth: 0",
-		"actions/setup-go@v5",
+		"actions/setup-go@v7",
 		"cache-dependency-path: go.sum",
 		"go test -count=1 -race ./...",
-		"actions/upload-artifact@v4",
-		"actions/download-artifact@v4",
+		"actions/upload-artifact@v7",
+		"actions/download-artifact@v8",
 		"permissions:\n      contents: write",
 		"CGO_ENABLED=0",
 		"homeagent/internal/version.ServerVersion=${SERVER_VERSION}",
@@ -106,7 +106,6 @@ func TestReleaseWorkflowVersionExtraction(t *testing.T) {
 	}
 	workflow := string(raw)
 
-	// 断言工作流包含版本提取与防空检查
 	requiredFragments := []string{
 		"Read component versions",
 		"defaultServerVersion",
@@ -123,22 +122,24 @@ func TestReleaseWorkflowVersionExtraction(t *testing.T) {
 		}
 	}
 
-	// 验证在当前 version.go 文件上的实际提取结果
 	versionGoPath := filepath.Join("..", "..", "internal", "version", "version.go")
 	versionGoContent, err := os.ReadFile(versionGoPath)
 	if err != nil {
 		t.Fatalf("read version.go: %v", err)
 	}
 
-	extracted := extractVersionFromContent(string(versionGoContent))
-	if extracted == "" || !strings.HasPrefix(extracted, "v") {
-		t.Fatalf("expected valid semantic version starting with 'v', got %q", extracted)
+	for _, constName := range []string{"defaultServerVersion", "defaultAgentVersion"} {
+		extracted := extractConstFromContent(string(versionGoContent), constName)
+		if extracted == "" || !strings.HasPrefix(extracted, "v") {
+			t.Fatalf("expected valid semantic version for %s starting with 'v', got %q", constName, extracted)
+		}
 	}
 
-	// 负例断言：损坏或缺失版本号时提取必须失败并返回空
 	corrupted := "package version\nvar other = 123\n"
-	if bad := extractVersionFromContent(corrupted); bad != "" {
-		t.Fatalf("expected empty version for corrupted content, got %q", bad)
+	for _, constName := range []string{"defaultServerVersion", "defaultAgentVersion"} {
+		if bad := extractConstFromContent(corrupted, constName); bad != "" {
+			t.Fatalf("expected empty version for corrupted %s content, got %q", constName, bad)
+		}
 	}
 }
 
@@ -155,10 +156,10 @@ func TestReleaseWorkflowUsesSharedRegressionAndIndependentComponentJobs(t *testi
 		required []string
 	}{
 		{"test:", []string{"needs: prepare", "go test -count=1 -race ./..."}},
-		{"build-server:", []string{"needs: prepare", "needs.prepare.outputs.server_changed == 'true'", "actions/upload-artifact@v4"}},
-		{"build-agent:", []string{"needs: prepare", "needs.prepare.outputs.agent_changed == 'true'", "actions/upload-artifact@v4"}},
-		{"release-server:", []string{"needs: [prepare, test, build-server]", "needs.test.result == 'success'", "needs.build-server.result == 'success'", "actions/download-artifact@v4"}},
-		{"release-agent:", []string{"needs: [prepare, test, build-agent]", "needs.test.result == 'success'", "needs.build-agent.result == 'success'", "actions/download-artifact@v4"}},
+		{"build-server:", []string{"needs: prepare", "needs.prepare.outputs.server_changed == 'true'", "actions/upload-artifact@v7"}},
+		{"build-agent:", []string{"needs: prepare", "needs.prepare.outputs.agent_changed == 'true'", "actions/upload-artifact@v7"}},
+		{"release-server:", []string{"needs: [prepare, test, build-server]", "needs.test.result == 'success'", "needs.build-server.result == 'success'", "actions/download-artifact@v8"}},
+		{"release-agent:", []string{"needs: [prepare, test, build-agent]", "needs.test.result == 'success'", "needs.build-agent.result == 'success'", "actions/download-artifact@v8", "--draft=false --latest=false"}},
 	} {
 		rest := releaseWorkflowJobBlock(workflow, job.name)
 		if rest == "" {
@@ -187,9 +188,21 @@ func TestReleaseWorkflowChecksTagConflictsBeforeExpensiveJobs(t *testing.T) {
 		t.Fatal("prepare job with release preflight must precede the test job")
 	}
 	prepareBlock := workflow[prepare:testJob]
-	for _, fragment := range []string{"Check release tag conflicts", "server-${SERVER_VERSION}", "agent-${AGENT_VERSION}", "gh api -i", "/releases/tags/"} {
+	for _, fragment := range []string{
+		"github.ref == 'refs/heads/main'",
+		"Check release tag conflicts",
+		"server-${SERVER_VERSION}",
+		"agent-${AGENT_VERSION}",
+		"gh api -i",
+		"/releases/tags/",
+	} {
 		if !strings.Contains(prepareBlock, fragment) {
 			t.Errorf("prepare job missing early tag-conflict contract %q", fragment)
+		}
+	}
+	for _, fragment := range []string{"target:", "type: choice", "- all", "- server", "- agent", "- c-agent"} {
+		if !strings.Contains(workflow[:prepare], fragment) {
+			t.Errorf("workflow_dispatch missing target option %q", fragment)
 		}
 	}
 }
@@ -212,10 +225,11 @@ func releaseWorkflowJobBlock(workflow, jobName string) string {
 	return ""
 }
 
-func extractVersionFromContent(content string) string {
+func extractConstFromContent(content, constName string) string {
+	prefix := "const " + constName + " = \""
 	for _, line := range strings.Split(content, "\n") {
 		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "const defaultAgentVersion = \"") {
+		if strings.HasPrefix(line, prefix) {
 			parts := strings.Split(line, "\"")
 			if len(parts) >= 2 {
 				return parts[1]
@@ -232,7 +246,7 @@ func TestReleaseWorkflowSSHPortEnvironmentAndRecovery(t *testing.T) {
 	}
 	workflow := string(raw)
 	block := releaseWorkflowJobBlock(workflow, "test:")
-	for _, fragment := range []string{"mysql:8.0", "13306:3306", "MYSQL_DATABASE: homeagent_test", "--health-cmd", "CHROME_BIN: /usr/bin/google-chrome", "actions/setup-node@v4", "node-version: '22'", "sudo ip link add homeagent-test0 type dummy", "sudo ip addr add 192.0.2.10/32 dev homeagent-test0", "sudo ip link set homeagent-test0 up", "Cleanup real SSH test interface", "if: always()", "sudo ip link delete homeagent-test0"} {
+	for _, fragment := range []string{"mysql:8.0", "13306:3306", "MYSQL_DATABASE: homeagent_test", "--health-cmd", "CHROME_BIN: /usr/bin/google-chrome", "actions/setup-node@v7", "node-version: '22'", "sudo ip link add homeagent-test0 type dummy", "sudo ip addr add 192.0.2.10/32 dev homeagent-test0", "sudo ip link set homeagent-test0 up", "Cleanup real SSH test interface", "if: always()", "sudo ip link delete homeagent-test0"} {
 		if !strings.Contains(block, fragment) {
 			t.Errorf("missing real test environment: %s", fragment)
 		}
@@ -257,16 +271,27 @@ func TestReleaseWorkflowUsesIndependentCAgentMatrix(t *testing.T) {
 	for job, fragments := range map[string][]string{
 		"prepare-c-agent:": {
 			"github.event.pull_request.merged == true", "github.event.pull_request.head.ref == 'dev'",
-			"fetch-depth: 0", "release.py plan", "steps.plan.outputs.matrix", "github.ref == 'refs/heads/main'",
+			"fetch-depth: 0", "release.py plan", "release.py shards", "release.py filter",
+			"gh api -i", "/releases/tags/", "steps.plan.outputs.matrix",
+			"steps.plan.outputs.build_matrix", "github.ref == 'refs/heads/main'",
+		},
+		"test-c-agent:": {
+			"name: test-c-agent", "needs: prepare-c-agent", `!= '{"include":[]}'`,
+			"fromJSON(needs.prepare-c-agent.outputs.matrix)", "unittest discover", "--test-only",
 		},
 		"build-c-agent:": {
-			"needs: prepare-c-agent", `!= '{"include":[]}'`, "fromJSON(needs.prepare-c-agent.outputs.matrix)",
-			"matrix.runner", "matrix.builder", "unittest discover", "release.py seal", "if-no-files-found: error",
+			"name: build-c-agent", "needs: prepare-c-agent",
+			`needs.prepare-c-agent.outputs.build_matrix != '{"include":[]}'`,
+			"fromJSON(needs.prepare-c-agent.outputs.build_matrix)", "actions/cache@v6",
+			"--cache-key", "--skip-tests --arch", "release.py seal",
+			"retention-days: 1", "if-no-files-found: error",
 		},
 		"release-c-agent:": {
-			"needs: [prepare-c-agent, build-c-agent]", "needs.build-c-agent.result == 'success'",
-			"fromJSON(needs.prepare-c-agent.outputs.matrix)", "actions/download-artifact@v4",
-			"matrix.tag", "release.py verify", "cmp", "--draft", "--draft=false --latest=false",
+			"name: release-c-agent", "needs: [prepare-c-agent, test-c-agent, build-c-agent]",
+			"needs.test-c-agent.result == 'success'", "needs.build-c-agent.result == 'success'",
+			"fromJSON(needs.prepare-c-agent.outputs.matrix)", "actions/download-artifact@v8",
+			"merge-multiple: true", "matrix.tag", "release.py verify", "cmp",
+			"--draft", "--draft=false --latest=false",
 		},
 	} {
 		block := releaseWorkflowJobBlock(string(raw), job)
