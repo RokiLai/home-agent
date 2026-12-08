@@ -172,13 +172,40 @@ static void report_prefixes(Agent *agent, const char *mac)
     json_object_put(payload);
 }
 
-void report(Agent *agent)
+static long send_facts(const Agent *agent, json_object *body, bool probe)
 {
     char path[HA_PATH];
     if (endpoint(agent, "facts", path) != 0)
-        return;
-    json_object *body = facts(agent);
+        return -1;
+    const char *arch = openwrt_package_arch();
+    if (probe && !arch)
+        return -1;
+    if (arch) {
+        json_object *platform = json_object_new_object();
+        set_string(platform, "package_arch", arch);
+        set_string(platform, "kind", "c");
+        json_object_object_add(body, "openwrt", platform);
+    }
     long status = exchange(agent, "PUT", path, body, NULL);
+    if (arch && !probe && status == 400) {
+        json_object_object_del(body, "openwrt");
+        status = exchange(agent, "PUT", path, body, NULL);
+    }
+    return status;
+}
+
+int probe_facts(const Agent *agent)
+{
+    json_object *body = facts(agent);
+    long status = send_facts(agent, body, true);
+    json_object_put(body);
+    return status >= 200 && status < 300 ? 0 : 1;
+}
+
+void report(Agent *agent)
+{
+    json_object *body = facts(agent);
+    long status = send_facts(agent, body, false);
     if (status < 200 || status >= 300)
         fprintf(stderr, "homeagent: facts request failed (%ld)\n", status);
     if (agent->report_prefixes && !stopping)

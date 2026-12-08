@@ -283,3 +283,23 @@ func TestSelfUpgrade_PreflightRejectsCandidatePlatformMismatch(t *testing.T) {
 		t.Fatalf("expected candidate platform mismatch, got %v", err)
 	}
 }
+
+func TestOpenWrtUpgradeProbeUsesExistingStartupArguments(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the OpenWrt probe fixture uses a POSIX executable")
+	}
+	candidate := filepath.Join(t.TempDir(), "candidate")
+	script := "#!/bin/sh\n[ \"$1\" = upgrade-probe ] && [ \"$2\" = --config ] && [ \"$3\" = '/configured/router.json' ]\n"
+	if err := os.WriteFile(candidate, []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkOpenWrtUpgrade(context.Background(), candidate, []string{"--config", "/configured/router.json"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkOpenWrtUpgrade(context.Background(), candidate, []string{"--config", "/invalid/router.json"}); err == nil {
+		t.Fatal("accepted an unreportable candidate")
+	}
+	if after, err := os.ReadFile(candidate); err != nil || string(after) != script {
+		t.Fatalf("failed probe changed the staged binary: %v", err)
+	}
+}

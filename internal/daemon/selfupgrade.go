@@ -18,23 +18,26 @@ import (
 	"strings"
 	"time"
 
+	"homeagent/internal/openwrtagent"
 	"homeagent/internal/version"
 )
 
 // UpgradeOptions 配置 Agent 目标二进制下载、校验、冒烟测试及重启回调。
 type UpgradeOptions struct {
-	CommandID       string
-	TargetVersion   string
-	URL             string
-	SHA256          string
-	Force           bool
-	ExecutablePath  string
-	HTTPClient      *http.Client
-	DownloadTimeout time.Duration
-	SkipSmoke       bool
-	SmokeSubcommand string
-	RestartCallback func() error
-	Logger          *slog.Logger
+	OpenWrtPackageArch string
+	OpenWrtProbeArgs   []string
+	CommandID          string
+	TargetVersion      string
+	URL                string
+	SHA256             string
+	Force              bool
+	ExecutablePath     string
+	HTTPClient         *http.Client
+	DownloadTimeout    time.Duration
+	SkipSmoke          bool
+	SmokeSubcommand    string
+	RestartCallback    func() error
+	Logger             *slog.Logger
 }
 
 // StageTiming 记录自升级各阶段单调时钟耗时（毫秒）。
@@ -59,11 +62,12 @@ type UpgradeResult struct {
 
 // UpgradePayload 表示服务端通过 SSE 下发的 upgrade 升级指令载荷。
 type UpgradePayload struct {
-	Version       string `json:"version,omitempty"`
-	TargetVersion string `json:"target_version,omitempty"`
-	URL           string `json:"url"`
-	SHA256        string `json:"sha256,omitempty"`
-	Force         bool   `json:"force,omitempty"`
+	OpenWrtPackageArch string `json:"openwrt_package_arch,omitempty"`
+	Version            string `json:"version,omitempty"`
+	TargetVersion      string `json:"target_version,omitempty"`
+	URL                string `json:"url"`
+	SHA256             string `json:"sha256,omitempty"`
+	Force              bool   `json:"force,omitempty"`
 }
 
 // PerformSelfUpgrade 执行完整的客户端自升级流程：流式下载目标二进制文件、SHA256 完整性校验、
@@ -82,7 +86,7 @@ func PerformSelfUpgrade(ctx context.Context, opts UpgradeOptions) (*UpgradeResul
 		log = slog.Default()
 	}
 
-	if !opts.Force && targetVer != "" && targetVer == currentVer {
+	if opts.OpenWrtPackageArch == "" && !opts.Force && targetVer != "" && targetVer == currentVer {
 		timing.TotalDurationMs = time.Since(totalStart).Milliseconds()
 		log.Info("self_upgrade_skipped_already_latest", "command_id", opts.CommandID, "current_version", currentVer, "target_version", targetVer, "total_ms", timing.TotalDurationMs)
 		return &UpgradeResult{
@@ -94,6 +98,15 @@ func PerformSelfUpgrade(ctx context.Context, opts UpgradeOptions) (*UpgradeResul
 		}, nil
 	}
 
+	if opts.OpenWrtPackageArch != "" {
+		local := openwrtagent.LocalGoTarget()
+		if local == nil || local.PackageArch != opts.OpenWrtPackageArch {
+			return nil, errors.New("OpenWrt package does not match the local platform")
+		}
+		if raw, err := hex.DecodeString(expectedSHA); err != nil || len(raw) != sha256.Size {
+			return nil, errors.New("OpenWrt packages require a valid SHA256")
+		}
+	}
 	if url == "" {
 		return nil, errors.New("upgrade URL is required")
 	}
@@ -168,8 +181,16 @@ func PerformSelfUpgrade(ctx context.Context, opts UpgradeOptions) (*UpgradeResul
 
 	hasher := sha256.New()
 	writer := io.MultiWriter(tmpFile, hasher)
-	if _, err := io.Copy(writer, resp.Body); err != nil {
+	var body io.Reader = resp.Body
+	if opts.OpenWrtPackageArch != "" {
+		body = io.LimitReader(body, openwrtagent.MaxPackageSize+1)
+	}
+	written, err := io.Copy(writer, body)
+	if err != nil {
 		return nil, fmt.Errorf("write downloaded binary: %w", err)
+	}
+	if opts.OpenWrtPackageArch != "" && written > openwrtagent.MaxPackageSize {
+		return nil, errors.New("OpenWrt package exceeds the download limit")
 	}
 	timing.DownloadDurationMs = time.Since(dlStart).Milliseconds()
 
@@ -190,6 +211,12 @@ func PerformSelfUpgrade(ctx context.Context, opts UpgradeOptions) (*UpgradeResul
 		return nil, fmt.Errorf("SHA256 checksum mismatch: expected %s, got %s", expectedSHA, actualSHA)
 	}
 
+	if opts.OpenWrtPackageArch != "" {
+		if err := unpackOpenWrtUpgrade(tmpPath, opts.OpenWrtPackageArch, targetVer); err != nil {
+			return nil, fmt.Errorf("unpack OpenWrt upgrade: %w", err)
+		}
+	}
+
 	// 3. Set executable permissions
 	if runtime.GOOS != "windows" {
 		if err := os.Chmod(tmpPath, 0755); err != nil {
@@ -204,12 +231,13 @@ func PerformSelfUpgrade(ctx context.Context, opts UpgradeOptions) (*UpgradeResul
 		if subcmd == "" {
 			subcmd = "info"
 		}
-		smokeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
-
-		cmd := exec.CommandContext(smokeCtx, tmpPath, subcmd)
-		cmd.Env = os.Environ()
-		out, err := cmd.CombinedOutput()
+		out, err := upgradeSmokeOutput(ctx, tmpPath, subcmd)
+		if err != nil && opts.OpenWrtPackageArch != "" {
+			if installErr := openwrtagent.EnsureRuntime(ctx); installErr != nil {
+				return nil, fmt.Errorf("prepare OpenWrt runtime: %w", installErr)
+			}
+			out, err = upgradeSmokeOutput(ctx, tmpPath, subcmd)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("smoke preflight test (%s %s) failed: %w (output: %s)", tmpPath, subcmd, err, strings.TrimSpace(string(out)))
 		}
@@ -235,6 +263,12 @@ func PerformSelfUpgrade(ctx context.Context, opts UpgradeOptions) (*UpgradeResul
 		}
 		timing.SmokeDurationMs = time.Since(smokeStart).Milliseconds()
 		log.Info("smoke_preflight_passed", "command_id", opts.CommandID, "subcommand", subcmd, "smoke_ms", timing.SmokeDurationMs)
+	}
+
+	if opts.OpenWrtPackageArch != "" {
+		if err := checkOpenWrtUpgrade(ctx, tmpPath, opts.OpenWrtProbeArgs); err != nil {
+			return nil, err
+		}
 	}
 
 	// 5. Cross-platform atomic replacement
@@ -380,4 +414,41 @@ func atomicReplaceCrossDir(targetPath, srcNewPath, oldPath string, log *slog.Log
 	}
 
 	return atomicReplaceSameDir(targetPath, tempInDestPath, oldPath, log)
+}
+
+func unpackOpenWrtUpgrade(path, packageArch, targetVersion string) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	binary, err := openwrtagent.Executable(file, packageArch, targetVersion)
+	closeErr := file.Close()
+	if err != nil || closeErr != nil {
+		return errors.Join(err, closeErr)
+	}
+	output, err := os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, 0600)
+	if err != nil {
+		return err
+	}
+	_, err = output.Write(binary)
+	if err == nil {
+		err = output.Sync()
+	}
+	return errors.Join(err, output.Close())
+}
+
+func checkOpenWrtUpgrade(ctx context.Context, executable string, startupArgs []string) error {
+	probeCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	probe := exec.CommandContext(probeCtx, executable, append([]string{"upgrade-probe"}, startupArgs...)...)
+	if err := probe.Run(); err != nil {
+		return fmt.Errorf("OpenWrt candidate could not report using the current configuration: %w", err)
+	}
+	return nil
+}
+
+func upgradeSmokeOutput(ctx context.Context, executable, subcommand string) ([]byte, error) {
+	smokeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	return exec.CommandContext(smokeCtx, executable, subcommand).CombinedOutput()
 }

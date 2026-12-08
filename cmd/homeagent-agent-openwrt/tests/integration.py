@@ -3,6 +3,7 @@ import argparse
 import contextlib
 import hashlib
 import http.server
+import io
 import json
 import os
 from pathlib import Path
@@ -10,6 +11,7 @@ import shutil
 import ssl
 import subprocess
 import tempfile
+import tarfile
 import threading
 import time
 
@@ -19,10 +21,36 @@ parser.add_argument("agent", type=Path)
 parser.add_argument("--upgrade", required=True, type=Path)
 parser.add_argument("--go-agent", type=Path)
 parser.add_argument("--https", action="store_true")
+parser.add_argument("--openwrt-package", action="store_true")
 args = parser.parse_args()
 candidate = args.upgrade.read_bytes()
-candidate_hash = hashlib.sha256(candidate).hexdigest()
 candidate_info = json.loads(subprocess.check_output([args.upgrade, "info"]))
+package_arch = {"mips": "mips_24kc", "mipsle": "mipsel_24kc"}.get(candidate_info["arch"])
+
+
+def archive(entries):
+    output = io.BytesIO()
+    with tarfile.open(fileobj=output, mode="w:gz") as tar:
+        for name, contents in entries.items():
+            member = tarfile.TarInfo("./" + name)
+            member.size = len(contents)
+            member.mode = 0o755
+            tar.addfile(member, io.BytesIO(contents))
+    return output.getvalue()
+
+
+def packaged(arch):
+    control = (f'Package: homeagent-agent-openwrt\nArchitecture: {arch}\n'
+               f'Version: {candidate_info["agent_version"][1:]}-r1\n').encode()
+    return archive({"control.tar.gz": archive({"control": control}),
+                    "data.tar.gz": archive({"usr/sbin/homeagent-agent-openwrt": candidate})})
+
+
+if args.openwrt_package:
+    assert package_arch and f"DISTRIB_ARCH='{package_arch}'" in Path("/etc/openwrt_release").read_text()
+upgrade_asset = packaged(package_arch) if args.openwrt_package else candidate
+candidate_hash = hashlib.sha256(upgrade_asset).hexdigest()
+
 key = "ssh-ed25519 YWJjZA=="
 device = "test-router"
 token = "test-only-device-token"
@@ -36,6 +64,8 @@ class State:
         self.prefixes = []
         self.fail_ack = set()
         self.claimed = False
+        self.reject_candidate_facts = False
+        self.upgrade_asset = upgrade_asset
         self.events = []
 
 
@@ -79,6 +109,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         assert self.headers["Authorization"] == f"Bearer {token}"
         body = self.body()
         if self.path == f"/api/v1/devices/{device}/facts":
+            if (self.server.state.reject_candidate_facts and
+                    body["agent_version"] == candidate_info["agent_version"]):
+                self.respond(503)
+                return
             self.server.state.facts.append(body)
         elif self.path == f"/api/v1/devices/{device}/network-state":
             pass
@@ -113,9 +147,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         break
         elif self.path == "/candidate":
             self.send_response(200)
-            self.send_header("Content-Length", str(len(candidate)))
+            payload = self.server.state.upgrade_asset
+            self.send_header("Content-Length", str(len(payload)))
             self.end_headers()
-            self.wfile.write(candidate)
+            self.wfile.write(payload)
         else:
             self.respond(404)
 
@@ -220,12 +255,39 @@ echo '{"ipv6-prefix-assignment":[{"address":"2001:db8:1234:56::abcd","mask":64,"
         assert len(state.prefixes[1]["prefixes"]) == 1
 
         invalid = {"target_version": candidate_info["agent_version"], "url": "/candidate", "sha256": "0" * 64}
+        if args.openwrt_package:
+            invalid["openwrt_package_arch"] = package_arch
         state.events = [("bad-update", "upgrade", invalid)]
         with run_daemon(binary, config, keys, env):
             wait_for(lambda: final_acks(state, "bad-update", "failed"), "bad checksum was not rejected")
         assert binary.read_bytes() == args.agent.read_bytes()
 
         good = dict(invalid, sha256=candidate_hash)
+        if args.openwrt_package:
+            assert state.facts[-1]["openwrt"] == {"package_arch": package_arch, "kind": "c"}
+            raw = {"target_version": good["target_version"], "url": "/candidate",
+                   "sha256": hashlib.sha256(candidate).hexdigest()}
+            state.upgrade_asset = candidate
+            state.events = [("raw-upgrade", "upgrade", raw)]
+            with run_daemon(binary, config, keys, env):
+                wait_for(lambda: final_acks(state, "raw-upgrade", "failed"), "raw upgrade bypassed the package channel")
+            assert binary.read_bytes() == args.agent.read_bytes()
+
+            state.upgrade_asset = packaged("wrong_arch")
+            wrong_arch = dict(good, sha256=hashlib.sha256(state.upgrade_asset).hexdigest())
+            state.events = [("wrong-arch", "upgrade", wrong_arch)]
+            with run_daemon(binary, config, keys, env):
+                wait_for(lambda: final_acks(state, "wrong-arch", "failed"), "wrong package ABI accepted")
+            assert binary.read_bytes() == args.agent.read_bytes()
+
+            state.upgrade_asset = upgrade_asset
+            state.reject_candidate_facts = True
+            state.events = [("probe-failure", "upgrade", good)]
+            with run_daemon(binary, config, keys, env):
+                wait_for(lambda: final_acks(state, "probe-failure", "failed"), "failed probe did not reject upgrade")
+            assert binary.read_bytes() == args.agent.read_bytes()
+            state.reject_candidate_facts = False
+
         state.events = [("upgrade-1", "upgrade", good)]
         state.fail_ack.add("upgrade-1")
         with run_daemon(binary, config, keys, env) as daemon:

@@ -207,6 +207,8 @@ func (s *Server) agentDeviceSummary(snapshot versionstatus.Snapshot) map[string]
 	for _, asset := range snapshot.Assets {
 		assets[asset.Name] = true
 	}
+	var openWrt *githubrelease.Release
+	openWrtChecked := false
 	for _, d := range s.Registry.List() {
 		if s.UpgradePlans != nil {
 			if _, err := s.UpgradePlans.GetActivePlanByDevice(d.ID); err == nil {
@@ -216,6 +218,27 @@ func (s *Server) agentDeviceSummary(snapshot versionstatus.Snapshot) map[string]
 		}
 		if s.Broker == nil || !s.Broker.IsConnected(d.ID) {
 			summary["offline"]++
+			continue
+		}
+		if d.OpenWrt.PackageArch != "" {
+			if d.UpgradeSecurityMode == "v2_locked" || strings.EqualFold(s.UpgradeSource, "local") {
+				summary["artifact_unavailable"]++
+				continue
+			}
+			if !openWrtChecked {
+				ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+				_, openWrt, _ = s.openWrtRelease(ctx)
+				cancel()
+				openWrtChecked = true
+			}
+			switch {
+			case openWrt == nil:
+				summary["artifact_unavailable"]++
+			case d.OpenWrt.Kind == "go" || githubrelease.CompareVersions(d.AgentVersion, openWrt.Version) < 0:
+				summary["update_available"]++
+			default:
+				summary["current"]++
+			}
 			continue
 		}
 		if snapshot.Status != versionstatus.StatusAvailable || snapshot.LatestVersion == "" || strings.TrimSpace(d.AgentVersion) == "" {

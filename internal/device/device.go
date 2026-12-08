@@ -18,6 +18,7 @@ import (
 // Device 表示已接入 HomeAgent 管理的主机设备模型，
 // 包含其唯一身份标识、网络地址列表、SSH 凭据、状态同步记录以及 GitHub 集成属性。
 type Device struct {
+	OpenWrt                 OpenWrtAgent         `json:"openwrt,omitzero"`
 	ID                      string               `json:"id"`
 	OwnerUserID             string               `json:"owner_user_id,omitempty"`
 	Hostname                string               `json:"hostname"`
@@ -55,6 +56,12 @@ type Device struct {
 	UpgradeSecurityMode     string               `json:"upgrade_security_mode,omitempty"`
 	RuntimeFacts            *RuntimeFacts        `json:"runtime,omitempty"`
 	HardwareIdentity        *HardwareFingerprint `json:"hardware_identity,omitempty"`
+}
+
+// OpenWrtAgent identifies the reported package ABI and implementation.
+type OpenWrtAgent struct {
+	PackageArch string `json:"package_arch"`
+	Kind        string `json:"kind"`
 }
 
 type HardwareIdentityReport struct {

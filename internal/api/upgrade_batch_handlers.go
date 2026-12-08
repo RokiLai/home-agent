@@ -101,14 +101,15 @@ func (s *Server) upgradeAll(w http.ResponseWriter, r *http.Request) {
 	var triggered []string
 	commands := make([]command.Command, 0)
 	type deviceResult struct {
-		DeviceID   string `json:"device_id"`
-		Status     string `json:"status"`
-		Result     string `json:"result,omitempty"`
-		Reason     string `json:"reason,omitempty"`
-		ReasonCode string `json:"reason_code,omitempty"`
-		Message    string `json:"message,omitempty"`
-		CommandID  string `json:"command_id,omitempty"`
-		PlanID     string `json:"plan_id,omitempty"`
+		TargetVersion string `json:"target_version,omitempty"`
+		DeviceID      string `json:"device_id"`
+		Status        string `json:"status"`
+		Result        string `json:"result,omitempty"`
+		Reason        string `json:"reason,omitempty"`
+		ReasonCode    string `json:"reason_code,omitempty"`
+		Message       string `json:"message,omitempty"`
+		CommandID     string `json:"command_id,omitempty"`
+		PlanID        string `json:"plan_id,omitempty"`
 	}
 	deviceResults := make([]deviceResult, 0, len(devices))
 	skippedCount := 0
@@ -202,7 +203,7 @@ func (s *Server) upgradeAll(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			triggered = append(triggered, d.ID)
-			deviceResults = append(deviceResults, deviceResult{DeviceID: d.ID, Status: "dispatched", Result: "dispatched", CommandID: string(cmd.ID), PlanID: planID})
+			deviceResults = append(deviceResults, deviceResult{DeviceID: d.ID, TargetVersion: payload.TargetVersion, Status: "dispatched", Result: "dispatched", CommandID: string(cmd.ID), PlanID: planID})
 			continue
 		}
 		if s.Commands != nil && plan != nil && cmd.ID != "" {
@@ -236,7 +237,7 @@ func (s *Server) upgradeAll(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		triggered = append(triggered, d.ID)
-		deviceResults = append(deviceResults, deviceResult{DeviceID: d.ID, Status: "dispatched", Result: "dispatched", CommandID: string(cmd.ID), PlanID: planID})
+		deviceResults = append(deviceResults, deviceResult{DeviceID: d.ID, TargetVersion: payload.TargetVersion, Status: "dispatched", Result: "dispatched", CommandID: string(cmd.ID), PlanID: planID})
 	}
 
 	if triggered == nil {

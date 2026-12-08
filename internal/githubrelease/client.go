@@ -57,8 +57,9 @@ type Asset struct {
 type Component string
 
 const (
-	ComponentServer Component = "server"
-	ComponentAgent  Component = "agent"
+	ComponentServer       Component = "server"
+	ComponentAgent        Component = "agent"
+	ComponentAgentOpenWrt Component = "agent-openwrt"
 )
 
 var strictVersionPattern = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
@@ -129,7 +130,7 @@ func (c *Client) applyAuth(req *http.Request) {
 
 // GetLatestComponentRelease 扫描 Releases 列表并返回指定组件的最高稳定 SemVer。
 func (c *Client) GetLatestComponentRelease(ctx context.Context, component Component, forceRefresh bool) (*Release, error) {
-	if component != ComponentServer && component != ComponentAgent {
+	if component != ComponentServer && component != ComponentAgent && component != ComponentAgentOpenWrt {
 		return nil, fmt.Errorf("unsupported release component %q", component)
 	}
 	if !forceRefresh {
@@ -219,6 +220,8 @@ func RequiredAssetNames(component Component) []string {
 			name += ".exe"
 		}
 		binaries = []string{name}
+	} else if component == ComponentAgentOpenWrt {
+		binaries = []string{"homeagent-agent-openwrt-mips_24kc.ipk", "homeagent-agent-openwrt-mipsel_24kc.ipk"}
 	} else if component == ComponentAgent {
 		binaries = []string{
 			"homeagent-agent-linux-amd64", "homeagent-agent-linux-arm64", "homeagent-agent-linux-arm",

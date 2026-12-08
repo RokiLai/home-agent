@@ -66,6 +66,21 @@ static bool verify_identity(char *path, const char *version)
     return valid;
 }
 
+static bool candidate_reports(const Agent *agent, char *binary)
+{
+    char **args = calloc((size_t)agent->startup_argc + 1, sizeof(*args));
+    if (!args)
+        return false;
+    memcpy(args, agent->startup_argv, (size_t)agent->startup_argc * sizeof(*args));
+    args[0] = binary;
+    args[1] = "upgrade-probe";
+    Buffer output = {0};
+    bool result = capture(binary, args, &output) == 0;
+    free(output.data);
+    free(args);
+    return result;
+}
+
 int upgrade_binary(const Agent *agent, json_object *payload)
 {
     const char *target = string_value(payload, "target_version");
@@ -75,6 +90,10 @@ int upgrade_binary(const Agent *agent, json_object *payload)
         return -1;
     if (!strcmp(target, HA_VERSION) && !json_object_get_boolean(member(payload, "force")))
         return 0;
+    const char *package_arch = string_value(payload, "openwrt_package_arch");
+    const char *local_arch = openwrt_package_arch();
+    if ((local_arch && strcmp(local_arch, package_arch)) || (!local_arch && *package_arch))
+        return -1;
     const char *sha = string_value(payload, "sha256");
     const char *source = string_value(payload, "url");
     if (strlen(sha) != 64 || strspn(sha, "0123456789abcdefABCDEF") != 64 || !*source)
@@ -108,14 +127,20 @@ int upgrade_binary(const Agent *agent, json_object *payload)
         fchmod(fd, 0755) == 0 && fsync(fd) == 0;
     int closed = file ? fclose(file) : close(fd);
     int result = -1;
-    if (downloaded && closed == 0 && verify_checksum(staging, sha) && verify_identity(staging, target)) {
+    if (downloaded && closed == 0 && verify_checksum(staging, sha) &&
+        (!*package_arch || unpack_openwrt_package(staging, package_arch, target) == 0) &&
+        verify_identity(staging, target) && (!*package_arch || candidate_reports(agent, staging))) {
         if ((unlink(backup) == 0 || access(backup, F_OK) != 0) &&
             link(binary, backup) == 0 && fsync(directory) == 0 &&
             rename(staging, binary) == 0) {
             if (fsync(directory) == 0)
                 result = 1;
-            else
-                rename(backup, binary);
+            else {
+                if (rename(backup, binary) == 0)
+                    fsync(directory);
+                else
+                    fputs("homeagent: failed to restore the previous binary\n", stderr);
+            }
         }
     }
     unlink(staging);

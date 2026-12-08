@@ -88,6 +88,8 @@ func (d *Daemon) handleEvent(ctx context.Context, eventType, data string) {
 
 		cmdID, _ := ctx.Value(commandIDContextKey{}).(string)
 		opts := UpgradeOptions{
+			OpenWrtPackageArch: payload.OpenWrtPackageArch,
+
 			CommandID:       cmdID,
 			TargetVersion:   targetVer,
 			URL:             downloadURL,
@@ -96,6 +98,9 @@ func (d *Daemon) handleEvent(ctx context.Context, eventType, data string) {
 			HTTPClient:      d.cfg.HTTPClient,
 			RestartCallback: nil,
 			Logger:          d.log,
+		}
+		if payload.OpenWrtPackageArch != "" && len(os.Args) > 2 {
+			opts.OpenWrtProbeArgs = os.Args[2:]
 		}
 		result, err := PerformSelfUpgrade(ctx, opts)
 		if err != nil {

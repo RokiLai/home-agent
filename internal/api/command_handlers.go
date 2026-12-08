@@ -23,14 +23,7 @@ func (s *Server) prepareCommand(r *http.Request, kind command.Kind, deviceID str
 	safe := wirePayload
 	if kind == command.KindUpgrade {
 		if p, ok := payload.(UpgradePayload); ok {
-			cleanURL := p.URL
-			if parsed, e := url.Parse(p.URL); e == nil {
-				parsed.RawQuery = ""
-				parsed.Fragment = ""
-				parsed.User = nil
-				cleanURL = parsed.String()
-			}
-			safe, _ = json.Marshal(map[string]any{"target_version": p.TargetVersion, "url": cleanURL, "sha256": p.SHA256, "force": p.Force})
+			safe, _ = json.Marshal(safeUpgradeRequest(p))
 		}
 	}
 	c, created, err := s.Commands.Create(command.CreateRequest{Kind: kind, DeviceID: deviceID, RequestedBy: requestedActor(r), IdempotencyKey: r.Header.Get("Idempotency-Key"), Request: safe, TimeoutPolicy: policy, Protocol: 1})
@@ -58,6 +51,27 @@ func (s *Server) prepareCommand(r *http.Request, kind command.Kind, deviceID str
 	wire, err := json.Marshal(envelope)
 	return c, wire, err
 }
+func safeUpgradeRequest(payload UpgradePayload) map[string]any {
+	cleanURL := payload.URL
+	if parsed, err := url.Parse(payload.URL); err == nil {
+		parsed.RawQuery = ""
+		parsed.Fragment = ""
+		parsed.User = nil
+		cleanURL = parsed.String()
+	}
+	request := map[string]any{
+		"target_version": payload.TargetVersion, "url": cleanURL,
+		"sha256": payload.SHA256, "force": payload.Force,
+	}
+	if payload.OpenWrtPackageArch != "" {
+		request["openwrt_package_arch"] = payload.OpenWrtPackageArch
+	}
+	if payload.OpenWrtBridge {
+		request["openwrt_bridge"] = true
+	}
+	return request
+}
+
 func requestedActor(r *http.Request) command.Actor {
 	if session := auth.GetSessionFromContext(r.Context()); session != nil {
 		return command.Actor{Type: "admin", ID: session.Username, DisplayName: session.Username}

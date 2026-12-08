@@ -153,6 +153,7 @@ int main(int argc, char **argv)
         return 0;
     }
     bool claim = strcmp(command, "claim") == 0;
+    bool probe = strcmp(command, "upgrade-probe") == 0;
     Agent agent = {
         .config = setting("HOMEAGENT_DEVICE_CONFIG", "/var/lib/homeagent/device.json"),
         .interface = setting("HOMEAGENT_INTERFACE", "lan"),
@@ -160,7 +161,8 @@ int main(int argc, char **argv)
         .keys = "/etc/dropbear/authorized_keys",
         .server = setting("HOMEAGENT_SERVER", ""),
         .token = setting(claim ? "HOMEAGENT_CLAIM_TOKEN" : "HOMEAGENT_JOIN_TOKEN", ""),
-        .id = "", .user = setting("HOMEAGENT_SSH_USER", ""), .report_prefixes = true
+        .id = "", .user = setting("HOMEAGENT_SSH_USER", ""), .report_prefixes = true,
+        .startup_argc = argc, .startup_argv = argv
     };
     if (options(&agent, argc, argv) != 0)
         return 2;
@@ -169,7 +171,7 @@ int main(int argc, char **argv)
              "\",\"agent_version\":\"" HA_VERSION "\"}");
         return 0;
     }
-    if (!claim && strcmp(command, "daemon"))
+    if (!claim && !probe && strcmp(command, "daemon"))
         return 2;
     if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK)
         return 1;
@@ -178,9 +180,9 @@ int main(int argc, char **argv)
     signal(SIGPIPE, SIG_IGN);
 
     int result = 1;
-    int lock = lock_state(&agent, claim);
+    int lock = probe ? -1 : lock_state(&agent, claim);
     Buffer raw = {0};
-    int config_status = lock < 0 ? -1 : read_file(agent.config, &raw);
+    int config_status = !probe && lock < 0 ? -1 : read_file(agent.config, &raw);
     json_object *config = parse_json(raw.data, raw.length);
     free(raw.data);
     char *server = NULL;
@@ -210,7 +212,9 @@ int main(int argc, char **argv)
     if (!server || !*agent.token || strpbrk(agent.token, "\r\n") || (!claim && !identifier(agent.id)))
         goto done;
     agent.server = server;
-    if (claim)
+    if (probe)
+        result = probe_facts(&agent);
+    else if (claim)
         result = claim_device(&agent) == 0 ? 0 : 1;
     else {
         run_daemon(&agent, config);

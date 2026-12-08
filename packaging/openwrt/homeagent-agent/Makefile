@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=homeagent-agent-openwrt
-PKG_VERSION:=0.6.34
+PKG_VERSION:=0.6.35
 PKG_RELEASE:=1
 PKG_BUILD_FLAGS:=no-mips16
 
