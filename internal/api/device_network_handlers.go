@@ -109,21 +109,30 @@ func (s *Server) selectDeviceDesiredAddress(st *devicestate.DeviceIPv6State) err
 	if networkID == "" {
 		networkID = "home"
 	}
-	associated := strings.TrimSpace(os.Getenv("HOMEAGENT_DDNS_ROUTER_ID")) != "" && st.NetworkID == networkID
-	var candidates []netip.Addr
-	if s.PrefixStateService != nil {
-		prefixState, err := s.PrefixStateService.GetByNetwork(st.NetworkID)
-		if err != nil && !errors.Is(err, prefixstate.ErrNetworkNotFound) {
-			return err
+	ignoreRouterPrefix := false
+	if s.Registry != nil && st.DeviceID != "" {
+		if d, err := s.Registry.Get(st.DeviceID); err == nil {
+			ignoreRouterPrefix = d.DDNSIgnoreRouterPrefix
 		}
-		associated = associated || (prefixState != nil && prefixState.RouterDeviceID != "")
-		if associated && prefixState != nil {
-			prefixes, stale, err := s.PrefixStateService.GetActivePrefixes(st.NetworkID, now, 15*time.Minute)
-			if err != nil {
+	}
+	associated := false
+	var candidates []netip.Addr
+	if !ignoreRouterPrefix {
+		associated = strings.TrimSpace(os.Getenv("HOMEAGENT_DDNS_ROUTER_ID")) != "" && st.NetworkID == networkID
+		if s.PrefixStateService != nil {
+			prefixState, err := s.PrefixStateService.GetByNetwork(st.NetworkID)
+			if err != nil && !errors.Is(err, prefixstate.ErrNetworkNotFound) {
 				return err
 			}
-			if !stale {
-				candidates = prefixstate.Intersect(networkaddr.NormalizeAndFilterCandidates(st.ReportedAddresses, now), prefixes)
+			associated = associated || (prefixState != nil && prefixState.RouterDeviceID != "")
+			if associated && prefixState != nil {
+				prefixes, stale, err := s.PrefixStateService.GetActivePrefixes(st.NetworkID, now, 15*time.Minute)
+				if err != nil {
+					return err
+				}
+				if !stale {
+					candidates = prefixstate.Intersect(networkaddr.NormalizeAndFilterCandidates(st.ReportedAddresses, now), prefixes)
+				}
 			}
 		}
 	}
@@ -146,6 +155,27 @@ func (s *Server) selectDeviceDesiredAddress(st *devicestate.DeviceIPv6State) err
 		st.SyncUpdatedAt = now
 	}
 	return nil
+}
+
+func (s *Server) reconcileDeviceNetworkAfterPolicyChange(ctx context.Context, devID string) {
+	if s.DeviceStateService != nil {
+		s.networkStateMu.Lock()
+		st, err := s.DeviceStateService.Get(devID)
+		if err == nil && st != nil {
+			if selErr := s.selectDeviceDesiredAddress(st); selErr == nil {
+				_ = s.DeviceStateService.Save(*st)
+			}
+		}
+		s.networkStateMu.Unlock()
+		if err == nil && st != nil && s.DDNSService != nil {
+			go func() {
+				_ = s.DDNSService.ReconcileDevice(context.Background(), devID)
+			}()
+		}
+	}
+	if s.Health != nil {
+		_, _ = s.Health.EvaluateDevice(ctx, devID)
+	}
 }
 
 func (s *Server) getDeviceNetworkState(w http.ResponseWriter, r *http.Request) {

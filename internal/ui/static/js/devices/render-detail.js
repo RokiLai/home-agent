@@ -128,6 +128,13 @@ export function renderDeviceDetailView(deviceId, section = 'overview', options =
 		  <div class="card-header"><strong>DDNS 域名</strong></div>
 		  <div class="card-body">
 			<div id="deviceDomainBindingList" class="domain-binding-list text-muted">读取中…</div>
+			<div class="ddns-prefix-policy" style="margin-top:8px; padding-top:8px; border-top:1px solid var(--border-color); display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+			  <label class="font-sm" style="display:inline-flex; align-items:center; gap:6px; margin:0;">
+				<input type="checkbox" id="deviceDDNSIgnoreRouterPrefix" ${device.ddns_ignore_router_prefix ? 'checked' : ''} ${device.can_edit_ssh_port === false ? 'disabled' : ''} data-device-id="${escapeHTML(device.id)}" onchange="toggleDeviceDDNSIgnoreRouterPrefix(this.dataset.deviceId, this.checked)">
+				独立公网 IPv6（不按家庭路由器前缀过滤）
+			  </label>
+			  <span id="deviceDDNSIgnoreRouterPrefixFeedback" class="text-muted font-sm" role="status" aria-live="polite"></span>
+			</div>
 			<div style="display:flex; gap:8px; margin-top:8px; flex-wrap:wrap;">
 			  <select id="deviceDomainBindingType" class="form-control" style="width:auto; min-width:96px;" onchange="toggleDeviceDomainBindingType()">
 				<option value="AAAA" selected>AAAA</option>

@@ -42,6 +42,7 @@ type Device struct {
 	SyncError               string               `json:"sync_error,omitempty"`
 	SyncUpdatedAt           time.Time            `json:"sync_updated_at,omitempty"`
 	GitHubSyncEnabled       bool                 `json:"github_sync_enabled"`
+	DDNSIgnoreRouterPrefix  bool                 `json:"ddns_ignore_router_prefix,omitempty"`
 	GitHubStatus            string               `json:"github_status,omitempty"`
 	GitHubKeyID             int64                `json:"github_key_id,omitempty"`
 	GitHubFingerprint       string               `json:"github_fingerprint,omitempty"`

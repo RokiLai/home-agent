@@ -84,6 +84,15 @@ func (s *Service) getDeviceLock(deviceID string) *sync.Mutex {
 	return val.(*sync.Mutex)
 }
 
+// HasDevice reports whether the given device has an active legacy DDNS record configured.
+func (s *Service) HasDevice(deviceID string) bool {
+	if s == nil || !s.cfg.Enabled {
+		return false
+	}
+	devCfg, ok := s.cfg.Devices[deviceID]
+	return ok && devCfg.Record != ""
+}
+
 // ReconcileNetwork triggers reconciliation for all configured devices in the specified network.
 func (s *Service) ReconcileNetwork(ctx context.Context, networkID string) error {
 	var errs []error

@@ -6,6 +6,7 @@ import { renderGitHubDeviceMatrix, fetchGitHubStatus, handleToggleGitHubSync } f
 import { commandHeaders } from './actions-shared.js';
 
 const pendingSSHPorts = new Set();
+const pendingDDNSPolicies = new Set();
 let sshPortGeneration = 0;
 export function isSSHPortSaving(id) { return pendingSSHPorts.has(id); }
 export function copySSHCommand(button) { copyToClipboard(button.dataset.ssh, 'SSH 命令已复制'); }
@@ -51,8 +52,70 @@ export async function saveSSHPort(deviceId, restore = false) {
  }
 }
 
+export async function toggleDeviceDDNSIgnoreRouterPrefix(deviceId, checked) {
+  if (pendingDDNSPolicies.has(deviceId)) return;
+  const device = state.devices.find(d => d.id === deviceId);
+  if (!device || device.can_edit_ssh_port === false) return;
+  const checkbox = document.getElementById('deviceDDNSIgnoreRouterPrefix');
+  const feedback = document.getElementById('deviceDDNSIgnoreRouterPrefixFeedback');
+  const nextValue = Boolean(checked);
+  const matchesView = () =>
+    (state.currentPage !== 'deviceDetail' || (state.currentDetailDeviceId === deviceId && state.currentDetailSection === 'overview')) &&
+    (!checkbox || document.getElementById('deviceDDNSIgnoreRouterPrefix') === checkbox);
+
+  pendingDDNSPolicies.add(deviceId);
+  sshPortGeneration++;
+  if (checkbox) checkbox.disabled = true;
+  if (feedback) feedback.innerText = '正在保存…';
+
+  let updated = null;
+  let errMsg = '';
+  try {
+    const res = await apiFetch(`${state.serverHost}/api/v1/devices/${encodeURIComponent(deviceId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ddns_ignore_router_prefix: nextValue })
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const response = await res.json();
+    if (response.id !== deviceId || Boolean(response.ddns_ignore_router_prefix) !== nextValue) {
+      throw new Error('设备响应不匹配');
+    }
+    updated = response;
+    const index = state.devices.findIndex(d => d.id === deviceId);
+    if (index >= 0) state.devices[index] = updated;
+  } catch (err) {
+    errMsg = err?.message || '保存失败';
+    showToast(`保存独立公网 IPv6 设置失败：${errMsg}`, 'error');
+  } finally {
+    pendingDDNSPolicies.delete(deviceId);
+    sshPortGeneration++;
+    const inOverview = state.currentPage === 'deviceDetail' && state.currentDetailDeviceId === deviceId && state.currentDetailSection === 'overview';
+    if (updated) {
+      if (inOverview && document.getElementById('deviceDetailContainer')) {
+        renderDeviceDetailView(deviceId, 'overview');
+        const nextFeedback = document.getElementById('deviceDDNSIgnoreRouterPrefixFeedback');
+        if (nextFeedback) nextFeedback.innerText = nextValue ? '已开启独立公网 IPv6' : '已恢复路由器前缀过滤';
+      } else if (matchesView()) {
+        if (checkbox) {
+          checkbox.checked = nextValue;
+          checkbox.disabled = false;
+        }
+        if (feedback) feedback.innerText = nextValue ? '已开启独立公网 IPv6' : '已恢复路由器前缀过滤';
+      }
+      if (document.getElementById('deviceContainer')) renderDevices();
+    } else if (matchesView()) {
+      if (checkbox) {
+        checkbox.checked = !nextValue;
+        checkbox.disabled = false;
+      }
+      if (feedback) feedback.innerText = `保存失败：${errMsg}`;
+    }
+  }
+}
+
 export async function fetchDevices() {
-  if (state.isFetching || pendingSSHPorts.size > 0) return;
+  if (state.isFetching || pendingSSHPorts.size > 0 || pendingDDNSPolicies.size > 0) return;
   const portGeneration = sshPortGeneration;
   state.isFetching = true;
 
@@ -323,6 +386,7 @@ if (typeof window !== 'undefined') {
   window.handleDetailRemove = handleDetailRemove;
   window.handleDetailSync = handleDetailSync;
   window.saveSSHPort = saveSSHPort;
+  window.toggleDeviceDDNSIgnoreRouterPrefix = toggleDeviceDDNSIgnoreRouterPrefix;
   window.copySSHCommand = copySSHCommand;
   window.loadDeviceDetailGrants = loadDeviceDetailGrants;
 }

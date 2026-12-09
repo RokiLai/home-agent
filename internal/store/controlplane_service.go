@@ -106,6 +106,7 @@ func (service *ControlPlaneService) claimDeviceInSnapshot(snapshot *ControlPlane
 			candidate.Alias = existing.Alias
 			candidate.GitHubSyncEnabled = existing.GitHubSyncEnabled
 			candidate.SSHPortOverride = existing.SSHPortOverride
+			candidate.DDNSIgnoreRouterPrefix = existing.DDNSIgnoreRouterPrefix
 			break
 		}
 	}

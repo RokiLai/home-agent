@@ -189,7 +189,7 @@ test('createServerDomainBinding guards in-flight requests and refreshes on fqdn 
 
 test('device domain binding renders lifecycle actions and executes revision-safe requests', async () => {
   const elements = new Map([
-    ['deviceDomainBindings', { dataset: {} }],
+    ['deviceDomainBindings', { dataset: { deviceId: 'device-1' } }],
     ['deviceDomainBindingList', { innerHTML: '', textContent: '' }]
   ]);
   globalThis.window = { location: { origin: 'http://homeagent.test' } };
@@ -377,4 +377,52 @@ test('createDeviceDomainBinding guards in-flight requests and refreshes on fqdn 
   assert.match(toastMsg.innerText, /已被占用或已存在/);
   // Input should not be cleared on failure
   assert.equal(input.value, 'hk-vps.rokilai.online');
+});
+
+test('device overview exposes independent public IPv6 toggle and reverts on PATCH failure', async () => {
+  assert.match(render, /id="deviceDDNSIgnoreRouterPrefix"/);
+  assert.match(render, /onchange="toggleDeviceDDNSIgnoreRouterPrefix\(this\.dataset\.deviceId, this\.checked\)"/);
+
+  const checkbox = { checked: true, disabled: false };
+  const feedback = { innerText: '' };
+  const toast = { classList: { remove() {}, add() {} } };
+  const toastMsg = { innerText: '' };
+  const elements = new Map([
+    ['deviceDDNSIgnoreRouterPrefix', checkbox],
+    ['deviceDDNSIgnoreRouterPrefixFeedback', feedback],
+    ['toast', toast],
+    ['toastMsg', toastMsg]
+  ]);
+  globalThis.window = { location: { origin: 'http://homeagent.test' } };
+  globalThis.localStorage = { getItem() { return null; } };
+  globalThis.document = { getElementById(id) { return elements.get(id) || null; }, querySelectorAll() { return []; } };
+
+  const { state } = await import('../static/js/state.js');
+  const { toggleDeviceDDNSIgnoreRouterPrefix } = await import('../static/js/devices/actions.js');
+  state.currentPage = 'deviceDetail';
+  state.currentDetailDeviceId = 'vps-hk';
+  state.currentDetailSection = 'overview';
+  state.devices = [{ id: 'vps-hk', hostname: 'vps-hk', can_edit_ssh_port: true, ddns_ignore_router_prefix: false }];
+
+  const requests = [];
+  globalThis.fetch = async (url, options = {}) => {
+    requests.push({ url, options });
+    return new Response(JSON.stringify({ id: 'vps-hk', hostname: 'vps-hk', can_edit_ssh_port: true, ddns_ignore_router_prefix: true }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  await toggleDeviceDDNSIgnoreRouterPrefix('vps-hk', true);
+  assert.equal(requests.length, 1);
+  assert.match(requests[0].url, /\/api\/v1\/devices\/vps-hk$/);
+  assert.equal(requests[0].options.method, 'PATCH');
+  assert.deepEqual(JSON.parse(requests[0].options.body), { ddns_ignore_router_prefix: true });
+  assert.equal(state.devices[0].ddns_ignore_router_prefix, true);
+  assert.equal(checkbox.disabled, false);
+  assert.match(feedback.innerText, /已开启独立公网 IPv6/);
+
+  checkbox.checked = false;
+  globalThis.fetch = async () => new Response('boom', { status: 500 });
+  await toggleDeviceDDNSIgnoreRouterPrefix('vps-hk', false);
+  assert.equal(state.devices[0].ddns_ignore_router_prefix, true);
+  assert.equal(checkbox.checked, true);
+  assert.equal(checkbox.disabled, false);
+  assert.match(feedback.innerText, /500/);
 });

@@ -176,6 +176,7 @@ type networkDDNSBundle struct {
 	devStateSvc              *devicestate.Service
 	prefixStateSvc           *prefixstate.Service
 	ddnsSvc                  *ddns.Service
+	domainBindingSvc         *domainbinding.Service
 	serverNetworkCoord       *servernetwork.Coordinator
 	serverIPv6Collector      *servernetwork.Collector
 	domainBindingCoordinator *domainbinding.Coordinator
@@ -304,6 +305,7 @@ func initNetworkAndDDNS(c config, r *registry.Registry, authCP *authControlPlane
 		devStateSvc:              devStateSvc,
 		prefixStateSvc:           prefixStateSvc,
 		ddnsSvc:                  ddnsSvc,
+		domainBindingSvc:         authCP.domainBindingService,
 		serverNetworkCoord:       serverNetworkCoord,
 		serverIPv6Collector:      serverIPv6Collector,
 		domainBindingCoordinator: domainBindingCoordinator,
@@ -318,9 +320,10 @@ func initHealthAndAlerting(c config, r *registry.Registry, eventBroker *broker.B
 		aclPath:       filepath.Join(c.dataDir, "acl.yaml"),
 		adminPub:      pub,
 		devState:      netBundle.devStateSvc,
-		prefixState:   netBundle.prefixStateSvc,
-		ddnsSvc:       netBundle.ddnsSvc,
-		cmdRepo:       commandRepo,
+		prefixState:    netBundle.prefixStateSvc,
+		ddnsSvc:        netBundle.ddnsSvc,
+		domainBindings: netBundle.domainBindingSvc,
+		cmdRepo:        commandRepo,
 		versionStatus: versionStatusSvc,
 	}
 
