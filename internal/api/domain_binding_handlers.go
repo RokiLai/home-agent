@@ -151,6 +151,9 @@ func (s *Server) enableScopedDomainBinding(w http.ResponseWriter, r *http.Reques
 		writeDomainBindingError(w, err)
 		return
 	}
+	if sourceType == domainbinding.SourceDevice && s.Health != nil {
+		_, _ = s.Health.EvaluateDevice(r.Context(), sourceID)
+	}
 	writeJSON(w, http.StatusOK, binding)
 }
 func (s *Server) disableDeviceDomainBinding(w http.ResponseWriter, r *http.Request) {
@@ -177,6 +180,9 @@ func (s *Server) disableScopedDomainBinding(w http.ResponseWriter, r *http.Reque
 		writeDomainBindingError(w, err)
 		return
 	}
+	if sourceType == domainbinding.SourceDevice && s.Health != nil {
+		_, _ = s.Health.EvaluateDevice(r.Context(), sourceID)
+	}
 	writeJSON(w, http.StatusOK, binding)
 }
 func (s *Server) deleteDeviceDomainBinding(w http.ResponseWriter, r *http.Request) {
@@ -202,6 +208,9 @@ func (s *Server) deleteScopedDomainBinding(w http.ResponseWriter, r *http.Reques
 	if err != nil {
 		writeDomainBindingError(w, err)
 		return
+	}
+	if sourceType == domainbinding.SourceDevice && s.Health != nil {
+		_, _ = s.Health.EvaluateDevice(r.Context(), sourceID)
 	}
 	writeJSON(w, http.StatusOK, binding)
 }

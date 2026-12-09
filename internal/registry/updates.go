@@ -63,6 +63,15 @@ func (r *Registry) UpdateMAC(id string, mac string) (device.Device, error) {
 	return d, nil
 }
 
+// DevicePatch 描述对受管设备可变属性的原子补丁更新。
+type DevicePatch struct {
+	Alias                  *string
+	MAC                    *string
+	GitHubSyncEnabled      *bool
+	SSHPortOverride        *int
+	DDNSIgnoreRouterPrefix *bool
+}
+
 // UpdateDevice 原子更新设备的别名、MAC 地址与 GitHub 同步开关。
 func (r *Registry) UpdateDevice(id string, alias *string, mac *string, gitHubSyncEnabled *bool) (device.Device, error) {
 	return r.UpdateDeviceWithSSHPort(id, alias, mac, gitHubSyncEnabled, nil)
@@ -70,30 +79,40 @@ func (r *Registry) UpdateDevice(id string, alias *string, mac *string, gitHubSyn
 
 // UpdateDeviceWithSSHPort atomically applies properties and an optional manual port.
 func (r *Registry) UpdateDeviceWithSSHPort(id string, alias *string, mac *string, gitHubSyncEnabled *bool, port *int) (device.Device, error) {
+	return r.PatchDevice(id, DevicePatch{
+		Alias:             alias,
+		MAC:               mac,
+		GitHubSyncEnabled: gitHubSyncEnabled,
+		SSHPortOverride:   port,
+	})
+}
+
+// PatchDevice 原子应用设备属性补丁并持久化。
+func (r *Registry) PatchDevice(id string, patch DevicePatch) (device.Device, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	d, ok := r.devices[id]
 	if !ok {
 		return device.Device{}, ErrNotFound
 	}
-	if port != nil {
-		if *port < 0 || *port > 65535 {
+	if patch.SSHPortOverride != nil {
+		if *patch.SSHPortOverride < 0 || *patch.SSHPortOverride > 65535 {
 			return device.Device{}, fmt.Errorf("invalid ssh_port_override")
 		}
 		if err := device.NormalizeSSHPorts(&d); err != nil {
 			return device.Device{}, err
 		}
-		d.SSHPortOverride = *port
+		d.SSHPortOverride = *patch.SSHPortOverride
 		if err := device.NormalizeSSHPorts(&d); err != nil {
 			return device.Device{}, err
 		}
 	}
 	now := time.Now().UTC()
-	if alias != nil {
-		d.Alias = strings.TrimSpace(*alias)
+	if patch.Alias != nil {
+		d.Alias = strings.TrimSpace(*patch.Alias)
 	}
-	if mac != nil {
-		clean := strings.TrimSpace(*mac)
+	if patch.MAC != nil {
+		clean := strings.TrimSpace(*patch.MAC)
 		if clean != "" {
 			_, norm, err := wol.ParseAndValidateMAC(clean)
 			if err != nil {
@@ -104,9 +123,12 @@ func (r *Registry) UpdateDeviceWithSSHPort(id string, alias *string, mac *string
 			d.MAC = ""
 		}
 	}
-	if gitHubSyncEnabled != nil {
-		d.GitHubSyncEnabled = *gitHubSyncEnabled
+	if patch.GitHubSyncEnabled != nil {
+		d.GitHubSyncEnabled = *patch.GitHubSyncEnabled
 		d.GitHubUpdatedAt = now
+	}
+	if patch.DDNSIgnoreRouterPrefix != nil {
+		d.DDNSIgnoreRouterPrefix = *patch.DDNSIgnoreRouterPrefix
 	}
 	d.UpdatedAt = now
 	old := r.devices[id]

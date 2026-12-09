@@ -12,6 +12,7 @@ import (
 	"homeagent/internal/ddns"
 	"homeagent/internal/device"
 	"homeagent/internal/devicestate"
+	"homeagent/internal/domainbinding"
 	"homeagent/internal/githubrelease"
 	"homeagent/internal/health"
 	"homeagent/internal/openwrtagent"
@@ -27,10 +28,11 @@ type serverHealthAdapters struct {
 	syncer        *sshsync.Controller
 	aclPath       string
 	adminPub      string
-	devState      *devicestate.Service
-	prefixState   *prefixstate.Service
-	ddnsSvc       *ddns.Service
-	cmdRepo       command.Repository
+	devState       *devicestate.Service
+	prefixState    *prefixstate.Service
+	ddnsSvc        *ddns.Service
+	domainBindings *domainbinding.Service
+	cmdRepo        command.Repository
 	versionStatus *versionstatus.Service
 }
 
@@ -122,29 +124,21 @@ func (a *serverHealthAdapters) GetDeviceDesiredKeySet(ctx context.Context, devic
 	return 0, hash, true, nil
 }
 
-func (a *serverHealthAdapters) GetDeviceDDNSState(ctx context.Context, deviceID string) (*health.DDNSDeviceState, error) {
-	if a.devState == nil {
-		return nil, nil
+func (a *serverHealthAdapters) isPrefixStale(networkID string, ignoreRouterPrefix bool) bool {
+	if ignoreRouterPrefix || a.prefixState == nil || networkID == "" {
+		return false
 	}
-	st, err := a.devState.Get(deviceID)
-	if err != nil || st == nil {
-		return nil, nil
-	}
-	prefixStale := false
-	if a.prefixState != nil && st.NetworkID != "" {
-		ps, pErr := a.prefixState.GetByNetwork(st.NetworkID)
-		if pErr == nil && ps != nil && !ps.LastSeenAt.IsZero() && time.Now().UTC().Sub(ps.LastSeenAt) > 15*time.Minute {
-			prefixStale = true
-		}
-	}
+	ps, err := a.prefixState.GetByNetwork(networkID)
+	return err == nil && ps != nil && !ps.LastSeenAt.IsZero() && time.Now().UTC().Sub(ps.LastSeenAt) > 15*time.Minute
+}
 
+func (a *serverHealthAdapters) buildLegacyDDNSHealthState(st *devicestate.DeviceIPv6State, ignoreRouterPrefix bool) *health.DDNSDeviceState {
 	inGrace := false
 	var graceUntil time.Time
 	if st.GracePeriodEnd != nil {
 		graceUntil = *st.GracePeriodEnd
 		inGrace = time.Now().UTC().Before(graceUntil)
 	}
-
 	return &health.DDNSDeviceState{
 		Enabled:       true,
 		SyncStatus:    st.SyncStatus,
@@ -153,8 +147,77 @@ func (a *serverHealthAdapters) GetDeviceDDNSState(ctx context.Context, deviceID 
 		AppliedIPv6:   st.AppliedAddress,
 		InGracePeriod: inGrace,
 		GraceUntil:    graceUntil,
-		PrefixStale:   prefixStale,
-	}, nil
+		PrefixStale:   a.isPrefixStale(st.NetworkID, ignoreRouterPrefix),
+	}
+}
+
+func (a *serverHealthAdapters) GetDeviceDDNSState(ctx context.Context, deviceID string) (*health.DDNSDeviceState, error) {
+	ignoreRouterPrefix := false
+	if a.reg != nil {
+		if d, err := a.reg.Get(deviceID); err == nil {
+			ignoreRouterPrefix = d.DDNSIgnoreRouterPrefix
+		}
+	}
+
+	legacyEnabled := a.ddnsSvc != nil && a.ddnsSvc.HasDevice(deviceID)
+	var activeAAAABindings []domainbinding.Binding
+	if a.domainBindings != nil {
+		if bindings, err := a.domainBindings.List(ctx, domainbinding.SourceDevice, deviceID); err == nil {
+			for _, b := range bindings {
+				if b.ConfigState == domainbinding.ConfigEnabled && b.EffectiveRecordType() == domainbinding.RecordTypeAAAA {
+					activeAAAABindings = append(activeAAAABindings, b)
+				}
+			}
+		}
+	}
+
+	var st *devicestate.DeviceIPv6State
+	if a.devState != nil {
+		loaded, err := a.devState.Get(deviceID)
+		if err == nil {
+			st = loaded
+		}
+	}
+
+	// Preserve direct legacy/unit-test adapter behavior when neither controller is wired.
+	if a.domainBindings == nil && a.ddnsSvc == nil {
+		if st == nil {
+			return nil, nil
+		}
+		return a.buildLegacyDDNSHealthState(st, ignoreRouterPrefix), nil
+	}
+
+	if !legacyEnabled && len(activeAAAABindings) == 0 {
+		return &health.DDNSDeviceState{Enabled: false}, nil
+	}
+
+	var res *health.DDNSDeviceState
+	if st != nil && legacyEnabled {
+		res = a.buildLegacyDDNSHealthState(st, ignoreRouterPrefix)
+	} else {
+		res = &health.DDNSDeviceState{Enabled: true}
+		if st != nil {
+			res.DesiredIPv6 = st.DesiredAddress
+			res.PrefixStale = a.isPrefixStale(st.NetworkID, ignoreRouterPrefix)
+		}
+	}
+
+	for _, b := range activeAAAABindings {
+		if b.RuntimeState == domainbinding.RuntimeFailed {
+			res.SyncStatus = "failed"
+			if b.LastError != "" {
+				res.SyncError = b.LastError
+			} else if res.SyncError == "" {
+				res.SyncError = "domain binding sync failed"
+			}
+		}
+		if b.LastAppliedIPv6 != "" && (b.RuntimeState == domainbinding.RuntimeSynced || b.RuntimeState == domainbinding.RuntimeStale) {
+			if res.AppliedIPv6 == "" || (res.DesiredIPv6 != "" && b.LastAppliedIPv6 != res.DesiredIPv6) {
+				res.AppliedIPv6 = b.LastAppliedIPv6
+			}
+		}
+	}
+	return res, nil
 }
 
 func (a *serverHealthAdapters) GetLatestCommand(ctx context.Context, deviceID string, kind string) (*health.CommandSummary, error) {

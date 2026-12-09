@@ -14,6 +14,7 @@ import (
 	"homeagent/internal/broker"
 	"homeagent/internal/command"
 	"homeagent/internal/device"
+	"homeagent/internal/registry"
 	"homeagent/internal/sshsync"
 	"homeagent/internal/wol"
 )
@@ -66,10 +67,11 @@ func (s *Server) getDevice(w http.ResponseWriter, r *http.Request) {
 }
 
 type updateDeviceReq struct {
-	Alias             *string         `json:"alias,omitempty"`
-	MAC               *string         `json:"mac,omitempty"`
-	GitHubSyncEnabled *bool           `json:"github_sync_enabled,omitempty"`
-	SSHPortOverride   json.RawMessage `json:"ssh_port_override,omitempty"`
+	Alias                  *string         `json:"alias,omitempty"`
+	MAC                    *string         `json:"mac,omitempty"`
+	GitHubSyncEnabled      *bool           `json:"github_sync_enabled,omitempty"`
+	SSHPortOverride        json.RawMessage `json:"ssh_port_override,omitempty"`
+	DDNSIgnoreRouterPrefix *bool           `json:"ddns_ignore_router_prefix,omitempty"`
 }
 
 func (s *Server) patchDevice(w http.ResponseWriter, r *http.Request) {
@@ -110,7 +112,13 @@ func (s *Server) patchDevice(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	updated, err := s.Registry.UpdateDeviceWithSSHPort(devID, req.Alias, req.MAC, req.GitHubSyncEnabled, port)
+	updated, err := s.Registry.PatchDevice(devID, registry.DevicePatch{
+		Alias:                  req.Alias,
+		MAC:                    req.MAC,
+		GitHubSyncEnabled:      req.GitHubSyncEnabled,
+		SSHPortOverride:        port,
+		DDNSIgnoreRouterPrefix: req.DDNSIgnoreRouterPrefix,
+	})
 	if err != nil {
 		statusError(w, err)
 		return
@@ -133,6 +141,10 @@ func (s *Server) patchDevice(w http.ResponseWriter, r *http.Request) {
 				s.pushGitHubRevoke(devID, "sync_disabled")
 			}
 		}
+	}
+
+	if req.DDNSIgnoreRouterPrefix != nil {
+		s.reconcileDeviceNetworkAfterPolicyChange(r.Context(), devID)
 	}
 
 	writeJSON(w, 200, s.deviceDTOForRequest(r, updated))

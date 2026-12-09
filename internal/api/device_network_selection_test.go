@@ -8,13 +8,17 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"homeagent/internal/device"
 	"homeagent/internal/devicestate"
+	"homeagent/internal/health"
 	"homeagent/internal/networkaddr"
 	"homeagent/internal/prefixstate"
+	"homeagent/internal/registry"
 )
 
 func TestDeviceNetworkSelection(t *testing.T) {
@@ -270,5 +274,166 @@ func TestConcurrentRouterAndDeviceReportsKeepLatestRevision(t *testing.T) {
 	}
 	if state.Revision != 10 || state.DesiredAddress != "240e:2::a" {
 		t.Fatalf("final %+v", state)
+	}
+}
+
+func TestDeviceSelectionIgnoreRouterPrefixBypassesHomePrefixesAndSurvivesRouterUpdates(t *testing.T) {
+	t.Setenv("HOMEAGENT_DDNS_ROUTER_ID", "router-1")
+	t.Setenv("HOMEAGENT_DDNS_NETWORK_ID", "home")
+
+	now := time.Now().UTC()
+	reg, err := registry.Open(filepath.Join(t.TempDir(), "devices.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []device.Device{
+		{ID: "vps-hk", Hostname: "vps-hk", OS: "linux", Arch: "amd64", SSHUser: "root", SSHPort: 22, PublicKey: "ssh-ed25519 AAAA", DDNSIgnoreRouterPrefix: true},
+		{ID: "lan-1", Hostname: "lan-1", OS: "linux", Arch: "amd64", SSHUser: "root", SSHPort: 22, PublicKey: "ssh-ed25519 BBBB"},
+	} {
+		if _, err := reg.Save(d); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	states := devicestate.NewService(nil)
+	_, _, err = states.UpdateReportedAddresses("vps-hk", "home", 1, now, []networkaddr.ReportedIPv6Address{{Address: "2a12:bec0:168:166::"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = states.UpdateReportedAddresses("lan-1", "home", 1, now, []networkaddr.ReportedIPv6Address{{Address: "240e:2::10"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	prefStore := prefixstate.NewMemoryStore()
+	for _, ps := range []prefixstate.RouterPrefixState{
+		{NetworkID: "home", RouterDeviceID: "router-1", LastSeenAt: now, Prefixes: []prefixstate.ReportedIPv6Prefix{{Prefix: "240e:2::/64"}}},
+		{NetworkID: "home", RouterDeviceID: "router-1", LastSeenAt: now.Add(-time.Hour), Prefixes: []prefixstate.ReportedIPv6Prefix{{Prefix: "240e:2::/64"}}},
+		{NetworkID: "home", RouterDeviceID: "router-1", LastSeenAt: now, Prefixes: nil},
+	} {
+		if err := prefStore.Save(ps); err != nil {
+			t.Fatal(err)
+		}
+		s := &Server{Registry: reg, DeviceStateService: states, PrefixStateService: prefixstate.NewService(prefStore)}
+		vpsState, _ := states.Get("vps-hk")
+		if err := s.selectDeviceDesiredAddress(vpsState); err != nil {
+			t.Fatal(err)
+		}
+		if vpsState.DesiredAddress != "2a12:bec0:168:166::" {
+			t.Fatalf("vps-hk desired = %q, want 2a12:bec0:168:166::", vpsState.DesiredAddress)
+		}
+	}
+
+	s := &Server{Registry: reg, DeviceStateService: states, PrefixStateService: prefixstate.NewService(prefStore)}
+	routerSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.SetPathValue("id", "router-1")
+		s.putRouterPrefixes(w, r)
+	}))
+	defer routerSrv.Close()
+	body, _ := json.Marshal(map[string]any{
+		"network_id":  "home",
+		"revision":    2,
+		"observed_at": now,
+		"prefixes":    []prefixstate.ReportedIPv6Prefix{{Prefix: "240e:9::/64"}},
+	})
+	req, _ := http.NewRequest(http.MethodPut, routerSrv.URL, bytes.NewReader(body))
+	resp, err := routerSrv.Client().Do(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("putRouterPrefixes status=%v err=%v", resp, err)
+	}
+	_ = resp.Body.Close()
+	vpsAfter, _ := states.Get("vps-hk")
+	lanAfter, _ := states.Get("lan-1")
+	if vpsAfter.DesiredAddress != "2a12:bec0:168:166::" || lanAfter.DesiredAddress != "" {
+		t.Fatalf("unexpected after router update: vps=%q lan=%q", vpsAfter.DesiredAddress, lanAfter.DesiredAddress)
+	}
+}
+
+func TestDeviceDDNSIgnoreRouterPrefixPATCHRecalculatesAndSurvivesFacts(t *testing.T) {
+	t.Setenv("HOMEAGENT_DDNS_ROUTER_ID", "router-1")
+	t.Setenv("HOMEAGENT_DDNS_NETWORK_ID", "home")
+
+	now := time.Now().UTC()
+	reg, err := registry.Open(filepath.Join(t.TempDir(), "devices.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.Save(device.Device{ID: "vps-hk", Hostname: "vps-hk", OS: "linux", Arch: "amd64", SSHUser: "root", SSHPort: 22, PublicKey: "ssh-ed25519 AAAA"}); err != nil {
+		t.Fatal(err)
+	}
+	states := devicestate.NewService(nil)
+	prefStore := prefixstate.NewMemoryStore()
+	_ = prefStore.Save(prefixstate.RouterPrefixState{
+		NetworkID:      "home",
+		RouterDeviceID: "router-1",
+		LastSeenAt:     now,
+		Prefixes:       []prefixstate.ReportedIPv6Prefix{{Prefix: "240e:2::/64"}},
+	})
+	healthRepo, _ := health.NewFileRepository(filepath.Join(t.TempDir(), "health"))
+	healthSvc := health.NewService(health.ServiceConfig{Config: health.DefaultEvaluatorConfig(), Repo: healthRepo})
+	h := (&Server{
+		Registry:           reg,
+		DeviceStateService: states,
+		PrefixStateService: prefixstate.NewService(prefStore),
+		Health:             healthSvc,
+		Token:              "test-token",
+	}).Handler()
+
+	// Initial report while in "home" with router prefix filtering active clears DesiredAddress.
+	netBody, _ := json.Marshal(map[string]any{
+		"network_id":     "home",
+		"revision":       1,
+		"observed_at":    now,
+		"ipv6_addresses": []networkaddr.ReportedIPv6Address{{Address: "2a12:bec0:168:166::"}},
+	})
+	reqNet := httptest.NewRequest(http.MethodPut, "/api/v1/devices/vps-hk/network-state", bytes.NewReader(netBody))
+	reqNet.Header.Set("Authorization", "Bearer test-token")
+	recNet := httptest.NewRecorder()
+	h.ServeHTTP(recNet, reqNet)
+	if recNet.Code != http.StatusOK {
+		t.Fatalf("network-state status %d: %s", recNet.Code, recNet.Body.String())
+	}
+	if st, _ := states.Get("vps-hk"); st.DesiredAddress != "" {
+		t.Fatalf("expected empty desired before opt-out, got %q", st.DesiredAddress)
+	}
+
+	// Enabling ddns_ignore_router_prefix via PATCH immediately selects the reported public IPv6.
+	reqEnable := httptest.NewRequest(http.MethodPatch, "/api/v1/devices/vps-hk", strings.NewReader(`{"ddns_ignore_router_prefix":true}`))
+	reqEnable.Header.Set("Authorization", "Bearer test-token")
+	recEnable := httptest.NewRecorder()
+	h.ServeHTTP(recEnable, reqEnable)
+	if recEnable.Code != http.StatusOK {
+		t.Fatalf("patch enable status %d: %s", recEnable.Code, recEnable.Body.String())
+	}
+	var dto map[string]any
+	if err := json.Unmarshal(recEnable.Body.Bytes(), &dto); err != nil || dto["ddns_ignore_router_prefix"] != true {
+		t.Fatalf("unexpected patch dto: %s err=%v", recEnable.Body.String(), err)
+	}
+	if st, _ := states.Get("vps-hk"); st.DesiredAddress != "2a12:bec0:168:166::" {
+		t.Fatalf("expected immediate desired recalculation, got %q", st.DesiredAddress)
+	}
+
+	// Agent facts report does not reset ddns_ignore_router_prefix.
+	reqFacts := httptest.NewRequest(http.MethodPut, "/api/v1/devices/vps-hk/facts", strings.NewReader(`{"hostname":"vps-hk","os":"linux","arch":"amd64","ssh_user":"root","ssh_port":22,"addresses":["2a12:bec0:168:166::"]}`))
+	reqFacts.Header.Set("Authorization", "Bearer test-token")
+	recFacts := httptest.NewRecorder()
+	h.ServeHTTP(recFacts, reqFacts)
+	if recFacts.Code != http.StatusOK {
+		t.Fatalf("facts status %d: %s", recFacts.Code, recFacts.Body.String())
+	}
+	if got, _ := reg.Get("vps-hk"); !got.DDNSIgnoreRouterPrefix {
+		t.Fatal("putDeviceFacts reset ddns_ignore_router_prefix")
+	}
+
+	// Disabling ddns_ignore_router_prefix re-applies router prefix filtering immediately.
+	reqDisable := httptest.NewRequest(http.MethodPatch, "/api/v1/devices/vps-hk", strings.NewReader(`{"ddns_ignore_router_prefix":false}`))
+	reqDisable.Header.Set("Authorization", "Bearer test-token")
+	recDisable := httptest.NewRecorder()
+	h.ServeHTTP(recDisable, reqDisable)
+	if recDisable.Code != http.StatusOK {
+		t.Fatalf("patch disable status %d: %s", recDisable.Code, recDisable.Body.String())
+	}
+	if st, _ := states.Get("vps-hk"); st.DesiredAddress != "" {
+		t.Fatalf("expected empty desired after re-enabling prefix filter, got %q", st.DesiredAddress)
 	}
 }

@@ -117,6 +117,7 @@ func (r *Registry) SaveWithSSHPortReport(d device.Device, report *int) (device.D
 	if old, ok := r.devices[d.ID]; ok {
 		d.SSHPortOverride = old.SSHPortOverride
 		d.SSHPortReported = old.SSHPortReported
+		d.DDNSIgnoreRouterPrefix = old.DDNSIgnoreRouterPrefix
 		if d.SSHPortReported == 0 {
 			d.SSHPortReported = old.SSHPort
 		}

@@ -11,9 +11,16 @@ import (
 
 	"homeagent/internal/command"
 	commandfile "homeagent/internal/command/file"
+	"homeagent/internal/ddns"
 	"homeagent/internal/device"
+	"homeagent/internal/devicestate"
+	"homeagent/internal/domainbinding"
 	"homeagent/internal/githubrelease"
+	"homeagent/internal/health"
+	"homeagent/internal/prefixstate"
 	"homeagent/internal/registry"
+	"homeagent/internal/store"
+	"homeagent/internal/store/filestore"
 	"homeagent/internal/versionstatus"
 )
 
@@ -154,5 +161,153 @@ func TestServerHealthAdaptersGetLatestCommandExtractsTargetVersion(t *testing.T)
 	summary2, err := adapters.GetLatestCommand(context.Background(), "dev-2", "upgrade")
 	if err != nil || summary2 == nil || summary2.TargetVersion != "v0.6.35" {
 		t.Fatalf("dev-2 summary = %+v, err=%v", summary2, err)
+	}
+}
+
+func TestServerHealthAdaptersGetDeviceDDNSState(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now().UTC()
+	dir := t.TempDir()
+
+	reg, err := registry.Open(filepath.Join(dir, "devices.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cpRepo, err := filestore.OpenControlPlane(filepath.Join(dir, "control.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cpSvc := store.NewControlPlaneService(cpRepo)
+	seqNow := now
+	bindingSvc := domainbinding.NewService(cpSvc, func() time.Time {
+		seqNow = seqNow.Add(time.Millisecond)
+		return seqNow
+	})
+
+	devStateSvc := devicestate.NewService(nil)
+	prefStore := prefixstate.NewMemoryStore()
+	_ = prefStore.Save(prefixstate.RouterPrefixState{
+		NetworkID:      "home",
+		RouterDeviceID: "router-1",
+		LastSeenAt:     now.Add(-30 * time.Minute),
+		Prefixes:       []prefixstate.ReportedIPv6Prefix{{Prefix: "240e:2::/64"}},
+	})
+	prefSvc := prefixstate.NewService(prefStore)
+	ddnsSvc := ddns.NewService(ddns.Config{Enabled: false}, devStateSvc, prefSvc, nil, nil)
+
+	devices := []device.Device{
+		{ID: "dev-unconfigured", Hostname: "unconf", OS: "linux", Arch: "amd64", SSHUser: "root", SSHPort: 22, PublicKey: "ssh-ed25519 AAAA"},
+		{ID: "dev-cname-only", Hostname: "cname", OS: "linux", Arch: "amd64", SSHUser: "root", SSHPort: 22, PublicKey: "ssh-ed25519 BBBB"},
+		{ID: "vps-hk-ok", Hostname: "vps-hk", OS: "linux", Arch: "amd64", SSHUser: "root", SSHPort: 22, PublicKey: "ssh-ed25519 CCCC", DDNSIgnoreRouterPrefix: true},
+		{ID: "vps-hk-fail", Hostname: "vps-fail", OS: "linux", Arch: "amd64", SSHUser: "root", SSHPort: 22, PublicKey: "ssh-ed25519 DDDD", DDNSIgnoreRouterPrefix: true},
+		{ID: "dev-no-ip", Hostname: "no-ip", OS: "linux", Arch: "amd64", SSHUser: "root", SSHPort: 22, PublicKey: "ssh-ed25519 EEEE"},
+	}
+	for _, d := range devices {
+		if _, err := reg.Save(d); err != nil {
+			t.Fatal(err)
+		}
+		_ = devStateSvc.Save(devicestate.DeviceIPv6State{DeviceID: d.ID, NetworkID: "home", Revision: 1})
+	}
+	_ = devStateSvc.Save(devicestate.DeviceIPv6State{
+		DeviceID:       "vps-hk-ok",
+		NetworkID:      "home",
+		Revision:       2,
+		DesiredAddress: "2a12:bec0:168:166::",
+	})
+	_ = devStateSvc.Save(devicestate.DeviceIPv6State{
+		DeviceID:       "vps-hk-fail",
+		NetworkID:      "home",
+		Revision:       2,
+		DesiredAddress: "2a12:bec0:168:167::",
+	})
+
+	var cpRev uint64
+	create := func(devID, fqdn string, rtype domainbinding.RecordType, target string) domainbinding.Binding {
+		t.Helper()
+		b, err := bindingSvc.Create(ctx, domainbinding.CreateCommand{
+			SourceType:       domainbinding.SourceDevice,
+			SourceID:         devID,
+			OwnerUserID:      "admin",
+			FQDN:             fqdn,
+			RecordType:       rtype,
+			TargetFQDN:       target,
+			ExpectedRevision: cpRev,
+			TTL:              120,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cpRev = b.ControlPlaneRevision
+		return b
+	}
+
+	_ = create("dev-cname-only", "app.rokilai.online", domainbinding.RecordTypeCNAME, "rokilai.online")
+	dis := create("dev-cname-only", "dis.rokilai.online", domainbinding.RecordTypeAAAA, "")
+	if dis, err := bindingSvc.Disable(ctx, dis.BindingID, dis.Revision); err != nil {
+		t.Fatal(err)
+	} else {
+		cpRev = dis.ControlPlaneRevision
+	}
+
+	bOK := create("vps-hk-ok", "vps-hk.rokilai.online", domainbinding.RecordTypeAAAA, "")
+	if _, err := bindingSvc.RecordObservation(ctx, bOK, domainbinding.RecordObservation{
+		Exists: true, RecordID: "rec-ok", RecordType: domainbinding.RecordTypeAAAA, IPv6: "2a12:bec0:168:166::", TTL: 120,
+	}, domainbinding.RuntimeSynced, ""); err != nil {
+		t.Fatal(err)
+	}
+	taskOK, err := bindingSvc.QueueDesiredAddress(ctx, bOK.BindingID, bOK.Revision, "2a12:bec0:168:166::")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bindingSvc.MarkTaskSyncing(ctx, taskOK.TaskID); err != nil {
+		t.Fatal(err)
+	}
+	if err := bindingSvc.CompleteTask(ctx, taskOK.TaskID, domainbinding.RecordObservation{
+		Exists: true, RecordID: "rec-ok", RecordType: domainbinding.RecordTypeAAAA, IPv6: "2a12:bec0:168:166::", TTL: 120,
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	bFail := create("vps-hk-fail", "vps-fail.rokilai.online", domainbinding.RecordTypeAAAA, "")
+	if _, err := bindingSvc.RecordObservation(ctx, bFail, domainbinding.RecordObservation{RecordType: domainbinding.RecordTypeAAAA}, domainbinding.RuntimeFailed, "cloudflare api error"); err != nil {
+		t.Fatal(err)
+	}
+	_ = create("dev-no-ip", "noip.rokilai.online", domainbinding.RecordTypeAAAA, "")
+
+	adapters := &serverHealthAdapters{
+		reg:            reg,
+		devState:       devStateSvc,
+		prefixState:    prefSvc,
+		ddnsSvc:        ddnsSvc,
+		domainBindings: bindingSvc,
+	}
+
+	eval := func(devID string) (*health.DDNSDeviceState, health.HealthSnapshot) {
+		t.Helper()
+		st, err := adapters.GetDeviceDDNSState(ctx, devID)
+		if err != nil {
+			t.Fatalf("%s GetDeviceDDNSState: %v", devID, err)
+		}
+		snap, _ := health.Evaluate(health.DefaultEvaluatorConfig(), health.EvaluationInput{
+			Device:    &health.DeviceFactSummary{ID: devID, Connected: true, SyncStatus: "synced", LastSeenAt: now},
+			DDNSState: st,
+		})
+		return st, snap
+	}
+
+	if st, snap := eval("dev-unconfigured"); st.Enabled || snap.Status != health.StatusHealthy {
+		t.Fatalf("dev-unconfigured: st=%+v snap=%+v", st, snap)
+	}
+	if st, snap := eval("dev-cname-only"); st.Enabled || snap.Status != health.StatusHealthy {
+		t.Fatalf("dev-cname-only: st=%+v snap=%+v", st, snap)
+	}
+	if st, snap := eval("vps-hk-ok"); !st.Enabled || st.PrefixStale || st.DesiredIPv6 != "2a12:bec0:168:166::" || st.AppliedIPv6 != "2a12:bec0:168:166::" || snap.Status != health.StatusHealthy {
+		t.Fatalf("vps-hk-ok: st=%+v snap=%+v", st, snap)
+	}
+	if st, snap := eval("vps-hk-fail"); !st.Enabled || st.SyncStatus != "failed" || snap.Status != health.StatusDegraded || len(snap.Reasons) == 0 || snap.Reasons[0].Code != "ddns_sync_failed" {
+		t.Fatalf("vps-hk-fail: st=%+v snap=%+v", st, snap)
+	}
+	if st, snap := eval("dev-no-ip"); !st.Enabled || snap.Status != health.StatusDegraded || len(snap.Reasons) == 0 || snap.Reasons[0].Code != "ddns_no_valid_address" {
+		t.Fatalf("dev-no-ip: st=%+v snap=%+v", st, snap)
 	}
 }
