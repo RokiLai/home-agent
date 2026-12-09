@@ -53,6 +53,7 @@ long exchange(const Agent *agent, const char *method, const char *endpoint,
 int endpoint(const Agent *agent, const char *operation, char out[HA_PATH]);
 
 json_object *facts(const Agent *agent);
+json_object *runtime_facts(const Agent *agent);
 void report(Agent *agent);
 int probe_facts(const Agent *agent);
 const char *openwrt_package_arch(void);

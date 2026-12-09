@@ -199,3 +199,63 @@ func TestService_EvaluateDeviceMissingDeviceDoesNotPersistGhostSnapshot(t *testi
 		t.Fatalf("expected empty summary after missing device evaluation, got %+v", summary)
 	}
 }
+
+type mockPerDeviceVersionPort struct {
+	globalRec    string
+	perDeviceRec map[string]string
+	calledWith   []string
+}
+
+func (m *mockPerDeviceVersionPort) GetVersionPolicy(context.Context) (string, string, error) {
+	return m.globalRec, "", nil
+}
+
+func (m *mockPerDeviceVersionPort) GetDeviceVersionPolicy(_ context.Context, deviceID string) (string, string, error) {
+	m.calledWith = append(m.calledWith, deviceID)
+	return m.perDeviceRec[deviceID], "", nil
+}
+
+func TestService_EvaluateDeviceUsesDeviceVersionPolicyPort(t *testing.T) {
+	repo, err := NewFileRepository(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 9, 5, 0, 0, 0, time.UTC)
+	devID := "openwrt-router-1"
+	verPort := &mockPerDeviceVersionPort{
+		globalRec:    "v0.6.35",
+		perDeviceRec: map[string]string{devID: "v0.6.37"},
+	}
+	svc := NewService(ServiceConfig{
+		Config: DefaultEvaluatorConfig(),
+		Repo:   repo,
+		FactsPort: &mockFactsPort100{
+			ids: []string{devID},
+			devices: map[string]*DeviceFactSummary{
+				devID: {
+					ID:           devID,
+					Hostname:     "ax6000",
+					AgentVersion: "v0.6.36",
+					LastSeenAt:   now,
+					Connected:    true,
+				},
+			},
+		},
+		VersionPort: verPort,
+		Clock:       ClockFunc(func() time.Time { return now }),
+	})
+
+	snap, err := svc.EvaluateDevice(context.Background(), devID)
+	if err != nil {
+		t.Fatalf("EvaluateDevice failed: %v", err)
+	}
+	if len(verPort.calledWith) != 1 || verPort.calledWith[0] != devID {
+		t.Fatalf("expected GetDeviceVersionPolicy called with %q, got %v", devID, verPort.calledWith)
+	}
+	if snap.Status != StatusDegraded || len(snap.Reasons) == 0 || snap.Reasons[0].Code != "agent_version_outdated" {
+		t.Fatalf("expected agent_version_outdated against per-device v0.6.37, got %s (reasons=%+v)", snap.Status, snap.Reasons)
+	}
+	if got := snap.Reasons[0].Evidence["recommended_version"]; got != "v0.6.37" {
+		t.Fatalf("expected recommended_version=v0.6.37, got %v", got)
+	}
+}

@@ -2,15 +2,19 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"time"
 
 	"homeagent/internal/acl"
 	"homeagent/internal/broker"
 	"homeagent/internal/command"
 	"homeagent/internal/ddns"
+	"homeagent/internal/device"
 	"homeagent/internal/devicestate"
 	"homeagent/internal/githubrelease"
 	"homeagent/internal/health"
+	"homeagent/internal/openwrtagent"
 	"homeagent/internal/prefixstate"
 	"homeagent/internal/registry"
 	"homeagent/internal/sshsync"
@@ -167,14 +171,54 @@ func (a *serverHealthAdapters) GetLatestCommand(ctx context.Context, deviceID st
 		return nil, err
 	}
 	cmd := page.Commands[0]
+	var targetVersion string
+	if k == command.KindUpgrade && len(cmd.Request) > 0 {
+		var req struct {
+			TargetVersion string `json:"target_version"`
+			Version       string `json:"version"`
+		}
+		if json.Unmarshal(cmd.Request, &req) == nil {
+			targetVersion = strings.TrimSpace(req.TargetVersion)
+			if targetVersion == "" {
+				targetVersion = strings.TrimSpace(req.Version)
+			}
+		}
+	}
 	return &health.CommandSummary{
-		CommandID:  string(cmd.ID),
-		Kind:       string(cmd.Kind),
-		Status:     string(cmd.Status),
-		CreatedAt:  cmd.CreatedAt,
-		FinishedAt: cmd.FinishedAt,
-		ErrorCode:  cmd.ErrorCode,
+		CommandID:     string(cmd.ID),
+		Kind:          string(cmd.Kind),
+		Status:        string(cmd.Status),
+		TargetVersion: targetVersion,
+		CreatedAt:     cmd.CreatedAt,
+		FinishedAt:    cmd.FinishedAt,
+		ErrorCode:     cmd.ErrorCode,
 	}, nil
+}
+
+func healthVersionComponent(d device.Device) githubrelease.Component {
+	if d.OpenWrt.PackageArch != "" && d.UpgradeSecurityMode != "v2_locked" &&
+		openwrtagent.Matches(d.OpenWrt.PackageArch, d.OS, d.Arch) &&
+		(d.OpenWrt.Kind == "c" || d.OpenWrt.Kind == "go") {
+		return githubrelease.ComponentAgentOpenWrt
+	}
+	return githubrelease.ComponentAgent
+}
+
+func (a *serverHealthAdapters) GetDeviceVersionPolicy(ctx context.Context, deviceID string) (string, string, error) {
+	if a.versionStatus == nil {
+		return "", "", nil
+	}
+	component := githubrelease.ComponentAgent
+	if a.reg != nil {
+		if d, err := a.reg.Get(deviceID); err == nil {
+			component = healthVersionComponent(d)
+		}
+	}
+	snapshot := a.versionStatus.Snapshot(component)
+	if snapshot.Status != versionstatus.StatusAvailable && snapshot.Status != versionstatus.StatusStale {
+		return "", "", nil
+	}
+	return snapshot.LatestVersion, "", nil
 }
 
 func (a *serverHealthAdapters) GetVersionPolicy(ctx context.Context) (string, string, error) {

@@ -83,12 +83,13 @@ type DDNSPort interface {
 
 // CommandSummary 包含设备最近命令的执行摘要。
 type CommandSummary struct {
-	CommandID  string
-	Kind       string
-	Status     string
-	CreatedAt  time.Time
-	FinishedAt *time.Time
-	ErrorCode  string
+	CommandID     string
+	Kind          string
+	Status        string
+	TargetVersion string
+	CreatedAt     time.Time
+	FinishedAt    *time.Time
+	ErrorCode     string
 }
 
 // CommandPort 提供查询设备命令执行状态的端口契约。
@@ -99,4 +100,9 @@ type CommandPort interface {
 // VersionPolicyPort 提供版本基线与推荐策略端口。
 type VersionPolicyPort interface {
 	GetVersionPolicy(ctx context.Context) (recommended string, minSupported string, err error)
+}
+
+// DeviceVersionPolicyPort 提供按设备维度查询版本基线与推荐策略的扩展端口（区分通用 Go Agent 与 OpenWrt C Agent 等渠道）。
+type DeviceVersionPolicyPort interface {
+	GetDeviceVersionPolicy(ctx context.Context, deviceID string) (recommended string, minSupported string, err error)
 }

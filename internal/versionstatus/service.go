@@ -43,8 +43,9 @@ func NewService(fetcher Fetcher, repository Repository, serverVersion string, no
 	return &Service{
 		fetcher: fetcher, repository: repository, serverVersion: serverVersion, now: now, channels: channels,
 		refreshLocks: map[githubrelease.Component]*sync.Mutex{
-			githubrelease.ComponentServer: {},
-			githubrelease.ComponentAgent:  {},
+			githubrelease.ComponentServer:       {},
+			githubrelease.ComponentAgent:        {},
+			githubrelease.ComponentAgentOpenWrt: {},
 		},
 	}, nil
 }

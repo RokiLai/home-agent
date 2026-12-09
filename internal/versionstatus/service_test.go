@@ -372,3 +372,40 @@ func TestServiceReconcilesServerCacheAfterUpgrade(t *testing.T) {
 		t.Fatalf("expected immediate refresh after upgrade from StatusError, snap=%+v err=%v", refreshed, err)
 	}
 }
+
+func TestServiceTracksOpenWrtChannelIndependently(t *testing.T) {
+	now := time.Date(2026, 12, 9, 5, 0, 0, 0, time.UTC)
+	fetcher := &fakeFetcher{
+		releases: map[githubrelease.Component]*githubrelease.Release{
+			githubrelease.ComponentAgent:        releaseWithAssets(githubrelease.ComponentAgent, 21, "agent-v0.6.35", "v0.6.35"),
+			githubrelease.ComponentAgentOpenWrt: releaseWithAssets(githubrelease.ComponentAgentOpenWrt, 22, "agent-openwrt-v0.6.37", "v0.6.37"),
+		},
+		errors: map[githubrelease.Component]error{},
+	}
+	path := filepath.Join(t.TempDir(), "version-status.json")
+	svc, err := NewService(fetcher, FileRepository{Path: path}, "v0.6.83", func() time.Time { return now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Refresh(context.Background(), githubrelease.ComponentAgent, true); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := svc.Refresh(context.Background(), githubrelease.ComponentAgentOpenWrt, true)
+	if err != nil {
+		t.Fatalf("refresh openwrt channel failed: %v", err)
+	}
+	if snap.Status != StatusAvailable || snap.LatestVersion != "v0.6.37" {
+		t.Fatalf("unexpected openwrt snapshot: %+v", snap)
+	}
+
+	reloaded, err := NewService(fetcher, FileRepository{Path: path}, "v0.6.83", func() time.Time { return now.Add(time.Minute) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reloaded.Snapshot(githubrelease.ComponentAgentOpenWrt); got.LatestVersion != "v0.6.37" || got.Status != StatusAvailable {
+		t.Fatalf("expected persisted openwrt snapshot v0.6.37, got %+v", got)
+	}
+	if got := reloaded.Snapshot(githubrelease.ComponentAgent); got.LatestVersion != "v0.6.35" {
+		t.Fatalf("expected agent snapshot unchanged at v0.6.35, got %+v", got)
+	}
+}

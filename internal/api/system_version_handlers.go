@@ -98,6 +98,11 @@ func (s *Server) systemVersionStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	refresh(githubrelease.ComponentServer)
 	refresh(githubrelease.ComponentAgent)
+	if (component == "" || component == string(githubrelease.ComponentAgent)) && r.Context().Err() == nil {
+		refreshCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 15*time.Second)
+		_, _ = s.VersionStatus.Refresh(refreshCtx, githubrelease.ComponentAgentOpenWrt, force)
+		cancel()
+	}
 	agentSnapshot := s.VersionStatus.Snapshot(githubrelease.ComponentAgent)
 	serverSnapshot := s.VersionStatus.Snapshot(githubrelease.ComponentServer)
 	serverResponse := struct {

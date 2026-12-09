@@ -139,7 +139,16 @@ func (s *Service) EvaluateDevice(ctx context.Context, deviceID string) (HealthSn
 	// 5. 读取版本策略
 	var versionPolicy *VersionPolicyInfo
 	if s.versionPort != nil {
-		rec, min, err := s.versionPort.GetVersionPolicy(ctx)
+		var (
+			rec string
+			min string
+			err error
+		)
+		if perDevice, ok := s.versionPort.(DeviceVersionPolicyPort); ok {
+			rec, min, err = perDevice.GetDeviceVersionPolicy(ctx, deviceID)
+		} else {
+			rec, min, err = s.versionPort.GetVersionPolicy(ctx)
+		}
 		if err == nil {
 			versionPolicy = &VersionPolicyInfo{
 				RecommendedVersion:      rec,

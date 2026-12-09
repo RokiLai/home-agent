@@ -177,6 +177,9 @@ static long send_facts(const Agent *agent, json_object *body, bool probe)
     char path[HA_PATH];
     if (endpoint(agent, "facts", path) != 0)
         return -1;
+    json_object *rt = runtime_facts(agent);
+    if (rt)
+        json_object_object_add(body, "runtime", rt);
     const char *arch = openwrt_package_arch();
     if (probe && !arch)
         return -1;
