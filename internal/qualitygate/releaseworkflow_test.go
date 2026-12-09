@@ -16,14 +16,15 @@ func TestReleaseWorkflowContract(t *testing.T) {
 	workflow := string(raw)
 
 	required := []string{
-		"pull_request:",
+		"push:",
 		"branches: [main]",
-		"types: [closed]",
-		"github.event.pull_request.merged == true",
-		"github.event.pull_request.head.ref == 'dev'",
 		"permissions:\n  contents: read",
-		"github.event.pull_request.merge_commit_sha",
-		"github.event.pull_request.base.sha",
+		"pull-requests: read",
+		"github.event_name == 'push'",
+		"github.ref == 'refs/heads/main'",
+		"scripts/release/verify_dev_merge.py",
+		"github.event.before || inputs.base_sha",
+		"ref: ${{ github.sha }}",
 		"actions/checkout@v7",
 		"fetch-depth: 0",
 		"actions/setup-go@v7",
@@ -89,6 +90,9 @@ func TestReleaseWorkflowContract(t *testing.T) {
 		if strings.Contains(strings.ToLower(workflow), fragment) {
 			t.Errorf("release workflow contains forbidden extra action %q", fragment)
 		}
+	}
+	if strings.Contains(workflow, "pull_request:") {
+		t.Error("release workflow must trigger on push to main instead of pull_request to keep writable cache mode")
 	}
 	if strings.Contains(workflow, "go test -race -p 1") || strings.Contains(workflow, "go test -count=1 -race -p 1") {
 		t.Error("release workflow must not force package-level test serialization with -p 1")
@@ -251,7 +255,7 @@ func TestReleaseWorkflowSSHPortEnvironmentAndRecovery(t *testing.T) {
 			t.Errorf("missing real test environment: %s", fragment)
 		}
 	}
-	for _, fragment := range []string{"workflow_dispatch:", "base_sha:", "required: true", "github.event.pull_request.merge_commit_sha || github.sha", "github.event.pull_request.base.sha || inputs.base_sha"} {
+	for _, fragment := range []string{"workflow_dispatch:", "base_sha:", "required: true", "ref: ${{ github.sha }}", "github.event.before || inputs.base_sha"} {
 		if !strings.Contains(workflow, fragment) {
 			t.Errorf("missing guarded release recovery: %s", fragment)
 		}
@@ -270,7 +274,12 @@ func TestReleaseWorkflowUsesIndependentCAgentMatrix(t *testing.T) {
 	}
 	for job, fragments := range map[string][]string{
 		"prepare-c-agent:": {
-			"github.event.pull_request.merged == true", "github.event.pull_request.head.ref == 'dev'",
+			"github.event_name == 'push'",
+			"scripts/release/verify_dev_merge.py",
+			"steps.gate.outputs.authorized == 'true'",
+			`steps.plan.outputs.matrix || '{"include":[]}'`,
+			`steps.plan.outputs.build_matrix || '{"include":[]}'`,
+			`EVENT_NAME" != "workflow_dispatch"`,
 			"fetch-depth: 0", "release.py plan", "release.py shards", "release.py filter",
 			"gh api -i", "/releases/tags/", "steps.plan.outputs.matrix",
 			"steps.plan.outputs.build_matrix", "github.ref == 'refs/heads/main'",
