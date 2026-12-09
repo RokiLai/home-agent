@@ -1,5 +1,6 @@
 import { apiFetch } from './api.js';
 import { state } from './state.js';
+import { setHTMLIfChanged } from './utils.js';
 
 const labels = {
   ssh_keys: 'SSH 密钥同步', upgrade: '客户端升级', shutdown: '远程关机',
@@ -50,15 +51,20 @@ export async function fetchCommands() {
     if (commandsUpdatedListener) {
       commandsUpdatedListener(commands);
     }
-    document.getElementById('commandCount').textContent = `${commands.length} 条`;
-    body.innerHTML = commands.length ? commands.map(c => `<tr>
+    const countEl = document.getElementById('commandCount');
+    const nextCount = `${commands.length} 条`;
+    if (countEl && countEl.textContent !== nextCount) {
+      countEl.textContent = nextCount;
+    }
+    const rowsHTML = commands.length ? commands.map(c => `<tr>
       <td data-label="时间">${escapeHTML(new Date(c.created_at).toLocaleString())}</td>
       <td data-label="设备" class="font-mono">${escapeHTML(c.device_id)}</td>
       <td data-label="类型">${escapeHTML(labels[c.kind] || c.kind)}</td>
       <td data-label="状态"><span class="status-badge" title="${escapeHTML(c.status)}">${escapeHTML(mapCommandStatus(c.status))}</span></td>
       <td data-label="结果">${escapeHTML(c.error_message || (c.status === 'legacy_untracked' ? '旧客户端：结果不可关联' : ''))}</td>
     </tr>`).join('') : '<tr><td colspan="5">暂无操作记录</td></tr>';
+    setHTMLIfChanged(body, rowsHTML);
   } catch (error) {
-    body.innerHTML = `<tr><td colspan="5">加载失败：${escapeHTML(error.message)}</td></tr>`;
+    setHTMLIfChanged(body, `<tr><td colspan="5">加载失败：${escapeHTML(error.message)}</td></tr>`);
   }
 }

@@ -102,7 +102,8 @@ test('RBAC: Owner role reveals user management navigation and renders user table
   const authOk = await checkAuthStatus();
   assert.equal(authOk, true);
   assert.equal(settingsTabUsers.classList.contains('hidden'), false, 'settingsTabUsers must be visible for Owner');
-  assert.match(adminRoleBadge.innerText, /Owner/i);
+  assert.match(adminRoleBadge.innerText, /所有者/);
+  assert.equal(adminRoleBadge.title, 'Owner');
 
   await fetchUsersList();
   assert.ok(usersTableBody.innerHTML.includes('alice_admin'), 'Table must render username alice_admin');
@@ -152,7 +153,8 @@ test('RBAC: Viewer role hides user management navigation and restricts dangerous
   assert.equal(authOk, true);
 
   assert.equal(settingsTabUsers.classList.contains('hidden'), true, 'settingsTabUsers must be hidden for Viewer');
-  assert.match(adminRoleBadge.innerText, /Viewer/i);
+  assert.match(adminRoleBadge.innerText, /只读访客/);
+  assert.equal(adminRoleBadge.title, 'Viewer');
 
   if (btnUpgradeAll) {
     assert.equal(btnUpgradeAll.classList.contains('hidden-viewer'), true, 'btnUpgradeAll must have hidden-viewer class');

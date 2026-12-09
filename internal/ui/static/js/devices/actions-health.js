@@ -2,6 +2,7 @@ import { state } from '../state.js';
 import { apiFetch } from '../api.js';
 import { showToast, escapeHTML } from '../utils.js';
 import { requestOpenModal, requestCloseModal } from '../modals.js';
+import { getHealthStatusMeta } from './status-labels.js';
 
 
 export function closeHealthModal() {
@@ -55,7 +56,7 @@ export function formatHealthReasonCode(code) {
 
 export function renderHealthEventsTimeline(events) {
   if (!events || events.length === 0) {
-    return `<div class="text-muted" style="padding:6px 0;">暂无状态变动历史记录。</div>`;
+    return `<div class="text-muted health-timeline-empty">暂无状态变动历史记录。</div>`;
   }
   return events.map(ev => {
     const typeInfo = formatHealthEventType(ev.type);
@@ -63,13 +64,13 @@ export function renderHealthEventsTimeline(events) {
     const timeStr = ev.occurred_at ? new Date(ev.occurred_at).toLocaleTimeString() : '-';
     const showCodeTag = reasonInfo.code && reasonInfo.label !== reasonInfo.code;
     return `
-      <div class="health-event-item" style="display:flex;align-items:center;justify-content:space-between;padding:6px 8px;background:rgba(255,255,255,0.02);border-radius:4px;gap:8px;">
-        <div style="display:flex;align-items:center;gap:6px;min-width:0;flex:1;">
-          <span class="status-badge ${typeInfo.className}" style="font-size:0.65rem;flex-shrink:0;">${escapeHTML(typeInfo.label)}</span>
-          <span style="font-weight:600;font-size:0.8rem;color:var(--text-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escapeHTML(reasonInfo.code)}">${escapeHTML(reasonInfo.label)}</span>
-          ${showCodeTag ? `<span class="font-mono text-muted" style="font-size:0.68rem;flex-shrink:0;opacity:0.75;">(${escapeHTML(reasonInfo.code)})</span>` : ''}
+      <div class="health-event-item">
+        <div class="health-event-left">
+          <span class="status-badge ${typeInfo.className} health-event-badge">${escapeHTML(typeInfo.label)}</span>
+          <span class="health-event-title" title="${escapeHTML(reasonInfo.code)}">${escapeHTML(reasonInfo.label)}</span>
+          ${showCodeTag ? `<span class="font-mono text-muted health-event-code">(${escapeHTML(reasonInfo.code)})</span>` : ''}
         </div>
-        <span class="text-muted" style="font-size:0.72rem;flex-shrink:0;white-space:nowrap;">${escapeHTML(timeStr)}</span>
+        <span class="text-muted health-event-time">${escapeHTML(timeStr)}</span>
       </div>
     `;
   }).join('');
@@ -96,43 +97,27 @@ export async function openHealthModal(deviceID, triggerEl) {
 
   const h = d.health;
   const status = h ? h.status : 'unknown';
-  let statusBg = 'rgba(16, 185, 129, 0.1)';
-  let statusColor = 'var(--emerald)';
-  let statusText = 'HEALTHY (健康)';
-  if (status === 'degraded') {
-    statusBg = 'rgba(245, 158, 11, 0.1)';
-    statusColor = '#f59e0b';
-    statusText = 'DEGRADED (注意 / 异常)';
-  } else if (status === 'offline') {
-    statusBg = 'rgba(239, 68, 68, 0.1)';
-    statusColor = '#ef4444';
-    statusText = 'OFFLINE (离线)';
-  } else if (status === 'unknown') {
-    statusBg = 'rgba(148, 163, 184, 0.1)';
-    statusColor = 'var(--text-muted)';
-    statusText = 'UNKNOWN (未知)';
-  }
+  const healthMeta = getHealthStatusMeta(status);
 
   if (badge) {
-    badge.style.background = statusBg;
-    badge.style.color = statusColor;
-    badge.style.border = `1px solid ${statusColor}`;
-    badge.innerText = statusText;
+    badge.className = `health-badge ${healthMeta.className}`;
+    badge.title = healthMeta.code;
+    badge.innerText = healthMeta.shortLabel;
   }
 
   // Reasons list
   if (reasonsList) {
     if (!h || !h.reasons || h.reasons.length === 0) {
-      reasonsList.innerHTML = `<div class="text-muted" style="font-size:0.8rem;padding:8px 0;">该设备当前无活跃异常规则。</div>`;
+      reasonsList.innerHTML = `<div class="text-muted health-empty-note">该设备当前无活跃异常规则。</div>`;
     } else {
       reasonsList.innerHTML = h.reasons.map(r => `
-        <div style="background:rgba(255,255,255,0.03);border-radius:6px;padding:8px 10px;border-left:3px solid ${r.severity === 'critical' ? '#ef4444' : '#f59e0b'};">
-          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
-            <span class="font-mono" style="font-weight:700;font-size:0.8rem;color:#f8fafc;">${escapeHTML(r.code)}</span>
-            <span style="font-size:0.7rem;text-transform:uppercase;color:${r.severity === 'critical' ? '#ef4444' : '#f59e0b'};font-weight:600;">${escapeHTML(r.severity)}</span>
+        <div class="health-reason-card ${r.severity === 'critical' ? 'is-critical' : 'is-warning'}">
+          <div class="health-reason-header">
+            <span class="font-mono health-reason-code">${escapeHTML(r.code)}</span>
+            <span class="health-reason-sev">${escapeHTML(r.severity)}</span>
           </div>
-          <div style="font-size:0.78rem;color:var(--text-primary);margin-bottom:4px;">${escapeHTML(r.summary)}</div>
-          ${r.suggested_action ? `<div style="font-size:0.72rem;color:#38bdf8;">建议操作: ${escapeHTML(r.suggested_action)}</div>` : ''}
+          <div class="health-reason-summary">${escapeHTML(r.summary)}</div>
+          ${r.suggested_action ? `<div class="health-reason-action">建议操作: ${escapeHTML(r.suggested_action)}</div>` : ''}
         </div>
       `).join('');
     }
@@ -142,7 +127,7 @@ export async function openHealthModal(deviceID, triggerEl) {
   if (factsGrid) {
     const facts = (h && h.facts) || d.runtime;
     if (!facts) {
-      factsGrid.innerHTML = `<div class="text-muted" style="grid-column:1/-1;font-size:0.8rem;">该设备尚未上报最小运行指标 (需运行 v0.6.0+ Agent)。</div>`;
+      factsGrid.innerHTML = `<div class="text-muted health-facts-empty">该设备尚未上报最小运行指标 (需运行 v0.6.0+ Agent)。</div>`;
     } else {
       const hasMemoryFacts = Number.isFinite(facts.memory_total_bytes)
         && Number.isFinite(facts.memory_available_bytes)
@@ -169,20 +154,20 @@ export async function openHealthModal(deviceID, triggerEl) {
 
       factsGrid.innerHTML = `
         <div>
-          <div style="font-size:0.7rem;color:var(--text-muted);margin-bottom:2px;">CPU / 负载</div>
-          <div style="font-size:0.85rem;font-weight:600;">${facts.logical_cpu_count || '-'} 核 • Load: ${facts.load_1 !== undefined && facts.load_1 !== null ? facts.load_1.toFixed(2) : '-'}</div>
+          <div class="health-fact-label">CPU / 负载</div>
+          <div class="health-fact-value">${facts.logical_cpu_count || '-'} 核 • Load: ${facts.load_1 !== undefined && facts.load_1 !== null ? facts.load_1.toFixed(2) : '-'}</div>
         </div>
         <div>
-          <div style="font-size:0.7rem;color:var(--text-muted);margin-bottom:2px;">运行时间 (Uptime)</div>
-          <div style="font-size:0.85rem;font-weight:600;">${facts.uptime_seconds ? Math.round(facts.uptime_seconds / 3600) + ' 小时' : '-'}</div>
+          <div class="health-fact-label">运行时间 (Uptime)</div>
+          <div class="health-fact-value">${facts.uptime_seconds ? Math.round(facts.uptime_seconds / 3600) + ' 小时' : '-'}</div>
         </div>
         <div>
-          <div style="font-size:0.7rem;color:var(--text-muted);margin-bottom:2px;">${memoryLabel}</div>
-          <div style="font-size:0.82rem;font-weight:600;">${memoryValue}</div>
+          <div class="health-fact-label">${memoryLabel}</div>
+          <div class="health-fact-value health-fact-value-compact">${memoryValue}</div>
         </div>
         <div>
-          <div style="font-size:0.7rem;color:var(--text-muted);margin-bottom:2px;">${diskLabel}</div>
-          <div style="font-size:0.82rem;font-weight:600;">${diskValue}</div>
+          <div class="health-fact-label">${diskLabel}</div>
+          <div class="health-fact-value health-fact-value-compact">${diskValue}</div>
         </div>
       `;
     }

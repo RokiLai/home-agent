@@ -128,6 +128,33 @@ func TestUIBatch3Contracts(t *testing.T) {
 	}
 }
 
+func TestUIUXBatch1Contracts(t *testing.T) {
+	t.Parallel()
+	cmd := exec.Command("node", "--test", "testdata/ui-ux-batch1.test.mjs")
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("UI UX batch 1 contract tests failed: %v\n%s", err, output)
+	}
+}
+
+func TestUIUXBatch2Contracts(t *testing.T) {
+	t.Parallel()
+	cmd := exec.Command("node", "--test", "testdata/ui-ux-batch2.test.mjs")
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("UI UX batch 2 contract tests failed: %v\n%s", err, output)
+	}
+}
+
+func TestUIUXBatch3Contracts(t *testing.T) {
+	t.Parallel()
+	cmd := exec.Command("node", "--test", "testdata/ui-ux-batch3.test.mjs")
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("UI UX batch 3 contract tests failed: %v\n%s", err, output)
+	}
+}
+
 func TestSSHPortSettingsFrontendContract(t *testing.T) {
 	cmd := exec.Command("node", "--test", "testdata/ssh-port-settings.test.mjs")
 	output, err := cmd.CombinedOutput()

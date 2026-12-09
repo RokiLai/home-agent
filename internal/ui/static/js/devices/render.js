@@ -1,7 +1,9 @@
 import { state } from '../state.js';
-import { escapeHTML, formatRelativeTime, getOSInfo } from '../utils.js';
+import { escapeHTML, formatRelativeTime, getOSInfo, setHTMLIfChanged } from '../utils.js';
 import { attachDeviceCardEvents } from './actions.js';
 import { createDeviceCardHTML } from './render-card.js';
+import { createDeviceTableHTML, sortDevicesList } from './render-table.js';
+import { getHealthStatusMeta, getSyncStatusMeta } from './status-labels.js';
 import { mapCommandStatus } from '../commands.js';
 
 export function getDeviceSyncStatus(d) {
@@ -18,6 +20,7 @@ export function isDeviceSynced(d) {
 
 export function updateStats() {
   const statTotal = document.getElementById('statTotalDevices');
+  const statHealthy = document.getElementById('statHealthyDevices');
   const statSynced = document.getElementById('statSyncedDevices');
   const statPending = document.getElementById('statPendingDevices');
   const statVersion = document.getElementById('statLatestVersion');
@@ -27,11 +30,27 @@ export function updateStats() {
 
   const total = state.devices.length;
   const synced = state.devices.filter(d => isDeviceSynced(d)).length;
-  const pending = total - synced;
+  let healthy = 0;
+  let degraded = 0;
+  let offline = 0;
+  state.devices.forEach(d => {
+    const status = (d.health && d.health.status) || 'unknown';
+    if (status === 'healthy') healthy++;
+    else if (status === 'degraded') degraded++;
+    else if (status === 'offline') offline++;
+  });
+  const attention = degraded + offline;
 
   if (statTotal) statTotal.innerText = total;
-  if (statSynced) statSynced.innerText = synced;
-  if (statPending) statPending.innerText = pending;
+  if (statHealthy) statHealthy.innerText = healthy;
+  if (statPending) {
+    statPending.innerText = attention;
+    statPending.title = `异常 ${degraded} 台 · 离线 ${offline} 台`;
+  }
+  if (statSynced) {
+    statSynced.innerText = synced;
+    statSynced.title = `已同步 ${synced} / ${total} 台`;
+  }
   if (statVersion) {
     statVersion.innerText = state.serverHash ? state.serverHash.slice(0, 8) : '-';
     statVersion.title = state.serverHash || '暂无服务端配置 Hash';
@@ -40,6 +59,17 @@ export function updateStats() {
   if (deviceListCount) deviceListCount.innerText = `${total} 台设备`;
   if (dashboardDeviceCount) dashboardDeviceCount.innerText = `${total} 台设备`;
   if (navDeviceBadge) navDeviceBadge.innerText = total;
+
+  const filterCounts = [
+    ['filterCountAll', String(total)],
+    ['filterCountHealthy', String(healthy)],
+    ['filterCountDegraded', String(degraded)],
+    ['filterCountOffline', String(offline)]
+  ];
+  for (const [id, text] of filterCounts) {
+    const el = document.getElementById(id);
+    if (el && el.textContent !== text) el.textContent = text;
+  }
 }
 
 export function isDeviceOnline(d) {
@@ -49,39 +79,61 @@ export function isDeviceOnline(d) {
   return diff < 45;
 }
 
+export function syncDashboardOnboardingVisibility() {
+  const commandWrap = document.getElementById('dashboardOnboardingCommandWrap');
+  const toggleBtn = document.getElementById('btnToggleDashboardCommand');
+  const isEmptyFleet = Boolean(state.devicesLoaded && state.devices.length === 0);
+  const shouldExpand = isEmptyFleet || Boolean(state.dashboardOnboardingExpanded);
+
+  if (commandWrap?.classList) {
+    if (shouldExpand) commandWrap.classList.remove('hidden');
+    else commandWrap.classList.add('hidden');
+  }
+  if (toggleBtn) {
+    if (toggleBtn.classList) {
+      if (isEmptyFleet) toggleBtn.classList.add('hidden');
+      else toggleBtn.classList.remove('hidden');
+    }
+    toggleBtn.textContent = shouldExpand ? '收起快捷命令' : '显示快捷命令';
+    toggleBtn.setAttribute?.('aria-expanded', String(shouldExpand));
+  }
+  return isEmptyFleet;
+}
+
 export function renderDashboardSummary() {
   const dashboardDeviceSummary = document.getElementById('dashboardDeviceSummary');
-  if (dashboardDeviceSummary) {
+  if (dashboardDeviceSummary && dashboardDeviceSummary.style?.display !== 'none') {
     if (state.devices.length === 0) {
-      dashboardDeviceSummary.innerHTML = `
-        <div class="text-muted" style="font-size:0.85rem; padding: 10px 0;">暂无接入设备，请通过快速接入向导添加新主机。</div>
-      `;
+      setHTMLIfChanged(dashboardDeviceSummary, `
+        <div class="text-muted dashboard-empty-note">暂无接入设备，请通过快速接入向导添加新主机。</div>
+      `);
     } else {
       const previewDevices = state.devices.slice(0, 6);
-      dashboardDeviceSummary.innerHTML = previewDevices.map(d => {
+      setHTMLIfChanged(dashboardDeviceSummary, previewDevices.map(d => {
         const online = isDeviceOnline(d);
         const displayName = d.alias ? `${escapeHTML(d.alias)} (${escapeHTML(d.hostname)})` : escapeHTML(d.hostname);
-        const isSynced = isDeviceSynced(d);
+        const syncMeta = getSyncStatusMeta(isDeviceSynced(d) ? 'synced' : (d.sync_status || 'pending'));
 
         return `
           <div class="summary-device-chip">
             <div class="summary-device-left">
-              <span class="pulse-dot" style="background-color: ${online ? 'var(--emerald)' : 'var(--text-muted)'}; box-shadow: ${online ? '0 0 6px var(--emerald)' : 'none'};"></span>
-              <div style="min-width: 0;">
-                <div style="font-size: 0.86rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 170px;">
+              <span class="pulse-dot ${online ? 'pulse-dot-online' : 'pulse-dot-offline'}"></span>
+              <div class="summary-device-info">
+                <div class="summary-device-name">
                   ${displayName}
                 </div>
-                <div class="font-mono text-muted" style="font-size: 0.7rem;">${escapeHTML(d.os || 'Unknown')} • ${escapeHTML(d.arch || '')}</div>
+                <div class="font-mono text-muted summary-device-meta">${escapeHTML(d.os || 'Unknown')} • ${escapeHTML(d.arch || '')}</div>
               </div>
             </div>
-            <span class="status-badge ${isSynced ? 'status-synced' : 'status-pending'}">
-              ${isSynced ? 'SYNCED' : 'PENDING'}
+            <span class="status-badge ${syncMeta.className}" title="${syncMeta.title}">
+              ${syncMeta.label}
             </span>
           </div>
         `;
-      }).join('');
+      }).join(''));
     }
   }
+  syncDashboardOnboardingVisibility();
   renderDashboardFocus();
 }
 
@@ -105,17 +157,17 @@ export function renderDashboardFocus() {
   });
 
   if (healthStatsSummary) {
-    healthStatsSummary.innerHTML = `
-      <div class="health-stat-pill stat-healthy"><span class="pulse-dot" style="background-color: var(--emerald);"></span> 正常 ${healthyCount}</div>
-      <div class="health-stat-pill stat-degraded"><span class="pulse-dot" style="background-color: var(--amber);"></span> 异常 ${degradedCount}</div>
-      <div class="health-stat-pill stat-offline"><span class="pulse-dot" style="background-color: var(--rose);"></span> 离线 ${offlineCount}</div>
-      ${unknownCount > 0 ? `<div class="health-stat-pill stat-unknown"><span class="pulse-dot" style="background-color: var(--text-muted);"></span> 未知 ${unknownCount}</div>` : ''}
-    `;
+    setHTMLIfChanged(healthStatsSummary, `
+      <div class="health-stat-pill stat-healthy"><span class="pulse-dot pulse-dot-emerald"></span> 正常 ${healthyCount}</div>
+      <div class="health-stat-pill stat-degraded"><span class="pulse-dot pulse-dot-amber"></span> 异常 ${degradedCount}</div>
+      <div class="health-stat-pill stat-offline"><span class="pulse-dot pulse-dot-rose"></span> 离线 ${offlineCount}</div>
+      ${unknownCount > 0 ? `<div class="health-stat-pill stat-unknown"><span class="pulse-dot pulse-dot-muted"></span> 未知 ${unknownCount}</div>` : ''}
+    `);
   }
 
   if (actionableList) {
     if (total === 0) {
-      actionableList.innerHTML = `<div class="text-muted" style="padding: 16px; text-align: center;">暂无接入设备，请通过添加设备接入新主机。</div>`;
+      setHTMLIfChanged(actionableList, `<div class="text-muted dashboard-empty-center">暂无接入设备，请通过添加设备接入新主机。</div>`);
     } else {
       // Actionable: offline first, then degraded, stable sort by id
       const actionable = state.devices
@@ -129,10 +181,11 @@ export function renderDashboardFocus() {
         .slice(0, 10);
 
       if (actionable.length === 0) {
-        actionableList.innerHTML = `<div class="dashboard-empty-ok" style="padding: 16px; text-align: center; color: var(--emerald); font-weight: 500;">✓ 全网设备运行状态良好，暂无待处理异常。</div>`;
+        setHTMLIfChanged(actionableList, `<div class="dashboard-empty-ok">✓ 全网设备运行状态良好，暂无待处理异常。</div>`);
       } else {
-        actionableList.innerHTML = actionable.map(d => {
+        setHTMLIfChanged(actionableList, actionable.map(d => {
           const isOffline = d.health.status === 'offline';
+          const healthMeta = getHealthStatusMeta(d.health.status);
           const reasons = d.health.reasons || [];
           const mainReason = reasons.length > 0 ? reasons[0].summary : (isOffline ? '设备当前处于离线状态' : '存在异常状态');
           const remaining = reasons.length > 1 ? `（还有 ${reasons.length - 1} 项）` : '';
@@ -142,11 +195,11 @@ export function renderDashboardFocus() {
             <div class="actionable-device-card ${isOffline ? 'border-offline' : 'border-degraded'}">
               <div class="actionable-header">
                 <span class="actionable-name">${escapeHTML(devName)}</span>
-                <span class="status-badge ${isOffline ? 'health-offline' : 'health-degraded'}">
-                  ${isOffline ? 'OFFLINE' : 'DEGRADED'}
+                <span class="status-badge ${healthMeta.className}" title="${healthMeta.code}">
+                  ${healthMeta.shortLabel}
                 </span>
               </div>
-              <div class="actionable-reason text-muted" style="font-size: 0.82rem; margin: 4px 0;">
+              <div class="actionable-reason actionable-reason-line text-muted">
                 ${escapeHTML(mainReason)} ${escapeHTML(remaining)}
               </div>
               <div class="actionable-footer">
@@ -154,7 +207,7 @@ export function renderDashboardFocus() {
               </div>
             </div>
           `;
-        }).join('');
+        }).join(''));
       }
     }
   }
@@ -162,32 +215,50 @@ export function renderDashboardFocus() {
   if (recentCommandsList) {
     const recents = (state.recentCommands || []).slice(0, 5);
     if (recents.length === 0) {
-      recentCommandsList.innerHTML = `<div class="text-muted" style="padding: 16px; text-align: center;">暂无最近操作记录</div>`;
+      setHTMLIfChanged(recentCommandsList, `<div class="text-muted dashboard-empty-center">暂无最近操作记录</div>`);
     } else {
-      recentCommandsList.innerHTML = recents.map(c => `
-        <div class="recent-command-row" style="display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--border-color);">
+      setHTMLIfChanged(recentCommandsList, recents.map(c => `
+        <div class="recent-command-row">
           <div>
-            <div style="font-weight: 600; font-size: 0.85rem;">${escapeHTML(c.kind)} · <span class="font-mono">${escapeHTML(c.device_id)}</span></div>
-            <div class="text-muted" style="font-size: 0.75rem;">${escapeHTML(new Date(c.created_at).toLocaleTimeString())}</div>
+            <div class="recent-command-title">${escapeHTML(c.kind)} · <span class="font-mono">${escapeHTML(c.device_id)}</span></div>
+            <div class="text-muted recent-command-time">${escapeHTML(new Date(c.created_at).toLocaleTimeString())}</div>
           </div>
           <div>
             <span class="status-badge" title="${escapeHTML(c.status)}">${escapeHTML(mapCommandStatus(c.status))}</span>
           </div>
         </div>
-      `).join('');
+      `).join(''));
     }
   }
 }
 
-// Keep DOM-managed dropdown state out of the display fingerprint. Its event
-// handlers already update the menu and aria-expanded without a list rebuild.
+export function refreshRelativeTimeElements(root = document) {
+  if (!root || typeof root.querySelectorAll !== 'function') return 0;
+  let updated = 0;
+  root.querySelectorAll('.device-last-sync[data-sync-updated-at]').forEach(el => {
+    const raw = el.dataset?.syncUpdatedAt ?? el.getAttribute?.('data-sync-updated-at') ?? '';
+    const nextText = formatRelativeTime(raw);
+    if (el.textContent !== nextText) {
+      el.textContent = nextText;
+      updated++;
+    }
+  });
+  return updated;
+}
+
+// Keep DOM-managed dropdown state and relative time text out of the display fingerprint.
+// Event handlers update dropdown state directly, and relative time ticks update in place.
 const renderedDeviceLists = new WeakMap();
 function updateDeviceList(container, html) {
   const fingerprint = html
     .replace(/aria-expanded="(?:true|false)"/g, 'aria-expanded=""')
-    .replace(/class="device-dropdown-menu(?: is-open)?\s*"/g, 'class="device-dropdown-menu"');
+    .replace(/class="device-dropdown-menu(?: is-open)?\s*"/g, 'class="device-dropdown-menu"')
+    .replace(/(<span class="detail-value device-last-sync" data-sync-updated-at="[^"]*">)[^<]*(<\/span>)/g, '$1$2');
   const previous = renderedDeviceLists.get(container);
-  if (previous?.fingerprint === fingerprint && previous.firstChild === container.firstChild) return;
+  if (previous?.fingerprint === fingerprint && previous.firstChild === container.firstChild) {
+    refreshRelativeTimeElements(container);
+    return;
+  }
   container.innerHTML = html;
   renderedDeviceLists.set(container, { fingerprint, firstChild: container.firstChild });
   attachDeviceCardEvents();
@@ -235,22 +306,36 @@ export function renderDevices() {
     });
   }
 
+  filtered = sortDevicesList(filtered, state.deviceSortBy);
+
   if (filtered.length === 0) {
+    deviceContainer.classList?.remove('device-grid-table');
     updateDeviceList(deviceContainer, `
-      <div class="empty-state" style="grid-column: 1 / -1; text-align: center; padding: 40px 20px; color: var(--text-muted);">
-        <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" style="margin-bottom: 10px; opacity: 0.5;">
+      <div class="empty-state empty-state-block">
+        <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" class="empty-state-icon">
           <circle cx="12" cy="12" r="10"/>
           <line x1="8" y1="12" x2="16" y2="12"/>
         </svg>
-        <p style="font-size: 0.9rem;">没有找到匹配的设备</p>
+        <p class="empty-state-text">没有找到匹配的设备</p>
       </div>
     `);
     return;
   }
 
-  updateDeviceList(deviceContainer, filtered.map(d => createDeviceCardHTML(d)).join(''));
+  const isCompactViewport = typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 640px)').matches;
+  const effectiveView = (state.deviceViewMode === 'table' && !isCompactViewport) ? 'table' : 'cards';
+  if (deviceContainer.classList) {
+    if (effectiveView === 'table') deviceContainer.classList.add('device-grid-table');
+    else deviceContainer.classList.remove('device-grid-table');
+  }
+
+  const listHTML = effectiveView === 'table'
+    ? createDeviceTableHTML(filtered)
+    : filtered.map(d => createDeviceCardHTML(d)).join('');
+  updateDeviceList(deviceContainer, listHTML);
 }
 
 
 export { createDeviceCardHTML } from './render-card.js';
 export { renderDeviceDetailView } from './render-detail.js';
+export { createDeviceTableHTML, sortDevicesList } from './render-table.js';

@@ -315,7 +315,8 @@ test('device card actions, health modal, and dropdowns interact properly in mobi
   assert.equal(getActiveModalId(), 'deviceHealthModal');
   assert.match(elements.get('healthModalTitle').innerText, /移动测试设备/);
   assert.match(elements.get('healthModalSubtitle').innerText, /mobile-dev-001/);
-  assert.match(elements.get('healthModalStatusBadge').innerText, /DEGRADED/);
+  assert.match(elements.get('healthModalStatusBadge').innerText, /异常/);
+  assert.equal(elements.get('healthModalStatusBadge').title, 'DEGRADED');
   assert.match(elements.get('healthModalReasonsList').innerHTML, /memory_high/);
   assert.match(elements.get('healthModalReasonsList').innerHTML, /内存使用率过高/);
   assert.match(elements.get('healthModalFactsGrid').innerHTML, /运行时间 \(Uptime\)/);

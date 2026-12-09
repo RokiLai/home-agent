@@ -1,5 +1,5 @@
 import { state } from './state.js';
-import { fetchOrRefreshClaimToken } from './onboarding.js';
+import { fetchOrRefreshClaimToken, beginOnboardingWatch } from './onboarding.js';
 
 export const pageMeta = {
   dashboard: {
@@ -122,6 +122,7 @@ export function switchPage(pageName, routeParams = {}) {
   }
 
   if (!pageMeta[pageName]) pageName = 'dashboard';
+  const prevPage = state.currentPage;
   state.currentPage = pageName;
   if (routeParams.deviceId) {
     state.currentDetailDeviceId = routeParams.deviceId;
@@ -177,8 +178,13 @@ export function switchPage(pageName, routeParams = {}) {
     currentPageDesc.innerText = pageMeta[pageName].desc;
   }
 
-  if (pageName === 'onboarding' && state.isAuthenticated && state.currentUser?.role !== 'viewer' && (!state.currentClaimToken || (state.claimTokenExpiresAt && new Date() > state.claimTokenExpiresAt))) {
-    fetchOrRefreshClaimToken();
+  if (pageName === 'onboarding' && state.isAuthenticated && state.currentUser?.role !== 'viewer') {
+    if (prevPage !== 'onboarding' || state.onboardingBaselineIds === null) {
+      beginOnboardingWatch();
+    }
+    if (!state.currentClaimToken || state.claimTokenConsumed || (state.claimTokenExpiresAt && new Date() > state.claimTokenExpiresAt)) {
+      fetchOrRefreshClaimToken();
+    }
   }
 
   // Close Mobile Sidebar if opened

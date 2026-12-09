@@ -3,7 +3,9 @@ import { apiFetch } from '../api.js';
 import { showToast, copyToClipboard, addLog } from '../utils.js';
 import { updateStats, renderDashboardSummary, renderDevices, renderDeviceDetailView } from './render.js';
 import { renderGitHubDeviceMatrix, fetchGitHubStatus, handleToggleGitHubSync } from '../github.js';
-import { commandHeaders } from './actions-shared.js';
+import { commandHeaders, resolveDeviceConfirmTarget } from './actions-shared.js';
+import { openConfirmModal } from '../confirm-modal.js';
+import { checkOnboardingNewDevices, ensureInstallCommandReady } from '../onboarding.js';
 
 const pendingSSHPorts = new Set();
 const pendingDDNSPolicies = new Set();
@@ -60,7 +62,7 @@ export async function toggleDeviceDDNSIgnoreRouterPrefix(deviceId, checked) {
   const feedback = document.getElementById('deviceDDNSIgnoreRouterPrefixFeedback');
   const nextValue = Boolean(checked);
   const matchesView = () =>
-    (state.currentPage !== 'deviceDetail' || (state.currentDetailDeviceId === deviceId && state.currentDetailSection === 'overview')) &&
+    (state.currentPage !== 'deviceDetail' || (state.currentDetailDeviceId === deviceId && state.currentDetailSection === 'network')) &&
     (!checkbox || document.getElementById('deviceDDNSIgnoreRouterPrefix') === checkbox);
 
   pendingDDNSPolicies.add(deviceId);
@@ -90,10 +92,10 @@ export async function toggleDeviceDDNSIgnoreRouterPrefix(deviceId, checked) {
   } finally {
     pendingDDNSPolicies.delete(deviceId);
     sshPortGeneration++;
-    const inOverview = state.currentPage === 'deviceDetail' && state.currentDetailDeviceId === deviceId && state.currentDetailSection === 'overview';
+    const inNetwork = state.currentPage === 'deviceDetail' && state.currentDetailDeviceId === deviceId && state.currentDetailSection === 'network';
     if (updated) {
-      if (inOverview && document.getElementById('deviceDetailContainer')) {
-        renderDeviceDetailView(deviceId, 'overview');
+      if (inNetwork && document.getElementById('deviceDetailContainer')) {
+        renderDeviceDetailView(deviceId, 'network');
         const nextFeedback = document.getElementById('deviceDDNSIgnoreRouterPrefixFeedback');
         if (nextFeedback) nextFeedback.innerText = nextValue ? '已开启独立公网 IPv6' : '已恢复路由器前缀过滤';
       } else if (matchesView()) {
@@ -117,6 +119,7 @@ export async function toggleDeviceDDNSIgnoreRouterPrefix(deviceId, checked) {
 export async function fetchDevices() {
   if (state.isFetching || pendingSSHPorts.size > 0 || pendingDDNSPolicies.size > 0) return;
   const portGeneration = sshPortGeneration;
+  const hadDevicesLoaded = state.devicesLoaded;
   state.isFetching = true;
 
   const liveStatusText = document.getElementById('liveStatusText');
@@ -133,6 +136,7 @@ export async function fetchDevices() {
     if (portGeneration !== sshPortGeneration) return;
     state.devices = data.devices || [];
     state.serverHash = data.server_hash || '';
+    state.devicesLoaded = true;
   } catch (err) {
     if (err.message !== 'Unauthorized') {
       if (liveStatusText) liveStatusText.innerText = '无法连接服务';
@@ -147,6 +151,10 @@ export async function fetchDevices() {
     updateStats();
     renderDashboardSummary();
     renderDevices();
+    checkOnboardingNewDevices();
+    if (!hadDevicesLoaded && state.currentPage === 'dashboard' && state.devices.length === 0 && state.isAuthenticated && state.currentUser?.role !== 'viewer' && !state.currentClaimToken && document.getElementById('dashboardInstallPreviewCode')) {
+      void ensureInstallCommandReady();
+    }
     if (state.currentPage === 'deviceDetail' && state.currentDetailDeviceId) {
       const curDev = (state.devices || []).find(d => d.id === state.currentDetailDeviceId);
       const curFingerprint = curDev ? JSON.stringify([
@@ -165,7 +173,11 @@ export async function fetchDevices() {
         curDev.can_edit_ssh_port,
         curDev.sync_status,
         curDev.applied_hash,
+        curDev.sync_updated_at,
+        curDev.github_sync_enabled,
+        curDev.github_status,
         curDev.ddns_domain,
+        curDev.ddns_ignore_router_prefix,
         curDev.health,
         state.currentDetailSection
       ]) : '';
@@ -190,6 +202,17 @@ export async function handleSyncAll() {
   const syncAllIcon = document.getElementById('syncAllIcon');
   const syncAllBtnText = document.getElementById('syncAllBtnText');
 
+  const deviceCount = Array.isArray(state.devices) ? state.devices.length : 0;
+  const confirmed = await openConfirmModal({
+    title: '确认执行全网同步',
+    message: `将向当前 ${deviceCount} 台受管设备下发最新配置与 SSH 公钥同步指令。`,
+    detail: '在线设备会立即应用配置变更，离线设备将保持等待状态。',
+    confirmText: '立即全网同步',
+    tone: 'primary',
+    triggerEl: btnSyncAll
+  });
+  if (!confirmed) return;
+
   if (btnSyncAll) btnSyncAll.disabled = true;
   if (syncAllIcon) syncAllIcon.classList.add('spinning');
   if (syncAllBtnText) syncAllBtnText.innerText = '正在同步...';
@@ -198,7 +221,7 @@ export async function handleSyncAll() {
   try {
     const res = await apiFetch(`${state.serverHost}/api/v1/sync`, {
       method: 'POST',
-	  headers: commandHeaders()
+      headers: commandHeaders()
     });
 
     if (!res.ok) {
@@ -209,12 +232,12 @@ export async function handleSyncAll() {
     const versionText = data.version
       ? `版本: ${data.version}`
       : `已下发 ${Array.isArray(data.commands) ? data.commands.length : (Array.isArray(data.results) ? data.results.length : 0)} 台设备`;
-    showToast(`全网同步触发成功 (${versionText})`);
+    showToast(`全网同步触发成功 (${versionText})`, 'success');
     addLog('success', data.version ? `全网同步成功下发至各设备，最新版本号: ${data.version}` : `全网同步已下发至设备 (${versionText})`);
     await fetchDevices();
   } catch (err) {
     console.error('Failed to trigger sync all:', err);
-    showToast(`全网同步失败: ${err.message}`);
+    showToast(`全网同步失败: ${err.message}`, 'error');
     addLog('warn', `全网同步失败: ${err.message}`);
   } finally {
     if (btnSyncAll) btnSyncAll.disabled = false;
@@ -228,9 +251,18 @@ export async function shutdownDevice(button) {
   const devID = button.dataset.id;
   const hostname = button.dataset.hostname || devID;
   const alias = button.dataset.alias;
-  const displayName = alias ? `${alias} (${hostname})` : hostname;
+  const { displayName, confirmTarget } = resolveDeviceConfirmTarget(devID, hostname, alias);
 
-  if (!confirm(`确定要远程关机设备 "${displayName}" 吗？该操作将向目标主机下发关机指令。`)) {
+  const confirmed = await openConfirmModal({
+    title: '确认远程关闭设备',
+    message: `即将向设备「${displayName}」下发远程关机指令。`,
+    detail: '关机后无法通过网络连接该设备，仅支持在同一局域网内通过 WOL 唤醒或物理开机。',
+    confirmText: '确认远程关机',
+    tone: 'warning',
+    requireText: confirmTarget,
+    triggerEl: button
+  });
+  if (!confirmed) {
     return;
   }
 
@@ -242,7 +274,7 @@ export async function shutdownDevice(button) {
   try {
     const res = await apiFetch(`${state.serverHost}/api/v1/devices/${encodeURIComponent(devID)}/shutdown`, {
       method: 'POST',
-	  headers: commandHeaders(),
+      headers: commandHeaders(),
       body: JSON.stringify({ reason: 'web_ui_request', delay_seconds: 1 })
     });
 
@@ -251,11 +283,11 @@ export async function shutdownDevice(button) {
       throw new Error(errText || `HTTP ${res.status}`);
     }
 
-    showToast(`已向 ${displayName} 下发关机指令`);
+    showToast(`已向 ${displayName} 下发关机指令`, 'warn');
     addLog('warn', `远程关机指令已成功派发至设备 [${displayName}]`);
   } catch (err) {
     console.error('Failed to shutdown device:', err);
-    showToast(`关机请求失败: ${err.message}`);
+    showToast(`关机请求失败: ${err.message}`, 'error');
     addLog('error', `关机设备 [${displayName}] 失败: ${err.message}`);
   } finally {
     setTimeout(() => {
@@ -271,7 +303,7 @@ export async function wakeDevice(button) {
   const mac = button.dataset.mac;
 
   if (!mac) {
-    showToast(`设备 ${hostname} 尚未上报物理 MAC 地址，无法发送唤醒包`);
+    showToast(`设备 ${hostname} 尚未上报物理 MAC 地址，无法发送唤醒包`, 'warn');
     addLog('warn', `唤醒失败: 设备 ${hostname} 缺少 MAC 地址`);
     return;
   }
@@ -294,11 +326,11 @@ export async function wakeDevice(button) {
       throw new Error(errText || `HTTP ${res.status}`);
     }
 
-    showToast(`已向 ${hostname} 发送 WOL 魔术包`);
+    showToast(`已向 ${hostname} 发送 WOL 魔术包`, 'success');
     addLog('success', `WOL 唤醒包已成功广播至 [${hostname}] (${mac})`);
   } catch (err) {
     console.error('Failed to wake device:', err);
-    showToast(`唤醒请求失败: ${err.message}`);
+    showToast(`唤醒请求失败: ${err.message}`, 'error');
     addLog('warn', `唤醒设备 [${hostname}] 失败: ${err.message}`);
   } finally {
     setTimeout(() => {
@@ -319,48 +351,58 @@ export async function syncDevice(button) {
   try {
     const res = await apiFetch(`${state.serverHost}/api/v1/devices/${encodeURIComponent(id)}/sync`, {
       method: 'POST',
-	  headers: commandHeaders()
+      headers: commandHeaders()
     });
 
     if (!res.ok) {
       throw new Error(`HTTP ${res.status}`);
     }
 
-    showToast(`设备 ${hostname} 密钥同步已触发`);
+    showToast(`设备 ${hostname} 密钥同步已触发`, 'success');
     addLog('success', `设备 [${hostname}] 同步指令下发成功`);
     await fetchDevices();
   } catch (err) {
     console.error('Failed to sync device:', err);
-    showToast(`设备同步失败: ${err.message}`);
+    showToast(`设备同步失败: ${err.message}`, 'error');
     addLog('warn', `设备 [${hostname}] 同步失败: ${err.message}`);
   } finally {
     button.disabled = false;
   }
 }
 
-export async function deleteDevice(id, hostname) {
-  const name = hostname || id;
-  if (!confirm(`确定要从控制平面中移除设备 "${name}" 吗？`)) {
+export async function deleteDevice(id, hostname, alias = '', triggerEl = null) {
+  const { displayName, confirmTarget } = resolveDeviceConfirmTarget(id, hostname, alias);
+  const confirmed = await openConfirmModal({
+    title: '确认移除此设备',
+    message: `确定要从控制平面永久移除设备「${displayName}」吗？`,
+    detail: '该操作不可逆。移除后设备凭据立即失效，如需重新接入必须再次运行安装命令。',
+    confirmText: '永久移除设备',
+    tone: 'danger',
+    requireText: confirmTarget,
+    triggerEl
+  });
+  if (!confirmed) {
     return;
   }
 
-  addLog('info', `正在移除设备 [${name}]...`);
+  addLog('info', `正在移除设备 [${displayName}]...`);
   try {
     const res = await apiFetch(`${state.serverHost}/api/v1/devices/${encodeURIComponent(id)}`, {
-      method: 'DELETE'
+      method: 'DELETE',
+      headers: commandHeaders()
     });
 
     if (!res.ok) {
       throw new Error(`HTTP ${res.status}`);
     }
 
-    showToast(`设备 "${name}" 已成功移除`);
-    addLog('success', `设备 [${name}] 已从注册表中移除`);
+    showToast(`设备 "${displayName}" 已成功移除`, 'success');
+    addLog('success', `设备 [${displayName}] 已从注册表中移除`);
     await fetchDevices();
   } catch (err) {
     console.error('Failed to delete device:', err);
-    showToast(`移除设备失败: ${err.message}`);
-    addLog('warn', `移除设备 [${name}] 失败: ${err.message}`);
+    showToast(`移除设备失败: ${err.message}`, 'error');
+    addLog('warn', `移除设备 [${displayName}] 失败: ${err.message}`);
   }
 }
 

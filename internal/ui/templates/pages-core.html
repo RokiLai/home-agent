@@ -7,7 +7,7 @@
                 <h2 class="panel-title">健康统计看板</h2>
                 <span class="panel-count" id="dashboardDeviceCount">0 台设备</span>
               </div>
-              <div id="dashboardHealthStatsSummary" class="health-stats-summary-row" style="display: flex; gap: 10px; flex-wrap: wrap;"></div>
+              <div id="dashboardHealthStatsSummary" class="health-stats-summary-row"></div>
             </div>
           </div>
 
@@ -22,7 +22,7 @@
                   </div>
                   <a href="#/devices" class="btn btn-secondary btn-sm">进入设备管理 &rarr;</a>
                 </div>
-                <div id="dashboardActionableList" class="actionable-device-list" style="display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px;">
+                <div id="dashboardActionableList" class="actionable-device-list">
                   <!-- Actionable devices list rendered by renderDashboardFocus -->
                 </div>
                 <div id="dashboardDeviceSummary" class="device-summary-grid" style="display: none;">
@@ -31,17 +31,22 @@
               </div>
 
               <!-- Quick Onboarding Banner -->
-              <div class="content-panel onboarding-banner-card">
+              <div id="dashboardOnboardingBanner" class="content-panel onboarding-banner-card">
                 <div class="onboarding-banner-header">
                   <div>
-                    <h3 class="panel-title" style="font-size: 1rem;">快速接入新设备</h3>
-                    <p class="sidebar-card-desc" style="margin-top: 4px;">无需手动配置密钥，在新机器上运行单行命令即刻接入控制平面：</p>
+                    <h3 class="panel-title onboarding-banner-title">快速接入新设备</h3>
+                    <p class="sidebar-card-desc onboarding-banner-desc">无需手动配置密钥，在新机器上运行单行命令即刻接入控制平面：</p>
                   </div>
-                  <a href="#/onboarding" class="btn btn-primary btn-sm">接入向导 &rarr;</a>
+                  <div class="onboarding-banner-actions">
+                    <button type="button" id="btnToggleDashboardCommand" class="btn btn-secondary btn-sm" aria-expanded="false">显示快捷命令</button>
+                    <a href="#/onboarding" class="btn btn-primary btn-sm">接入向导 &rarr;</a>
+                  </div>
                 </div>
-                <div class="code-box" style="margin-top: 10px;">
-                  <code id="dashboardInstallPreviewCode">正在生成安装命令...</code>
-                  <button id="dashboardCopyBtn" class="btn btn-copy" title="复制命令">复制</button>
+                <div id="dashboardOnboardingCommandWrap" class="hidden">
+                  <div class="code-box dashboard-command-box">
+                    <code id="dashboardInstallPreviewCode">正在生成安装命令...</code>
+                    <button id="dashboardCopyBtn" class="btn btn-copy" title="复制命令">复制</button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -60,7 +65,7 @@
                   </div>
                   <a href="#/commands" class="btn-text">全部 &rarr;</a>
                 </div>
-                <div id="dashboardRecentCommandsList" class="recent-commands-container" style="padding: 10px 14px;">
+                <div id="dashboardRecentCommandsList" class="recent-commands-container">
                   <!-- Dynamic recent commands list -->
                 </div>
               </div>
@@ -93,11 +98,7 @@
                   <button id="clearLogsBtn" class="btn-text">清空</button>
                 </div>
                 <div id="eventLogContainer" class="event-log-list">
-                  <div class="log-item">
-                    <span class="log-time">00:00:00</span>
-                    <span class="log-badge badge-info">INIT</span>
-                    <span class="log-msg">页面初始化就绪</span>
-                  </div>
+                  <div class="log-empty-state text-muted">暂无会话动态，执行操作后将在此实时显示。</div>
                 </div>
               </div>
             </div>
@@ -106,47 +107,60 @@
 
         <!-- 2. PAGE: DEVICES -->
         <section id="pageDevices" class="page-view">
-          <!-- Global Batch Actions Panel -->
-          <div class="content-panel batch-actions-panel dashboard-actions-panel">
-            <div class="panel-header">
-              <div class="panel-title-group">
-                <h2 class="panel-title">全网设备批量控制</h2>
-                <span class="panel-count text-muted">向全网受管节点下发最新配置同步或自升级指令</span>
-              </div>
-              <div class="batch-actions-group dashboard-actions-group">
-                <span id="agentBatchVersionSummary" class="text-muted">Agent 版本尚未检查</span>
-                <button id="btnSyncAll" class="btn btn-primary" title="向全网所有设备触发一次配置下发与公钥同步">
-                  <svg id="syncAllIcon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/>
-                  </svg>
-                  <span id="syncAllBtnText">全网同步</span>
-                </button>
-                <button id="btnUpgradeAll" class="btn btn-secondary" title="向全网所有已连接设备下发通道内自升级指令">
-                  <svg id="upgradeAllIcon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <path d="M12 19V5M5 12l7-7 7 7"/>
-                  </svg>
-                  <span id="upgradeAllBtnText">全网升级</span>
-                </button>
-              </div>
-            </div>
-          </div>
-
           <div class="content-panel">
             <div class="panel-header">
-              <div class="panel-title-group" style="display: flex; align-items: center; gap: 10px;">
+              <div class="panel-title-group devices-panel-title-group">
                 <h2 class="panel-title">已接入设备矩阵</h2>
                 <span class="panel-count" id="deviceListCount">0 台设备</span>
-                <a href="#/onboarding" class="btn btn-primary btn-sm" id="btnAddDevice" style="text-decoration: none;">+ 添加设备</a>
+                <a href="#/onboarding" class="btn btn-primary btn-sm btn-add-device" id="btnAddDevice">+ 添加设备</a>
                 <button type="button" class="btn btn-secondary btn-sm" id="btnExportSSHConfig" onclick="openSSHConfigExport()">导出 SSH Config</button>
+                <div class="batch-actions-dropdown dashboard-actions-panel dropdown-wrapper">
+                  <button type="button" id="batchActionsToggleBtn" class="btn btn-secondary btn-sm" aria-expanded="false" aria-haspopup="menu">
+                    <span>批量操作</span>
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                      <polyline points="6 9 12 15 18 9"/>
+                    </svg>
+                  </button>
+                  <div id="batchActionsMenu" class="header-dropdown-menu batch-actions-menu dashboard-actions-group" role="menu">
+                    <div class="batch-actions-menu-meta">
+                      <span id="agentBatchVersionSummary" class="text-muted">Agent 版本尚未检查</span>
+                    </div>
+                    <div class="dropdown-divider"></div>
+                    <button type="button" id="btnSyncAll" class="dropdown-item" role="menuitem" title="向全网所有设备触发一次配置下发与公钥同步">
+                      <svg id="syncAllIcon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/>
+                      </svg>
+                      <span id="syncAllBtnText">全网同步</span>
+                    </button>
+                    <button type="button" id="btnUpgradeAll" class="dropdown-item" role="menuitem" title="向全网所有已连接设备下发通道内自升级指令">
+                      <svg id="upgradeAllIcon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M12 19V5M5 12l7-7 7 7"/>
+                      </svg>
+                      <span id="upgradeAllBtnText">全网升级</span>
+                    </button>
+                  </div>
+                </div>
               </div>
               <div class="panel-filter-row">
                 <div class="filter-pills" id="deviceFilterPills">
-                  <button class="filter-pill active" data-filter="all">全部</button>
-                  <button class="filter-pill" data-filter="healthy">健康</button>
-                  <button class="filter-pill" data-filter="degraded">异常</button>
-                  <button class="filter-pill" data-filter="offline">离线</button>
+                  <button class="filter-pill active" data-filter="all">全部 <span class="filter-pill-count" id="filterCountAll">0</span></button>
+                  <button class="filter-pill" data-filter="healthy">健康 <span class="filter-pill-count" id="filterCountHealthy">0</span></button>
+                  <button class="filter-pill" data-filter="degraded">异常 <span class="filter-pill-count" id="filterCountDegraded">0</span></button>
+                  <button class="filter-pill" data-filter="offline">离线 <span class="filter-pill-count" id="filterCountOffline">0</span></button>
                 </div>
-                <input type="search" id="deviceSearchInput" name="device_search" class="search-input" placeholder="搜索设备名、IP 或 ID..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+                <div class="device-list-tools">
+                  <select id="deviceSortSelect" class="form-control device-sort-select" aria-label="设备排序方式">
+                    <option value="default">默认排序</option>
+                    <option value="status">异常/离线优先</option>
+                    <option value="name">名称 A–Z</option>
+                    <option value="last_sync">最近同步优先</option>
+                  </select>
+                  <div class="device-view-toggle" id="deviceViewToggle" role="group" aria-label="设备列表视图切换">
+                    <button type="button" class="view-toggle-btn active" data-view="cards" aria-pressed="true" title="卡片视图">卡片</button>
+                    <button type="button" class="view-toggle-btn" data-view="table" aria-pressed="false" title="表格视图">表格</button>
+                  </div>
+                  <input type="search" id="deviceSearchInput" name="device_search" class="search-input" placeholder="搜索设备名、IP 或 ID..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+                </div>
               </div>
             </div>
 
@@ -167,22 +181,22 @@
           <div class="content-panel">
             <div class="panel-header">
               <div class="panel-title-group">
-                <div class="detail-breadcrumb" style="margin-bottom: 6px;">
-                  <a href="#/devices" class="text-muted font-sm" style="text-decoration: none;">&larr; 返回设备管理</a>
+                <div class="detail-breadcrumb">
+                  <a href="#/devices" class="text-muted font-sm detail-breadcrumb-link">&larr; 返回设备管理</a>
                 </div>
                 <h2 class="panel-title" id="deviceDetailTitle">设备详情</h2>
               </div>
               <div id="deviceDetailBadge"></div>
             </div>
-            <div class="detail-tab-nav">
-              <button class="filter-pill detail-tab active" data-section="overview" onclick="navigateDeviceDetailSection('overview')">运行概览</button>
-              <button class="filter-pill detail-tab" data-section="health" onclick="navigateDeviceDetailSection('health')">健康诊断</button>
-              <button class="filter-pill detail-tab" data-section="ssh" onclick="navigateDeviceDetailSection('ssh')">SSH 与访问</button>
-              <button class="filter-pill detail-tab" data-section="network" onclick="navigateDeviceDetailSection('network')">网络详情</button>
-              <button class="filter-pill detail-tab" data-section="commands" onclick="navigateDeviceDetailSection('commands')">操作记录</button>
-              <button class="filter-pill detail-tab" data-section="settings" onclick="navigateDeviceDetailSection('settings')">设备设置</button>
+            <div class="detail-tab-nav" role="tablist" aria-label="设备详情分区">
+              <button type="button" role="tab" aria-selected="true" tabindex="0" aria-controls="deviceDetailContainer" class="filter-pill detail-tab active" data-section="overview" onclick="navigateDeviceDetailSection('overview')">运行概览</button>
+              <button type="button" role="tab" aria-selected="false" tabindex="-1" aria-controls="deviceDetailContainer" class="filter-pill detail-tab" data-section="health" onclick="navigateDeviceDetailSection('health')">健康诊断</button>
+              <button type="button" role="tab" aria-selected="false" tabindex="-1" aria-controls="deviceDetailContainer" class="filter-pill detail-tab" data-section="ssh" onclick="navigateDeviceDetailSection('ssh')">SSH 与访问</button>
+              <button type="button" role="tab" aria-selected="false" tabindex="-1" aria-controls="deviceDetailContainer" class="filter-pill detail-tab" data-section="network" onclick="navigateDeviceDetailSection('network')">网络详情</button>
+              <button type="button" role="tab" aria-selected="false" tabindex="-1" aria-controls="deviceDetailContainer" class="filter-pill detail-tab" data-section="commands" onclick="navigateDeviceDetailSection('commands')">操作记录</button>
+              <button type="button" role="tab" aria-selected="false" tabindex="-1" aria-controls="deviceDetailContainer" class="filter-pill detail-tab" data-section="settings" onclick="navigateDeviceDetailSection('settings')">设备设置</button>
             </div>
-            <div id="deviceDetailContainer">
+            <div id="deviceDetailContainer" role="tabpanel">
               <!-- Dynamically populated by renderDeviceDetailView -->
             </div>
           </div>
@@ -194,17 +208,17 @@
             <div class="content-panel">
               <div class="panel-header">
                 <div class="panel-title-group">
-                  <h2 class="panel-title">单行快速接入向导 (Zero-Touch)</h2>
+                  <h2 class="panel-title" title="Zero-Touch 自动注册">单行快速接入向导</h2>
                 </div>
               </div>
-              <p class="sidebar-card-desc" style="font-size: 0.88rem; margin-bottom: 12px;">
+              <p class="sidebar-card-desc onboarding-lead-desc">
                 在待接入主机上运行下方单行命令，将自动使用短期 Claim Token 完成设备认领并生成专属凭证：
               </p>
 
-              <div class="claim-token-status-bar" style="display:flex;align-items:center;justify-content:space-between;background:#070a12;padding:10px 14px;border-radius:8px;margin-bottom:14px;border:1px solid var(--border-color);">
-                <div style="display:flex;align-items:center;gap:8px;">
+              <div id="claimTokenStatusBar" class="claim-token-status-bar">
+                <div class="claim-token-status-left">
                   <span class="pulse-dot"></span>
-                  <span id="claimTokenCountdown" style="font-size:0.82rem;font-weight:600;color:#38bdf8;">正在生成设备接入凭据...</span>
+                  <span id="claimTokenCountdown" class="claim-token-countdown">正在生成设备接入凭据...</span>
                 </div>
                 <button id="btnRefreshClaimToken" class="btn btn-secondary btn-sm" title="刷新并重新生成 15 分钟临时凭据">
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -215,15 +229,15 @@
               </div>
 
               <!-- OS Tabs -->
-              <div class="tab-group" style="margin-bottom: 14px;">
-                <button class="tab-btn active" data-os="darwin">macOS (Launchd)</button>
-                <button class="tab-btn" data-os="linux">Linux (Systemd)</button>
-                <button class="tab-btn" data-os="openwrt">OpenWrt (Procd)</button>
-                <button class="tab-btn" data-os="windows">Windows (Service)</button>
+              <div class="tab-group onboarding-os-tabs" role="tablist" aria-label="目标系统类型">
+                <button type="button" role="tab" aria-selected="true" tabindex="0" class="tab-btn active" data-os="darwin">macOS (Launchd)</button>
+                <button type="button" role="tab" aria-selected="false" tabindex="-1" class="tab-btn" data-os="linux">Linux (Systemd)</button>
+                <button type="button" role="tab" aria-selected="false" tabindex="-1" class="tab-btn" data-os="openwrt">OpenWrt (Procd)</button>
+                <button type="button" role="tab" aria-selected="false" tabindex="-1" class="tab-btn" data-os="windows">Windows (Service)</button>
               </div>
 
-              <div class="code-box" style="padding: 16px;">
-                <code id="installCommandCode" style="font-size: 0.82rem;">正在生成安装命令...</code>
+              <div class="code-box onboarding-code-box">
+                <code id="installCommandCode" class="onboarding-command-code">正在生成安装命令...</code>
                 <button id="copyCommandBtn" class="btn btn-primary" title="复制命令">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                     <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
@@ -232,6 +246,8 @@
                   <span>一键复制</span>
                 </button>
               </div>
+
+              <div id="onboardingFeedbackBanner" class="onboarding-feedback hidden" role="status" aria-live="polite"></div>
 
               <div class="onboarding-guide-grid">
                 <div class="guide-step-card">

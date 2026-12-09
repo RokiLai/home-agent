@@ -4,6 +4,7 @@ import { showToast, addLog } from '../utils.js';
 import { renderDevices } from './render.js';
 import { fetchDevices } from './actions.js';
 import { commandHeaders } from './actions-shared.js';
+import { openConfirmModal } from '../confirm-modal.js';
 
 const terminalFailureStatuses = new Set(['failed', 'timed_out', 'canceled', 'interrupted']);
 
@@ -95,9 +96,15 @@ export async function handleUpgradeAll() {
       throw new Error(agent.error_message || 'Agent Release 暂不可用');
     }
     const deviceIDs = state.devices.map(device => device.id);
-    const summaryText = `通用 Agent 版本 ${agent.latest_version}，设备 ${deviceIDs.length} 台，离线 ${agent.device_summary?.offline || 0} 台。`;
-    if (!confirm(`确认批量升级？${summaryText}`)) return;
-    if (!confirm('再次确认：升级会重启在线 Agent，离线及不可升级设备将被跳过。')) return;
+    const confirmed = await openConfirmModal({
+      title: '确认执行全网客户端升级',
+      message: `即将向 ${deviceIDs.length} 台设备下发 Agent ${agent.latest_version} 批量自升级任务。`,
+      detail: `当前离线 ${agent.device_summary?.offline || 0} 台（离线及不可升级设备将自动跳过）；升级会短暂重启在线 Agent。`,
+      confirmText: '确认批量升级',
+      tone: 'warning',
+      triggerEl: btnUpgradeAll
+    });
+    if (!confirmed) return;
 
     const res = await apiFetch(`${state.serverHost}/api/v2/devices/upgrade-batch`, {
       method: 'POST',
@@ -113,7 +120,7 @@ export async function handleUpgradeAll() {
     }
 
     const summary = summarizeUpgradeAllResponse(data);
-    showToast(`升级分发：成功 ${summary.dispatched}，跳过 ${summary.skipped}，失败 ${summary.failed}`);
+    showToast(`升级分发：成功 ${summary.dispatched}，跳过 ${summary.skipped}，失败 ${summary.failed}`, summary.failed > 0 ? 'warn' : 'success');
     addLog(summary.failed > 0 ? 'warn' : 'success', `全网升级分发完成：成功 ${summary.dispatched}，跳过 ${summary.skipped}，失败 ${summary.failed}`);
     summary.results.filter(result => result.status !== 'dispatched').forEach(result => {
       addLog(result.status === 'failed' ? 'warn' : 'info', `设备 [${result.device_id}] ${result.status}: ${result.reason || result.message || '-'}`);
@@ -124,7 +131,7 @@ export async function handleUpgradeAll() {
     void monitorUpgradeResults(summary.results, data.target_version || agent.latest_version);
   } catch (err) {
     console.error('Failed to trigger upgrade all:', err);
-    showToast(`全网升级失败: ${err.message}`);
+    showToast(`全网升级失败: ${err.message}`, 'error');
     addLog('warn', `全网升级失败: ${err.message}`);
   } finally {
     if (btnUpgradeAll) btnUpgradeAll.disabled = false;
@@ -153,11 +160,11 @@ export async function upgradeDevice(button) {
       throw new Error(errText || `HTTP ${res.status}`);
     }
 
-    showToast(`已向 ${hostname} 下发自升级指令`);
+    showToast(`已向 ${hostname} 下发自升级指令`, 'success');
     addLog('success', `升级指令已成功推送到设备 [${hostname}]`);
   } catch (err) {
     console.error('Failed to upgrade device:', err);
-    showToast(`升级指令下发失败: ${err.message}`);
+    showToast(`升级指令下发失败: ${err.message}`, 'error');
     addLog('warn', `升级设备 [${hostname}] 失败: ${err.message}`);
   } finally {
     setTimeout(() => {

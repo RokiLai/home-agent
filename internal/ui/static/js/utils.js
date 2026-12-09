@@ -70,16 +70,42 @@ export function filterAndClassifyIPs(rawAddresses) {
 }
 
 let toastTimer = null;
-export function showToast(msg) {
+export function showToast(msg, type = 'info') {
   const toast = document.getElementById('toast');
   const toastMsg = document.getElementById('toastMsg');
   if (!toast || !toastMsg) return;
+
+  const rawType = type === 'warning' ? 'warn' : type;
+  const normalizedType = ['info', 'success', 'warn', 'error'].includes(rawType) ? rawType : 'info';
+
   toastMsg.innerText = msg;
-  toast.classList.remove('hidden');
+  if (toast.classList) {
+    toast.classList.remove('hidden', 'toast-info', 'toast-success', 'toast-warn', 'toast-error');
+    toast.classList.add(`toast-${normalizedType}`);
+  }
+  if (typeof toast.setAttribute === 'function') {
+    toast.setAttribute('role', normalizedType === 'error' ? 'alert' : 'status');
+  }
+  const durationMs = normalizedType === 'error' ? 5000 : (normalizedType === 'warn' ? 4000 : 2600);
   if (toastTimer) clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
-    toast.classList.add('hidden');
-  }, 2400);
+    toast.classList?.add('hidden');
+  }, durationMs);
+}
+
+const renderedHTMLCache = new WeakMap();
+export function setHTMLIfChanged(container, html) {
+  if (!container) return false;
+  const prev = renderedHTMLCache.get(container);
+  const hasFirstChild = 'firstChild' in container;
+  const intact = hasFirstChild ? prev?.firstChild === container.firstChild : container.innerHTML === html;
+  if (prev?.html === html && intact) return false;
+  container.innerHTML = html;
+  renderedHTMLCache.set(container, {
+    html,
+    firstChild: hasFirstChild ? container.firstChild : undefined
+  });
+  return true;
 }
 
 export function copyToClipboard(text, msg) {
@@ -119,6 +145,10 @@ export function execFallbackCopy(text, msg) {
 export function addLog(type, message) {
   const eventLogContainer = document.getElementById('eventLogContainer');
   if (!eventLogContainer) return;
+  const emptyState = eventLogContainer.querySelector?.('.log-empty-state');
+  if (emptyState && typeof eventLogContainer.removeChild === 'function') {
+    eventLogContainer.removeChild(emptyState);
+  }
   const now = new Date();
   const timeStr = now.toTimeString().split(' ')[0];
   const item = document.createElement('div');

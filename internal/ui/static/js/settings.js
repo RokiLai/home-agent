@@ -7,6 +7,7 @@ import { loadFileSettings } from './files.js';
 import { loadServerDomainBindings } from './settings-domain-bindings.js';
 import { loadVersionStatus, initVersionStatusEvents } from './settings-version.js';
 import { loadServerNetworkSettings, initServerNetworkEvents } from './settings-network.js';
+import { syncTablistSelection } from './a11y.js';
 
 export function switchSettingsSection(sectionName) {
   const validSections = ['general', 'version', 'network', 'files', 'users', 'github', 'about'];
@@ -40,21 +41,9 @@ export function switchSettingsSection(sectionName) {
 
   // Toggle tabs
   const tabs = document.querySelectorAll('.settings-tab');
-  tabs.forEach(tab => {
+  syncTablistSelection(tabs, tab => {
     const tabSection = (tab.dataset && tab.dataset.section) || '';
-    if (section === 'all') {
-      if (tabSection === 'all') {
-        tab.classList.add('active');
-      } else {
-        tab.classList.remove('active');
-      }
-    } else {
-      if (tabSection === section) {
-        tab.classList.add('active');
-      } else {
-        tab.classList.remove('active');
-      }
-    }
+    return section === 'all' ? tabSection === 'all' : tabSection === section;
   });
 
   // On demand data loading

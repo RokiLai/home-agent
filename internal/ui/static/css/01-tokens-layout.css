@@ -31,6 +31,17 @@
   --rose: #f43f5e;
   --rose-bg: rgba(244, 63, 94, 0.15);
 
+  --sky: #38bdf8;
+  --sky-bg: rgba(56, 189, 248, 0.14);
+  --sky-border: rgba(56, 189, 248, 0.35);
+
+  --danger: #ef4444;
+  --danger-bg: rgba(239, 68, 68, 0.1);
+  --danger-border: rgba(239, 68, 68, 0.3);
+
+  --bg-code: #070a12;
+  --surface-subtle: rgba(255, 255, 255, 0.03);
+
   --violet: #a855f7;
   --violet-bg: rgba(168, 85, 247, 0.15);
 

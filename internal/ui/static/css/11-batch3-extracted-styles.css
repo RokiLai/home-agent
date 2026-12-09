@@ -1,0 +1,238 @@
+/* Batch 3: Extracted inline styles & semantic tokens */
+
+.settings-tab-nav { margin: 0 0 16px 0; }
+.health-stats-summary-row { display: flex; gap: 10px; flex-wrap: wrap; }
+.actionable-device-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+.onboarding-banner-title { font-size: 1rem; }
+.onboarding-banner-desc { margin-top: 4px; }
+.dashboard-command-box { margin-top: 10px; }
+.recent-commands-container { padding: 10px 14px; }
+
+.devices-panel-title-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.btn-add-device,
+.detail-breadcrumb-link { text-decoration: none; }
+.detail-breadcrumb { margin-bottom: 6px; }
+.onboarding-lead-desc { font-size: 0.88rem; margin-bottom: 12px; }
+.onboarding-os-tabs { margin-bottom: 14px; }
+.onboarding-code-box { padding: 16px; }
+.onboarding-command-code { font-size: 0.82rem; }
+
+.claim-token-status-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--bg-code);
+  padding: 10px 14px;
+  border-radius: 8px;
+  margin-bottom: 14px;
+  border: 1px solid var(--border-color);
+  gap: 8px;
+}
+
+.claim-token-status-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.claim-token-countdown {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--sky);
+}
+
+.modal-dialog-lg { max-width: 650px; }
+.modal-body-scroll { max-height: 70vh; overflow-y: auto; }
+.health-modal-subtitle { font-size: 0.75rem; margin-top: 2px; }
+.health-modal-section { margin-bottom: 14px; }
+.health-modal-section-title { font-size: 0.85rem; margin-bottom: 8px; color: var(--text-secondary); }
+.health-modal-summary-label { font-size: 0.88rem; font-weight: 600; }
+
+.health-modal-summary-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  background: var(--surface-subtle);
+  border-radius: 8px;
+  margin-bottom: 14px;
+  border: 1px solid var(--border-color);
+}
+
+#healthModalStatusBadge.health-badge {
+  font-size: 0.78rem;
+  padding: 3px 10px;
+  border-radius: 6px;
+}
+
+.health-modal-list { display: flex; flex-direction: column; gap: 8px; }
+.health-modal-timeline { font-size: 0.8rem; display: flex; flex-direction: column; gap: 6px; }
+
+.alert-error {
+  margin-bottom: 12px;
+  font-size: 0.84rem;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--danger-bg);
+  border: 1px solid var(--danger-border);
+  color: var(--danger);
+}
+
+.health-timeline-empty,
+.health-empty-note { font-size: 0.8rem; padding: 6px 0; }
+.health-facts-empty { grid-column: 1 / -1; font-size: 0.8rem; }
+
+.health-event-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 8px;
+  background: rgba(255, 255, 255, 0.02);
+  border-radius: 4px;
+  gap: 8px;
+}
+
+.health-event-left { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; }
+.health-event-badge { font-size: 0.65rem; flex-shrink: 0; }
+.health-event-code { font-size: 0.68rem; flex-shrink: 0; opacity: 0.75; }
+.health-event-time { font-size: 0.72rem; flex-shrink: 0; white-space: nowrap; }
+
+.health-event-title {
+  font-weight: 600;
+  font-size: 0.8rem;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.health-reason-card {
+  background: var(--surface-subtle);
+  border-radius: 6px;
+  padding: 8px 10px;
+  border-left: 3px solid var(--amber);
+}
+
+.health-reason-card.is-critical { border-left-color: var(--danger); }
+
+.health-reason-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+
+.health-reason-code { font-weight: 700; font-size: 0.8rem; color: var(--text-primary); }
+.health-reason-sev { font-size: 0.7rem; text-transform: uppercase; font-weight: 600; color: var(--amber); }
+.health-reason-card.is-critical .health-reason-sev { color: var(--danger); }
+.health-reason-summary { font-size: 0.78rem; color: var(--text-primary); margin-bottom: 4px; }
+.health-reason-action { font-size: 0.72rem; color: var(--sky); }
+
+.health-fact-label { font-size: 0.7rem; color: var(--text-muted); margin-bottom: 2px; }
+.health-fact-value { font-size: 0.85rem; font-weight: 600; }
+.health-fact-value-compact { font-size: 0.82rem; }
+
+.dashboard-empty-note { font-size: 0.85rem; padding: 10px 0; }
+.dashboard-empty-center { padding: 16px; text-align: center; }
+.dashboard-empty-ok { padding: 16px; text-align: center; color: var(--emerald); font-weight: 500; }
+.summary-device-info { min-width: 0; }
+.summary-device-meta { font-size: 0.7rem; }
+
+.summary-device-name {
+  font-size: 0.86rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 170px;
+}
+
+.pulse-dot-online,
+.pulse-dot-emerald { background-color: var(--emerald); }
+.pulse-dot-online { box-shadow: 0 0 6px var(--emerald); }
+.pulse-dot-offline,
+.pulse-dot-muted { background-color: var(--text-muted); }
+.pulse-dot-amber { background-color: var(--amber); }
+.pulse-dot-rose { background-color: var(--rose); }
+
+.actionable-reason-line { font-size: 0.82rem; margin: 4px 0; }
+.recent-command-title { font-weight: 600; font-size: 0.85rem; }
+.recent-command-time { font-size: 0.75rem; }
+
+.recent-command-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.empty-state-block {
+  grid-column: 1 / -1;
+  text-align: center;
+  padding: 40px 20px;
+  color: var(--text-muted);
+}
+
+.empty-state-icon { margin-bottom: 10px; opacity: 0.5; }
+.empty-state-text { font-size: 0.9rem; }
+
+.detail-empty-state { padding: 32px; text-align: center; }
+.detail-empty-error { color: var(--rose); font-weight: 600; }
+.detail-empty-id { margin-top: 8px; }
+.detail-reason-item { border-left: 3px solid var(--amber); padding-left: 10px; }
+.detail-reason-title { font-weight: 600; }
+.detail-full-row { grid-column: 1 / -1; }
+.detail-code-box { display: flex; justify-content: space-between; align-items: center; }
+.detail-card-footer { display: flex; justify-content: flex-end; gap: 8px; }
+
+.detail-gh-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.detail-gh-state { font-weight: 600; color: var(--text-muted); }
+.detail-gh-state.is-enabled { color: var(--emerald); }
+
+.detail-shared-row {
+  display: flex;
+  justify-content: space-between;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.detail-ip-wrap { display: flex; flex-wrap: wrap; gap: 6px; }
+
+.ddns-prefix-policy {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-color);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.detail-inline-check { display: inline-flex; align-items: center; gap: 6px; margin: 0; }
+.detail-nowrap { white-space: nowrap; }
+.domain-binding-form-row { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+.domain-binding-type-select { width: auto; min-width: 96px; }
+.domain-binding-host-input { flex: 1; min-width: 180px; }
+.detail-commands-table { width: 100%; }
+
+.danger-zone { border: 1px solid var(--rose); background: rgba(244, 63, 94, 0.05); }
+.danger-zone-header,
+.danger-zone-title-critical { color: var(--rose); }
+.danger-zone-body { display: flex; flex-direction: column; gap: 12px; }
+.danger-zone-divider { border-top: 1px solid var(--border-color); padding-top: 12px; }
+.danger-zone-title { font-weight: 600; }

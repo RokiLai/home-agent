@@ -379,7 +379,7 @@ test('createDeviceDomainBinding guards in-flight requests and refreshes on fqdn 
   assert.equal(input.value, 'hk-vps.rokilai.online');
 });
 
-test('device overview exposes independent public IPv6 toggle and reverts on PATCH failure', async () => {
+test('device network exposes independent public IPv6 toggle and reverts on PATCH failure', async () => {
   assert.match(render, /id="deviceDDNSIgnoreRouterPrefix"/);
   assert.match(render, /onchange="toggleDeviceDDNSIgnoreRouterPrefix\(this\.dataset\.deviceId, this\.checked\)"/);
 
@@ -401,7 +401,7 @@ test('device overview exposes independent public IPv6 toggle and reverts on PATC
   const { toggleDeviceDDNSIgnoreRouterPrefix } = await import('../static/js/devices/actions.js');
   state.currentPage = 'deviceDetail';
   state.currentDetailDeviceId = 'vps-hk';
-  state.currentDetailSection = 'overview';
+  state.currentDetailSection = 'network';
   state.devices = [{ id: 'vps-hk', hostname: 'vps-hk', can_edit_ssh_port: true, ddns_ignore_router_prefix: false }];
 
   const requests = [];

@@ -1,15 +1,15 @@
 import { state } from '../state.js';
 import { apiFetch } from '../api.js';
 import { showToast, addLog, escapeHTML } from '../utils.js';
-import { requestOpenModal, requestCloseModal } from '../modals.js';
+import { requestOpenModal, requestCloseModal, registerModalCloseHook } from '../modals.js';
 import { fetchDevices } from './actions.js';
 import { renderDevices } from './render.js';
 
 let deviceDetailGrantsSeq = 0;
 
-export async function openDeviceShareModal(deviceId, hostname) {
+export async function openDeviceShareModal(deviceId, hostname, triggerEl) {
+  if (!requestOpenModal('deviceShareModal', triggerEl)) return;
   state.currentShareDeviceId = deviceId;
-  const modal = document.getElementById('deviceShareModal');
   const title = document.getElementById('shareModalDeviceTitle');
   const userSelect = document.getElementById('shareTargetUserSelect');
   const alert = document.getElementById('shareModalAlert');
@@ -19,15 +19,16 @@ export async function openDeviceShareModal(deviceId, hostname) {
     alert.innerText = '';
   }
   if (title) title.innerText = `${hostname || deviceId} (${deviceId})`;
-  if (modal) modal.classList.remove('hidden');
 
   // 拉取现有用户列表以填充选择框
   if (userSelect) {
     userSelect.innerHTML = `<option value="">正在加载用户列表...</option>`;
     try {
       const uRes = await apiFetch(`${state.serverHost}/api/v1/users`);
+      if (state.currentShareDeviceId !== deviceId) return;
       if (uRes.ok) {
         const uData = await uRes.json();
+        if (state.currentShareDeviceId !== deviceId) return;
         const users = uData.users || [];
         const candidates = users.filter(u => u.id !== state.currentUser?.id);
         if (candidates.length === 0 && state.currentUser?.role && state.currentUser.role !== 'owner') {
@@ -38,18 +39,21 @@ export async function openDeviceShareModal(deviceId, hostname) {
         }
       }
     } catch (_) {
+      if (state.currentShareDeviceId !== deviceId) return;
       userSelect.innerHTML = `<option value="">无法加载用户列表</option>`;
     }
   }
 
+  if (state.currentShareDeviceId !== deviceId) return;
   await refreshDeviceGrants(deviceId);
 }
 
 export function closeDeviceShareModal() {
-  const modal = document.getElementById('deviceShareModal');
-  if (modal) modal.classList.add('hidden');
   state.currentShareDeviceId = '';
+  requestCloseModal('deviceShareModal');
 }
+
+registerModalCloseHook('deviceShareModal', closeDeviceShareModal);
 
 async function refreshDeviceGrants(deviceId) {
   const container = document.getElementById('deviceGrantsList');
@@ -58,11 +62,13 @@ async function refreshDeviceGrants(deviceId) {
 
   try {
     const res = await apiFetch(`${state.serverHost}/api/v1/devices/${deviceId}/grants`);
+    if (state.currentShareDeviceId !== deviceId) return;
     if (!res.ok) {
       container.innerHTML = `<div class="text-rose text-xs">获取授权列表失败</div>`;
       return;
     }
     const data = await res.json();
+    if (state.currentShareDeviceId !== deviceId) return;
     const grants = data.grants || [];
     if (grants.length === 0) {
       container.innerHTML = `<div class="text-muted text-xs py-2">当前设备未向任何其他用户共享。</div>`;
@@ -125,7 +131,7 @@ export async function handlePutGrantSubmit(e) {
       return;
     }
 
-    showToast('设备共享授权已成功下发');
+    showToast('设备共享授权已成功下发', 'success');
     if (alert) alert.classList.add('hidden');
     await refreshDeviceGrants(state.currentShareDeviceId);
   } catch (err) {
@@ -144,19 +150,19 @@ export async function handleRevokeGrant(deviceId, userId) {
       method: 'DELETE'
     });
     if (!res.ok) {
-      showToast('撤销授权失败');
+      showToast('撤销授权失败', 'error');
       return;
     }
-    showToast('已撤销该用户的设备访问授权');
+    showToast('已撤销该用户的设备访问授权', 'success');
     await refreshDeviceGrants(deviceId);
   } catch (err) {
-    showToast(`撤销异常: ${err.message}`);
+    showToast(`撤销异常: ${err.message}`, 'error');
   }
 }
 
-export async function openDeviceTransferModal(deviceId, hostname) {
+export async function openDeviceTransferModal(deviceId, hostname, triggerEl) {
+  if (!requestOpenModal('deviceTransferModal', triggerEl)) return;
   state.currentTransferDeviceId = deviceId;
-  const modal = document.getElementById('deviceTransferModal');
   const title = document.getElementById('transferModalDeviceTitle');
   const userSelect = document.getElementById('transferNewOwnerSelect');
   const alert = document.getElementById('transferModalAlert');
@@ -166,29 +172,32 @@ export async function openDeviceTransferModal(deviceId, hostname) {
     alert.classList.add('hidden');
     alert.innerText = '';
   }
-  if (modal) modal.classList.remove('hidden');
 
   if (userSelect) {
     userSelect.innerHTML = `<option value="">正在加载用户列表...</option>`;
     try {
       const uRes = await apiFetch(`${state.serverHost}/api/v1/users`);
+      if (state.currentTransferDeviceId !== deviceId) return;
       if (uRes.ok) {
         const uData = await uRes.json();
+        if (state.currentTransferDeviceId !== deviceId) return;
         const users = uData.users || [];
         userSelect.innerHTML = `<option value="">请选择新所有者...</option>` +
           users.map(u => `<option value="${escapeHTML(u.id)}">${escapeHTML(u.username)} (${u.role})</option>`).join('');
       }
     } catch (_) {
+      if (state.currentTransferDeviceId !== deviceId) return;
       userSelect.innerHTML = `<option value="">无法加载用户列表</option>`;
     }
   }
 }
 
 export function closeDeviceTransferModal() {
-  const modal = document.getElementById('deviceTransferModal');
-  if (modal) modal.classList.add('hidden');
   state.currentTransferDeviceId = '';
+  requestCloseModal('deviceTransferModal');
 }
+
+registerModalCloseHook('deviceTransferModal', closeDeviceTransferModal);
 
 export async function handleTransferSubmit(e) {
   if (e) e.preventDefault();
@@ -230,7 +239,7 @@ export async function handleTransferSubmit(e) {
     }
 
     closeDeviceTransferModal();
-    showToast('设备所有权已成功转移');
+    showToast('设备所有权已成功转移', 'success');
     addLog('info', `设备 [${targetDeviceId}] 所有权已转移至用户 [${newOwnerId}]`);
     await fetchDevices();
     renderDevices();
