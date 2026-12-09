@@ -77,6 +77,9 @@ export function bindEventListeners() {
     await polling.refresh({ force: true });
     await fetchFiles();
     await loadFileSettings().catch(() => {});
+    if (state.currentPage === 'settings') {
+      switchSettingsSection(state.currentSettingsSection || 'general');
+    }
     if (state.currentPage === 'onboarding' || (state.currentPage === 'dashboard' && ((state.devicesLoaded && state.devices.length === 0) || state.dashboardOnboardingExpanded))) {
       void ensureInstallCommandReady();
     }
@@ -343,7 +346,7 @@ export async function init() {
     } else if (page === 'files') {
       fetchFiles();
     } else if (page === 'settings' && route) {
-      switchSettingsSection(route.section || 'all');
+      switchSettingsSection(route.section || 'general');
     }
   });
   bindEventListeners();
@@ -355,6 +358,9 @@ export async function init() {
     void polling.refresh({ force: true });
     fetchFiles();
     loadFileSettings().catch(() => {});
+    if (state.currentPage === 'settings') {
+      switchSettingsSection(state.currentSettingsSection || 'general');
+    }
     if (state.currentPage === 'onboarding') {
       void ensureInstallCommandReady();
     }

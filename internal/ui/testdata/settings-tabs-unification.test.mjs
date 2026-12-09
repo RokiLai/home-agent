@@ -51,15 +51,16 @@ test('index.html contract: settings tab bar contains 7 unified in-page tabs and 
   assert.equal(/location\.hash\s*=\s*['"]#\/users['"]/i.test(tabNavContent), false, 'settings tabs must not jump to #/users');
   assert.equal(/location\.hash\s*=\s*['"]#\/github['"]/i.test(tabNavContent), false, 'settings tabs must not jump to #/github');
 
-  // Positive assertions: verify all 7 tabs and their route targets
+  // Positive assertions: verify all 8 tabs and their route targets
   const expectedTabs = [
-    { section: 'all', hash: '#/settings' },
     { section: 'general', hash: '#/settings/general' },
-    { section: 'version', hash: '#/settings/version' },
     { section: 'network', hash: '#/settings/network' },
+    { section: 'version', hash: '#/settings/version' },
+    { section: 'files', hash: '#/settings/files' },
     { section: 'users', hash: '#/settings/users', id: 'settingsTabUsers' },
     { section: 'github', hash: '#/settings/github', id: 'settingsTabGithub' },
-    { section: 'about', hash: '#/settings/about' }
+    { section: 'about', hash: '#/settings/about' },
+    { section: 'all', hash: '#/settings/all' }
   ];
 
   for (const tab of expectedTabs) {
@@ -67,10 +68,11 @@ test('index.html contract: settings tab bar contains 7 unified in-page tabs and 
     assert.ok(pattern.test(tabNavContent), `settings tab for section "${tab.section}" must target ${tab.hash}`);
   }
 
-  // Verify settingsTabUsers has id and initially contains hidden class
+  // Verify settingsTabUsers and settingsTabGithub have ids and initially contain hidden class
   assert.ok(/id="settingsTabUsers"/i.test(tabNavContent), 'settingsTabUsers must have id="settingsTabUsers"');
   assert.ok(/id="settingsTabUsers"[^>]*\bhidden\b|\bhidden\b[^>]*id="settingsTabUsers"/i.test(tabNavContent), 'settingsTabUsers must initially contain hidden class');
   assert.match(tabNavContent, /id="settingsTabGithub"/i, 'settingsTabGithub must have id="settingsTabGithub"');
+  assert.ok(/id="settingsTabGithub"[^>]*\bhidden\b|\bhidden\b[^>]*id="settingsTabGithub"/i.test(tabNavContent), 'settingsTabGithub must initially contain hidden class');
 });
 
 test('index.html contract: settings sections container holds users and github with single card hierarchy', async () => {
@@ -114,10 +116,10 @@ test('index.html contract: settings sections container holds users and github wi
 test('router contract: parseRoute resolves settings sections and maps legacy #/users & #/github', async () => {
   const { parseRoute } = await import('../static/js/router.js');
 
-  // Test root settings defaults to section: 'all'
+  // Test root settings defaults to section: 'general'
   const routeSettings = parseRoute('#/settings');
   assert.equal(routeSettings.page, 'settings');
-  assert.equal(routeSettings.section, 'all');
+  assert.equal(routeSettings.section, 'general');
 
   // Test explicit settings sections
   assert.deepEqual(parseRoute('#/settings/all'), { page: 'settings', deviceId: null, section: 'all' });
@@ -232,19 +234,34 @@ test('settings contract: switchSettingsSection toggles active sections and enfor
   assert.equal(tabGeneral.classList.contains('active'), true);
   assert.equal(tabUsers.classList.contains('active'), false);
 
-  // Scenario 3: Switch to github section
+  // Scenario 3: Owner can switch to github section; non-owner falls back to general
+  switchSettingsSection('github');
+  assert.equal(state.currentSettingsSection, 'general');
+  assert.equal(secGeneral.classList.contains('active'), true);
+  assert.equal(secGithub.classList.contains('active'), false);
+  assert.equal(tabGeneral.classList.contains('active'), true);
+  assert.equal(tabGithub.classList.contains('active'), false);
+
+  state.currentUser = { role: 'owner' };
   switchSettingsSection('github');
   assert.equal(state.currentSettingsSection, 'github');
   assert.equal(secGithub.classList.contains('active'), true);
   assert.equal(secGeneral.classList.contains('active'), false);
   assert.equal(tabGithub.classList.contains('active'), true);
 
-  // Scenario 4: Switch to all section
+  // Scenario 4: Switch to all section (Owner sees github; Viewer does not)
   switchSettingsSection('all');
   assert.equal(state.currentSettingsSection, 'all');
   assert.equal(secGeneral.classList.contains('active'), true);
   assert.equal(secGithub.classList.contains('active'), true);
   assert.equal(tabAll.classList.contains('active'), true);
   assert.equal(tabGeneral.classList.contains('active'), false);
+
+  state.currentUser = { role: 'viewer' };
+  switchSettingsSection('all');
+  assert.equal(state.currentSettingsSection, 'all');
+  assert.equal(secGeneral.classList.contains('active'), true);
+  assert.equal(secGithub.classList.contains('active'), false);
+  assert.equal(secUsers.classList.contains('active'), false);
 });
 

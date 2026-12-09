@@ -2,18 +2,28 @@ import { state } from './state.js';
 import { apiFetch } from './api.js';
 import { escapeHTML, showToast, addLog } from './utils.js';
 import { canOpenModal, requestOpenModal, requestCloseModal } from './modals.js';
+import { openConfirmModal } from './confirm-modal.js';
 
 export async function fetchGitHubStatus() {
   const githubLoading = document.getElementById('githubLoading');
   const githubConnected = document.getElementById('githubConnected');
   const githubDisconnected = document.getElementById('githubDisconnected');
+  const githubNoPermission = document.getElementById('githubNoPermission');
+  if (state.currentUser && state.currentUser.role && state.currentUser.role !== 'owner') {
+    if (githubLoading) githubLoading.classList.add('hidden');
+    if (githubConnected) githubConnected.classList.add('hidden');
+    if (githubDisconnected) githubDisconnected.classList.add('hidden');
+    if (githubNoPermission) githubNoPermission.classList.remove('hidden');
+    return;
+  }
   try {
     const res = await apiFetch(`${state.serverHost}/api/v1/github/status`);
     if (!res.ok) {
       if (githubLoading) githubLoading.classList.add('hidden');
       if (res.status === 403) {
         if (githubConnected) githubConnected.classList.add('hidden');
-        if (githubDisconnected) githubDisconnected.classList.remove('hidden');
+        if (githubDisconnected) githubDisconnected.classList.add('hidden');
+        if (githubNoPermission) githubNoPermission.classList.remove('hidden');
       }
       return;
     }
@@ -32,6 +42,7 @@ export function renderGitHubStatus(data) {
   const githubLoading = document.getElementById('githubLoading');
   const githubConnected = document.getElementById('githubConnected');
   const githubDisconnected = document.getElementById('githubDisconnected');
+  const githubNoPermission = document.getElementById('githubNoPermission');
   const githubUsername = document.getElementById('githubUsername');
   const githubTokenHint = document.getElementById('githubTokenHint');
   const githubSyncedCount = document.getElementById('githubSyncedCount');
@@ -40,6 +51,7 @@ export function renderGitHubStatus(data) {
   const githubAvatarFallback = document.getElementById('githubAvatarFallback');
 
   if (githubLoading) githubLoading.classList.add('hidden');
+  if (githubNoPermission) githubNoPermission.classList.add('hidden');
 
   if (data && data.connected && data.user) {
     if (githubConnected) githubConnected.classList.remove('hidden');
@@ -73,17 +85,17 @@ export function renderDashboardGitHubBrief(data) {
 
   if (data && data.connected && data.user) {
     dashboardGithubContent.innerHTML = `
-      <div style="display:flex; align-items:center; gap:10px; padding: 6px 0;">
-        <div style="display:flex; align-items:center; gap:8px;">
-          <img src="${state.serverHost}/api/v1/github/avatar" alt="avatar" style="width:28px;height:28px;border-radius:50%;object-fit:cover;" onerror="this.style.display='none'">
-          <span style="font-size:0.88rem;font-weight:600;">@${escapeHTML(data.user.login || '')}</span>
+      <div class="dashboard-github-row">
+        <div class="dashboard-github-user">
+          <img src="${state.serverHost}/api/v1/github/avatar" alt="avatar" class="dashboard-github-avatar" onerror="this.classList.add('hidden')">
+          <span class="dashboard-github-login">@${escapeHTML(data.user.login || '')}</span>
         </div>
-        <span class="badge badge-success" style="font-size:0.7rem;">已绑定</span>
+        <span class="badge badge-success dashboard-github-badge">已绑定</span>
       </div>
     `;
   } else {
     dashboardGithubContent.innerHTML = `
-      <p class="sidebar-card-desc" style="margin-bottom: 8px;">未绑定 GitHub 账号，无法自动分发 Git SSH 凭据与 CLI Token。</p>
+      <p class="sidebar-card-desc dashboard-github-desc">未绑定 GitHub 账号，无法自动分发 Git SSH 凭据与 CLI Token。</p>
       <a href="#/github" class="btn btn-primary btn-sm">前往授权 &rarr;</a>
     `;
   }
@@ -95,7 +107,7 @@ export function renderGitHubDeviceMatrix(onToggle) {
   githubDeviceMatrix.innerHTML = '';
 
   if (state.devices.length === 0) {
-    githubDeviceMatrix.innerHTML = '<div class="text-muted" style="font-size:0.85rem;padding:10px 0;">暂无可授权的已接入设备</div>';
+    githubDeviceMatrix.innerHTML = '<div class="text-muted github-matrix-empty">暂无可授权的已接入设备</div>';
     return;
   }
 
@@ -145,7 +157,7 @@ export async function handleToggleGitHubSync(deviceID, enabled, onRefresh) {
       throw new Error(errText || `HTTP ${res.status}`);
     }
 
-    showToast(`已${enabled ? '启用' : '禁用'}设备 GitHub 凭据同步`);
+    showToast(`已${enabled ? '启用' : '禁用'}设备 GitHub 凭据同步`, 'success');
     addLog('success', `设备 [${deviceID}] GitHub 权限更新成功`);
     if (onRefresh) {
       await onRefresh();
@@ -153,7 +165,7 @@ export async function handleToggleGitHubSync(deviceID, enabled, onRefresh) {
     return true;
   } catch (err) {
     console.error('Failed to toggle github sync:', err);
-    showToast(`设置失败: ${err.message}`);
+    showToast(`设置失败: ${err.message}`, 'error');
     addLog('warn', `更新 GitHub 权限失败: ${err.message}`);
     return false;
   }
@@ -194,7 +206,7 @@ export async function startGitHubDeviceFlow(onSuccess) {
     pollGitHubAuth(onSuccess);
   } catch (err) {
     console.error('Failed to start GitHub Device Flow:', err);
-    showToast(`发起 GitHub 授权失败: ${err.message}`);
+    showToast(`发起 GitHub 授权失败: ${err.message}`, 'error');
     addLog('warn', `GitHub 授权请求失败: ${err.message}`);
   } finally {
     if (btnGithubLogin) btnGithubLogin.disabled = false;
@@ -223,7 +235,7 @@ export async function pollGitHubAuth(onSuccess) {
         if (data && data.connected) {
           clearInterval(interval);
           closeGithubDeviceModal();
-          showToast(`GitHub 账号 @${data.user?.login || ''} 绑定成功！`);
+          showToast(`GitHub 账号 @${data.user?.login || ''} 绑定成功！`, 'success');
           addLog('success', `GitHub 授权完成，当前绑定账号: @${data.user?.login || ''}`);
           if (onSuccess) {
             await onSuccess();
@@ -238,7 +250,15 @@ export async function pollGitHubAuth(onSuccess) {
 
 export async function handleDisconnectGitHub(onRefresh) {
   const btnGithubDisconnect = document.getElementById('btnGithubDisconnect');
-  if (!confirm('确定要解绑当前的 GitHub 账号吗？解绑后设备将不再同步该账号的 SSH 密钥和 CLI Token。')) {
+  const confirmed = await openConfirmModal({
+    title: '确认解绑 GitHub 账号',
+    message: '确定要解绑当前的 GitHub 账号吗？',
+    detail: '解绑后受管设备将不再自动同步该账号的 SSH 密钥和 CLI Token。',
+    confirmText: '确认解绑',
+    tone: 'danger',
+    triggerEl: btnGithubDisconnect
+  });
+  if (!confirmed) {
     return;
   }
 
@@ -255,14 +275,14 @@ export async function handleDisconnectGitHub(onRefresh) {
       throw new Error(`HTTP ${res.status}`);
     }
 
-    showToast('GitHub 账号已成功解绑');
+    showToast('GitHub 账号已成功解绑', 'success');
     addLog('success', 'GitHub 账号解绑成功');
     if (onRefresh) {
       await onRefresh();
     }
   } catch (err) {
     console.error('Failed to disconnect GitHub:', err);
-    showToast(`解绑失败: ${err.message}`);
+    showToast(`解绑失败: ${err.message}`, 'error');
     addLog('warn', `解绑 GitHub 失败: ${err.message}`);
   } finally {
     if (btnGithubDisconnect) btnGithubDisconnect.disabled = false;

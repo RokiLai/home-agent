@@ -1,6 +1,7 @@
 import { state } from './state.js';
 import { showToast } from './utils.js';
 import { apiFetch } from './api.js';
+import { openConfirmModal } from './confirm-modal.js';
 
 function versionStateText(channel) {
   if (!channel || channel.status === 'unknown') return '尚无可信结果';
@@ -42,11 +43,27 @@ export function renderVersionStatus(data) {
 
   const isNonOwner = Boolean(state.currentUser && state.currentUser.role && state.currentUser.role !== 'owner');
   const upgradeBtn = document.getElementById('serverUpgradeBtn');
+  const upgradeHint = document.getElementById('serverUpgradeHint');
+  let disabledReason = '';
+  if (isNonOwner) {
+    disabledReason = '仅系统所有者可执行服务端自升级';
+  } else if (server.status !== 'available') {
+    disabledReason = '暂未获取到可用的服务端发布信息，请先检查更新';
+  } else if (server.update_state !== 'update_available') {
+    disabledReason = '当前服务端已是最新版本，无需升级';
+  } else if (server.upgrade_supported !== true) {
+    disabledReason = '尚未安装独立恢复监督器，服务端自升级保持禁用';
+  }
   if (upgradeBtn) {
-    upgradeBtn.disabled = isNonOwner || server.update_state !== 'update_available' || server.status !== 'available' || server.upgrade_supported !== true;
-    upgradeBtn.title = isNonOwner
-      ? '仅所有者可执行服务端自升级'
-      : (server.upgrade_supported === true ? '' : '尚未安装独立恢复监督器，服务端自升级保持禁用');
+    upgradeBtn.disabled = Boolean(disabledReason);
+    upgradeBtn.title = disabledReason;
+  }
+  if (upgradeHint) {
+    upgradeHint.textContent = disabledReason;
+    if (upgradeHint.classList) {
+      if (disabledReason) upgradeHint.classList.remove('hidden');
+      else upgradeHint.classList.add('hidden');
+    }
   }
   const releaseLink = document.getElementById('serverReleaseLink');
   if (releaseLink) {
@@ -68,7 +85,8 @@ export async function loadVersionStatus(force = false) {
   } catch (err) {
     if (lastValidVersionStatus) {
       renderVersionStatus(lastValidVersionStatus);
-      showToast(String(err.message || '').includes('429') ? '版本检查过于频繁，请稍后再试' : `检查更新失败：${err.message}`);
+      const isRateLimited = String(err.message || '').includes('429');
+      showToast(isRateLimited ? '版本检查过于频繁，请稍后再试' : `检查更新失败：${err.message}`, isRateLimited ? 'warn' : 'error');
     } else {
       renderVersionStatus({ server: { status: 'error', error_message: err.message }, agent: { status: 'error', error_message: err.message } });
     }
@@ -106,17 +124,26 @@ export function initVersionStatusEvents() {
   const upgradeBtn = document.getElementById('serverUpgradeBtn');
   if (upgradeBtn) {
     upgradeBtn.addEventListener('click', async () => {
-      if (!window.confirm('确认下载并替换 Server 二进制？服务将重启。')) return;
-      if (!window.confirm('再次确认：重启期间控制台会暂时断开。')) return;
+      const confirmed = await openConfirmModal({
+        title: '确认升级服务端',
+        message: '确认下载并替换 HomeAgent Server 二进制并重启服务？',
+        detail: '重启期间 Web 控制台会短暂断开连接，系统将自动轮询并验证新版本启动状态。',
+        confirmText: '开始升级服务端',
+        tone: 'warning',
+        triggerEl: upgradeBtn
+      });
+      if (!confirmed) return;
       upgradeBtn.disabled = true;
+      const versionStateEl = document.getElementById('serverVersionState');
+      if (versionStateEl) versionStateEl.textContent = '升级中，等待服务重启验证...';
       try {
         const res = await apiFetch(`${state.serverHost}/api/v2/system/server-upgrades`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
         if (!res.ok) throw new Error(await res.text() || `HTTP ${res.status}`);
         const started = await res.json();
-        showToast('服务端升级已启动，正在等待重启验证');
+        showToast('服务端升级已启动，正在等待重启验证', 'info');
         const result = await monitorServerUpgradeOperation(started.operation_id);
         if (result.status !== 'succeeded') throw new Error(result.error_message || result.status);
-        showToast(`服务端已升级至 ${result.target_version}`);
+        showToast(`服务端已升级至 ${result.target_version}`, 'success');
         await loadVersionStatus(true);
       } catch (err) {
         showToast(`服务端升级失败：${err.message}`, 'error');

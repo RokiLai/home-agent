@@ -153,7 +153,8 @@ test('router parses 4 primary navigations, backward-compatible redirects, and de
   assert.deepEqual(parseRoute('dashboard'), { page: 'dashboard', deviceId: null, section: null });
   assert.deepEqual(parseRoute('devices'), { page: 'devices', deviceId: null, section: null });
   assert.deepEqual(parseRoute('commands'), { page: 'commands', deviceId: null, section: null });
-  assert.deepEqual(parseRoute('settings'), { page: 'settings', deviceId: null, section: 'all' });
+  assert.deepEqual(parseRoute('settings'), { page: 'settings', deviceId: null, section: 'general' });
+  assert.deepEqual(parseRoute('settings/all'), { page: 'settings', deviceId: null, section: 'all' });
 
   // 3. Backward compatible routes
   assert.deepEqual(parseRoute('onboarding'), { page: 'onboarding', deviceId: null, section: null });

@@ -69,7 +69,8 @@ function createElement(initial = {}) {
 test('router parseRoute parses settings sections and resolves legacy routes (#/users, #/github)', async () => {
   const { parseRoute } = await import('../static/js/router.js');
 
-  assert.deepEqual(parseRoute('settings'), { page: 'settings', deviceId: null, section: 'all' });
+  assert.deepEqual(parseRoute('settings'), { page: 'settings', deviceId: null, section: 'general' });
+  assert.deepEqual(parseRoute('settings/all'), { page: 'settings', deviceId: null, section: 'all' });
   assert.deepEqual(parseRoute('settings/general'), { page: 'settings', deviceId: null, section: 'general' });
   assert.deepEqual(parseRoute('settings/users'), { page: 'settings', deviceId: null, section: 'users' });
   assert.deepEqual(parseRoute('settings/github'), { page: 'settings', deviceId: null, section: 'github' });

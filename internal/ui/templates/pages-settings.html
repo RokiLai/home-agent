@@ -1,58 +1,39 @@
         <section id="pageSettings" class="page-view">
           <div class="settings-container">
             <div class="detail-tab-nav settings-tab-nav" role="tablist" aria-label="系统设置分区">
-              <button type="button" role="tab" aria-selected="true" tabindex="0" class="filter-pill settings-tab active" data-section="all" onclick="location.hash = '#/settings'">全部</button>
-              <button type="button" role="tab" aria-selected="false" tabindex="-1" class="filter-pill settings-tab" data-section="general" onclick="location.hash = '#/settings/general'">通用与安全</button>
+              <button type="button" role="tab" aria-selected="true" tabindex="0" class="filter-pill settings-tab active" data-section="general" onclick="location.hash = '#/settings/general'">通用与安全</button>
+              <button type="button" role="tab" aria-selected="false" tabindex="-1" class="filter-pill settings-tab" data-section="network" onclick="location.hash = '#/settings/network'">网络与 DDNS</button>
               <button type="button" role="tab" aria-selected="false" tabindex="-1" class="filter-pill settings-tab" data-section="version" onclick="location.hash = '#/settings/version'">版本与更新</button>
-              <button type="button" role="tab" aria-selected="false" tabindex="-1" class="filter-pill settings-tab" data-section="network" onclick="location.hash = '#/settings/network'">IPv6 DDNS</button>
               <button type="button" role="tab" aria-selected="false" tabindex="-1" class="filter-pill settings-tab" data-section="files" onclick="location.hash = '#/settings/files'">文件中转</button>
               <button type="button" role="tab" aria-selected="false" tabindex="-1" class="filter-pill settings-tab hidden" data-section="users" id="settingsTabUsers" onclick="location.hash = '#/settings/users'">用户权限</button>
-              <button type="button" role="tab" aria-selected="false" tabindex="-1" class="filter-pill settings-tab" data-section="github" id="settingsTabGithub" onclick="location.hash = '#/settings/github'">GitHub 集成</button>
+              <button type="button" role="tab" aria-selected="false" tabindex="-1" class="filter-pill settings-tab hidden" data-section="github" id="settingsTabGithub" onclick="location.hash = '#/settings/github'">GitHub 集成</button>
               <button type="button" role="tab" aria-selected="false" tabindex="-1" class="filter-pill settings-tab" data-section="about" onclick="location.hash = '#/settings/about'">关于系统</button>
+              <button type="button" role="tab" aria-selected="false" tabindex="-1" class="filter-pill settings-tab" data-section="all" onclick="location.hash = '#/settings/all'">全部</button>
             </div>
 
             <div id="settingsSecGeneral" class="content-panel settings-section active" data-section="general">
               <div class="panel-header">
                 <div class="panel-title-group">
-                  <h2 class="panel-title">系统与认证配置</h2>
+                  <h2 class="panel-title">通用与连接配置</h2>
                 </div>
               </div>
 
-              <div class="settings-form" style="max-width: 600px; margin-top: 10px;">
-				<div class="form-group domain-bindings-panel" id="serverDomainBindings" data-revision="0">
-				  <label>HomeAgent 受管域名</label>
-				  <div id="serverDomainBindingProvider" class="text-muted font-sm">读取配置状态中…</div>
-				  <div id="serverDomainBindingList" class="domain-binding-list"></div>
-				  <div style="display:flex; gap:8px; margin-top:8px; flex-wrap:wrap;">
-					<select id="serverDomainBindingType" class="form-control" style="width:auto; min-width:96px;" onchange="toggleServerDomainBindingType()">
-					  <option value="AAAA" selected>AAAA</option>
-					  <option value="CNAME">CNAME</option>
-					</select>
-					<input id="serverDomainBindingInput" class="form-control" style="flex:1; min-width:180px;" placeholder="例如 home.rokilai.online">
-					<button type="button" class="btn btn-primary" onclick="createServerDomainBinding()">预检并添加</button>
-				  </div>
-				  <div id="serverDomainBindingCnameFields" style="display:none; gap:8px; margin-top:8px; align-items:center; flex-wrap:wrap;">
-					<input id="serverDomainBindingTargetInput" class="form-control" style="flex:1; min-width:180px;" placeholder="CNAME 目标域名，例如 rokilai.online" value="rokilai.online">
-					<label class="font-sm" style="display:inline-flex; align-items:center; gap:6px; margin:0; white-space:nowrap;">
-					  <input type="checkbox" id="serverDomainBindingProxied"> Cloudflare 代理 (小黄云)
-					</label>
-				  </div>
-				  <p class="text-muted font-sm">禁用或移除绑定只停止 HomeAgent 调和，DNS AAAA 不会自动删除（CNAME 同样保留）。</p>
-				</div>
+              <div class="settings-form settings-form-narrow">
+                <p class="settings-general-note">个人密码修改请点击右上角账号菜单；多用户与权限管理位于「用户权限」分区。</p>
                 <div class="form-group">
                   <label for="settingsServerUrlInput">服务端 API 地址 (可选自定义覆盖)</label>
                   <input type="text" id="settingsServerUrlInput" class="form-control" placeholder="http://127.0.0.1:8888" autocomplete="off">
-                  <span class="text-muted" style="font-size: 0.74rem; margin-top: 4px;">默认留空即使用当前网页同源 Host。</span>
+                  <span class="text-muted settings-field-help">默认留空即使用当前网页同源 Host。</span>
                 </div>
 
-                <div style="display: flex; gap: 10px; margin-top: 20px;">
+                <div class="settings-form-actions">
                   <button id="settingsSaveBtn" class="btn btn-primary">保存配置</button>
                   <button id="settingsClearBtn" class="btn btn-secondary">重置地址</button>
                 </div>
               </div>
             </div>
 
-            <div id="settingsSecVersion" class="content-panel version-status-panel settings-section active" data-section="version">
+            <div id="settingsSecVersion" class="content-panel version-status-panel settings-section" data-section="version">
               <div class="panel-header">
                 <div class="panel-title-group">
                   <h3 class="panel-title">组件版本与升级</h3>
@@ -60,7 +41,7 @@
                 </div>
                 <button id="versionRefreshBtn" class="btn btn-secondary">检查更新</button>
               </div>
-              <div class="settings-form version-status-form" style="max-width: 600px; margin-top: 10px;">
+              <div class="settings-form version-status-form">
                 <section class="version-channel" aria-labelledby="serverVersionHeading">
                   <h4 id="serverVersionHeading">Server 更新</h4>
                   <div class="version-detail"><span>当前版本</span><strong id="serverCurrentVersion">未知</strong></div>
@@ -71,6 +52,7 @@
                     <a id="serverReleaseLink" class="btn btn-secondary" href="#" target="_blank" rel="noopener" hidden>查看 Release</a>
                     <button id="serverUpgradeBtn" class="btn btn-primary" disabled>升级服务端</button>
                   </div>
+                  <p id="serverUpgradeHint" class="settings-upgrade-hint hidden" role="status"></p>
                 </section>
                 <section class="version-channel" aria-labelledby="agentVersionHeading">
                   <h4 id="agentVersionHeading">Agent 更新</h4>
@@ -78,49 +60,79 @@
                   <div class="version-detail"><span>状态</span><span id="agentVersionState">尚未检查</span></div>
                   <div class="version-detail"><span>检查时间</span><span id="agentVersionCheckedAt">-</span></div>
                   <p id="agentUpdateSummary" class="text-muted">可升级 0，离线 0，制品不可用 0</p>
+                  <div class="version-actions">
+                    <a id="agentManageDevicesLink" href="#/devices" class="btn btn-secondary">前往设备管理批量升级 &rarr;</a>
+                  </div>
                 </section>
               </div>
             </div>
 
-            <div id="settingsSecNetwork" class="content-panel settings-section active" data-section="network">
+            <div id="settingsSecNetwork" class="content-panel settings-section" data-section="network">
               <div class="panel-header">
                 <div class="panel-title-group">
-                  <h3 class="panel-title">服务端 IPv6 与 DDNS 接口</h3>
-                  <p class="panel-desc" style="margin-top: 4px; font-size: 0.8rem; color: var(--text-muted);">
-                    从宿主机物理网卡直接采集公网稳定 IPv6，为外部 ddns-go 提供本地免密直通接口，消除回环死锁
+                  <h3 class="panel-title">网络与 DDNS 配置</h3>
+                  <p class="panel-desc settings-panel-desc">
+                    统一管理 HomeAgent 受管域名（Cloudflare AAAA / CNAME）与宿主机 IPv6 探测及外部 ddns-go 直通接口
                   </p>
                 </div>
-                <div id="serverNetworkStatusBadge" class="badge badge-secondary" style="font-size: 0.8rem; padding: 4px 10px;">探测中</div>
+                <div id="serverNetworkStatusBadge" class="badge badge-secondary settings-status-badge">探测中</div>
               </div>
 
-              <div class="settings-form" style="max-width: 600px; margin-top: 10px;">
-                <div class="form-group">
-                  <label>当前网络自动解析</label>
-                  <div id="serverNetworkDetectionCard" class="detail-row" style="padding: 10px 12px; background: rgba(255, 255, 255, 0.03); border-radius: 6px; border: 1px solid rgba(255, 255, 255, 0.08);">
-                    <div style="display: flex; flex-direction: column; gap: 6px; width: 100%;">
-                      <div style="display: flex; justify-content: space-between; gap: 12px;">
-                        <span class="text-muted" style="font-size: 0.78rem;">默认路由接口</span>
-                        <span id="serverNetworkResolvedInterface" class="font-mono" style="font-size: 0.78rem;">-</span>
-                      </div>
-                      <div style="display: flex; justify-content: space-between; gap: 12px;">
-                        <span class="text-muted" style="font-size: 0.78rem;">稳定公网 IPv6</span>
-                        <span id="serverNetworkResolvedAddress" class="font-mono" style="font-size: 0.78rem; overflow-wrap: anywhere;">未解析</span>
-                      </div>
-                      <span id="serverNetworkDetectionMessage" class="text-muted" style="font-size: 0.74rem;">系统会按默认 IPv6 路由和客户端同源规则自动确定，无需选择网卡或地址。</span>
+              <div class="settings-form settings-form-narrow">
+                <div class="form-group domain-bindings-panel" id="serverDomainBindings" data-revision="0">
+                  <label>HomeAgent 受管域名</label>
+                  <div id="serverDomainBindingProvider" class="text-muted font-sm">读取配置状态中…</div>
+                  <div id="serverDomainBindingsReadonlyHint" class="settings-readonly-hint hidden">当前角色仅可查看受管域名状态，新增、启停或删除需系统所有者权限。</div>
+                  <div id="serverDomainBindingList" class="domain-binding-list"></div>
+                  <div id="serverDomainBindingCreateForm">
+                    <div class="domain-binding-form-row">
+                      <select id="serverDomainBindingType" class="form-control domain-binding-type-select" onchange="toggleServerDomainBindingType()">
+                        <option value="AAAA" selected>AAAA</option>
+                        <option value="CNAME">CNAME</option>
+                      </select>
+                      <input id="serverDomainBindingInput" class="form-control domain-binding-host-input" placeholder="例如 home.rokilai.online">
+                      <button type="button" id="btnCreateServerDomainBinding" class="btn btn-primary" onclick="createServerDomainBinding()">预检并添加</button>
                     </div>
+                    <div id="serverDomainBindingCnameFields" class="domain-binding-cname-row" style="display:none;">
+                      <input id="serverDomainBindingTargetInput" class="form-control domain-binding-host-input" placeholder="CNAME 目标域名，例如 rokilai.online" value="rokilai.online">
+                      <label class="font-sm detail-inline-check detail-nowrap">
+                        <input type="checkbox" id="serverDomainBindingProxied"> Cloudflare 代理 (小黄云)
+                      </label>
+                    </div>
+                    <label class="font-sm detail-inline-check server-domain-existing-check">
+                      <input type="checkbox" id="serverDomainBindingExistingRecord"> 接管 Cloudflare 已有 DNS 记录（进入观察模式，不立即覆盖）
+                    </label>
                   </div>
-                  <button id="serverNetworkRedetectBtn" type="button" class="btn btn-secondary" style="margin-top: 8px;">重新探测</button>
+                  <p class="text-muted font-sm">禁用或移除绑定只停止 HomeAgent 调和，DNS AAAA 不会自动删除（CNAME 同样保留）。</p>
                 </div>
 
-                <div class="form-group" style="margin-top: 18px;">
-                  <label>外部 ddns-go 同步接口（推荐）</label>
-                  <div class="detail-row" style="padding: 10px 12px; background: rgba(255, 255, 255, 0.03); border-radius: 6px; border: 1px solid rgba(255, 255, 255, 0.08);">
-                    <div style="display: flex; flex-direction: column; gap: 8px; width: 100%;">
-                      <div style="display: flex; gap: 8px; align-items: center;">
-                        <input type="text" id="serverIPv6EndpointInput" class="form-control font-mono" style="font-size: 0.78rem; padding: 6px 10px; background: rgba(0, 0, 0, 0.2);" readonly>
-                        <button id="copyServerIPv6EndpointBtn" type="button" class="btn btn-secondary" style="white-space: nowrap; font-size: 0.78rem; padding: 6px 12px;">复制地址</button>
+                <div class="form-group settings-network-divider">
+                  <label>当前网络自动解析</label>
+                  <div id="serverNetworkDetectionCard" class="detail-row settings-network-card">
+                    <div class="settings-network-stack">
+                      <div class="settings-network-row">
+                        <span class="text-muted settings-network-label">默认路由接口</span>
+                        <span id="serverNetworkResolvedInterface" class="font-mono settings-network-value">-</span>
                       </div>
-                      <span class="text-muted" style="font-size: 0.74rem; line-height: 1.4;">
+                      <div class="settings-network-row">
+                        <span class="text-muted settings-network-label">稳定公网 IPv6</span>
+                        <span id="serverNetworkResolvedAddress" class="font-mono settings-network-value settings-network-address">未解析</span>
+                      </div>
+                      <span id="serverNetworkDetectionMessage" class="text-muted settings-network-note">系统会按默认 IPv6 路由和客户端同源规则自动确定，无需选择网卡或地址。</span>
+                    </div>
+                  </div>
+                  <button id="serverNetworkRedetectBtn" type="button" class="btn btn-secondary settings-redetect-btn">重新探测</button>
+                </div>
+
+                <div class="form-group settings-network-endpoint-group">
+                  <label>外部 ddns-go 同步接口（推荐）</label>
+                  <div class="detail-row settings-network-card">
+                    <div class="settings-network-stack settings-network-endpoint-stack">
+                      <div class="settings-endpoint-row">
+                        <input type="text" id="serverIPv6EndpointInput" class="form-control font-mono settings-endpoint-input" readonly>
+                        <button id="copyServerIPv6EndpointBtn" type="button" class="btn btn-secondary settings-endpoint-copy-btn">复制地址</button>
+                      </div>
+                      <span class="text-muted settings-network-note settings-network-endpoint-note">
                         在同机运行的 ddns-go 中，添加需要同步的公网域名，IPv6 获取方式选择「通过接口获取」并填入此 URL 即可。本地回环访问免密直通。
                       </span>
                     </div>
@@ -129,25 +141,27 @@
               </div>
             </div>
 
-            <div id="settingsSecFiles" class="content-panel settings-section active" data-section="files">
+            <div id="settingsSecFiles" class="content-panel settings-section" data-section="files">
               <div class="panel-header"><div class="panel-title-group"><h3 class="panel-title">文件中转设置</h3></div></div>
-              <div class="settings-form file-settings-form">
+              <div class="settings-form file-settings-form settings-form-narrow">
                 <div class="detail-row"><span class="detail-label">存储容量</span><strong id="fileSettingsUsage">0 B / 20 GiB</strong></div>
                 <div class="form-group">
                   <label for="fileRetentionDaysInput">文件保留天数</label>
                   <input id="fileRetentionDaysInput" class="form-control" type="number" min="1" max="365" step="1" value="7">
                   <span class="text-muted font-sm">修改只影响之后上传的文件</span>
+                  <span id="fileRetentionFeedback" class="settings-inline-feedback font-sm" role="status" aria-live="polite"></span>
                 </div>
+                <p id="fileSettingsReadonlyHint" class="settings-readonly-hint hidden">当前角色仅可查看存储配额，修改保留天数需系统所有者权限。</p>
                 <button id="saveFileSettingsBtn" class="btn btn-primary">保存设置</button>
               </div>
             </div>
 
-            <div id="settingsSecUsers" class="settings-section active" data-section="users" style="margin-top: 20px;">
+            <div id="settingsSecUsers" class="settings-section hidden" data-section="users">
               <div id="pageUsers" class="content-panel">
                 <div class="panel-header">
                   <div class="panel-title-group">
                     <h2 class="panel-title">用户与权限管理</h2>
-                    <p class="panel-desc" style="margin-top: 4px; font-size: 0.8rem; color: var(--text-muted);">管理系统多用户账号、分配权限角色及维护会话安全</p>
+                    <p class="panel-desc settings-panel-desc">管理系统多用户账号、分配权限角色及维护会话安全</p>
                   </div>
                   <div class="panel-actions">
                     <button class="btn btn-primary btn-sm" onclick="window.openCreateUserModal()">
@@ -178,7 +192,7 @@
               </div>
             </div>
 
-            <div id="settingsSecGithub" class="settings-section active" data-section="github" style="margin-top: 20px;">
+            <div id="settingsSecGithub" class="settings-section hidden" data-section="github">
               <div id="pageGithub" class="github-page-container">
                 <!-- GitHub Auth Status Panel -->
                 <div class="content-panel">
@@ -189,8 +203,9 @@
                   </div>
 
                   <!-- Shared GitHub Card Body -->
-                  <div id="githubCardBody" class="github-card-content" style="max-width: 600px;">
-                    <div id="githubLoading" class="text-muted" style="font-size:0.85rem;">正在获取 GitHub 认证状态...</div>
+                  <div id="githubCardBody" class="github-card-content settings-form-narrow">
+                    <div id="githubLoading" class="text-muted github-loading-text">正在获取 GitHub 认证状态...</div>
+                    <div id="githubNoPermission" class="settings-readonly-hint hidden">GitHub 凭据同步仅限系统所有者配置与管理。</div>
 
                     <div id="githubConnected" class="hidden">
                       <div class="github-user-row">
@@ -212,11 +227,11 @@
                     </div>
 
                     <div id="githubDisconnected" class="hidden">
-                      <p class="sidebar-card-desc" style="margin-bottom:14px; font-size: 0.88rem;">
+                      <p class="sidebar-card-desc github-disconnected-desc">
                         一次授权，所有明确允许的设备自动获得 Git 传输（Ed25519 密钥）与 GitHub CLI (<code>gh</code>) 访问权限，无需在每台机器上单独登录。
                       </p>
                       <button id="btnGithubLogin" class="btn btn-primary">
-                        <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" style="margin-right:6px;">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" class="github-login-icon">
                           <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0 0 24 12c0-6.63-5.37-12-12-12z"/>
                         </svg>
                         授权连接 GitHub 账号 (Device Flow)
@@ -226,7 +241,7 @@
                 </div>
 
                 <!-- Device GitHub Authorization Matrix -->
-                <div class="content-panel" style="margin-top: 20px;">
+                <div class="content-panel github-matrix-panel">
                   <div class="panel-header">
                     <div class="panel-title-group">
                       <h3 class="panel-title">设备 GitHub 访问授权列表</h3>
@@ -234,32 +249,32 @@
                   </div>
                   <p class="sidebar-card-desc">为指定机器开启 GitHub 凭据同步后，控制平面将为该设备自动生成专属 SSH Key 并添加到您的 GitHub 账户，且自动同步 CLI Token：</p>
 
-                  <div id="githubDeviceMatrix" class="github-device-matrix" style="margin-top: 14px;">
+                  <div id="githubDeviceMatrix" class="github-device-matrix github-device-matrix-spaced">
                     <!-- Dynamically populated per device -->
                   </div>
                 </div>
               </div>
             </div>
 
-            <div id="settingsSecAbout" class="content-panel settings-section active" data-section="about">
+            <div id="settingsSecAbout" class="content-panel settings-section" data-section="about">
               <div class="panel-header">
                 <div class="panel-title-group">
                   <h3 class="panel-title">关于与运行环境</h3>
                 </div>
               </div>
-              <div class="detail-row" style="padding: 6px 0;">
+              <div class="detail-row settings-about-row">
                 <span class="detail-label">服务版本</span>
                 <span id="aboutServerVersion" class="detail-value font-mono">-</span>
               </div>
-              <div class="detail-row" style="padding: 6px 0;">
+              <div class="detail-row settings-about-row">
                 <span class="detail-label">服务端配置 Hash</span>
                 <span id="statLatestVersion" class="detail-value text-violet font-mono">-</span>
               </div>
-              <div class="detail-row" style="padding: 6px 0;">
+              <div class="detail-row settings-about-row">
                 <span class="detail-label">控制平面协议</span>
                 <span class="detail-value font-mono">SSE (Server-Sent Events) + HTTP REST</span>
               </div>
-              <div class="detail-row" style="padding: 6px 0;">
+              <div class="detail-row settings-about-row">
                 <span class="detail-label">DDNS 提供商</span>
                 <span class="detail-value font-mono">Cloudflare API v4</span>
               </div>

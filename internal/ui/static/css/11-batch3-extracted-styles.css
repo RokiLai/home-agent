@@ -236,3 +236,35 @@
 .danger-zone-body { display: flex; flex-direction: column; gap: 12px; }
 .danger-zone-divider { border-top: 1px solid var(--border-color); padding-top: 12px; }
 .danger-zone-title { font-weight: 600; }
+
+.settings-section.active + .settings-section.active {
+  margin-top: 18px;
+}
+
+.settings-readonly-hint {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  color: var(--text-secondary);
+  font-size: 0.8rem;
+  line-height: 1.45;
+  padding: 8px 12px;
+  margin: 8px 0 12px;
+}
+
+.settings-general-note {
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+  margin: 0 0 14px;
+}
+
+.server-domain-existing-check {
+  margin-top: 8px;
+  color: var(--text-secondary);
+}
+
+.settings-network-divider {
+  margin-top: 20px;
+  padding-top: 18px;
+  border-top: 1px solid var(--border-color);
+}
