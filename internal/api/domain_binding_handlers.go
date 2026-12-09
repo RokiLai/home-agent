@@ -62,6 +62,7 @@ func (s *Server) preflightDomainBinding(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	preflight, err := s.DomainBindings.PreflightWithOptions(r.Context(), domainbinding.PreflightCommand{
+		SourceType: sourceType,
 		FQDN:       request.FQDN,
 		RecordType: domainbinding.RecordType(request.RecordType),
 		TargetFQDN: request.TargetFQDN,
