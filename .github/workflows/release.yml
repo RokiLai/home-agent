@@ -17,12 +17,12 @@ on:
           - server
           - agent
           - c-agent
-  pull_request:
+  push:
     branches: [main]
-    types: [closed]
 
 permissions:
   contents: read
+  pull-requests: read
 
 concurrency:
   group: release-main
@@ -31,11 +31,10 @@ concurrency:
 jobs:
   prepare:
     if: >-
-      (github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'workflow_dispatch' &&
       inputs.target != 'c-agent') ||
-      (github.event.pull_request.merged == true &&
-      github.event.pull_request.head.ref == 'dev')
+      github.event_name == 'push')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -44,17 +43,37 @@ jobs:
       server_changed: ${{ steps.preflight.outputs.server_changed || 'false' }}
       agent_changed: ${{ steps.preflight.outputs.agent_changed || 'false' }}
     steps:
-      - name: Check out merged commit
+      - name: Check out release commit
         uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
+
+      - name: Verify release trigger
+        id: gate
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_SHA: ${{ github.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            echo "authorized=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          authorized=$(python3 scripts/release/verify_dev_merge.py \
+            --repo "$GITHUB_REPOSITORY" \
+            --sha "$HEAD_SHA" \
+            --before "$BEFORE_SHA")
+          echo "authorized=${authorized}" >> "$GITHUB_OUTPUT"
 
       - name: Read component versions
         id: version
+        if: steps.gate.outputs.authorized == 'true'
         shell: bash
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || inputs.base_sha }}
+          BASE_SHA: ${{ github.event.before || inputs.base_sha }}
           EVENT_NAME: ${{ github.event_name }}
           TARGET: ${{ inputs.target || 'all' }}
         run: |
@@ -85,7 +104,7 @@ jobs:
 
       - name: Check release tag conflicts
         id: preflight
-        if: steps.version.outputs.server_changed == 'true' || steps.version.outputs.agent_changed == 'true'
+        if: steps.gate.outputs.authorized == 'true' && (steps.version.outputs.server_changed == 'true' || steps.version.outputs.agent_changed == 'true')
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -151,7 +170,7 @@ jobs:
       - name: Check out merged commit
         uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
+          ref: ${{ github.sha }}
       - name: Set up Go
         uses: actions/setup-go@v7
         with:
@@ -188,7 +207,7 @@ jobs:
       - name: Check out merged commit
         uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
+          ref: ${{ github.sha }}
       - name: Set up Go
         uses: actions/setup-go@v7
         with:
@@ -238,7 +257,7 @@ jobs:
       - name: Check out merged commit
         uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
+          ref: ${{ github.sha }}
       - name: Set up Go
         uses: actions/setup-go@v7
         with:
@@ -302,7 +321,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
+          MERGE_SHA: ${{ github.sha }}
           VERSION: ${{ needs.prepare.outputs.server_version }}
         run: |
           tag="server-${VERSION}"
@@ -336,7 +355,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
+          MERGE_SHA: ${{ github.sha }}
           VERSION: ${{ needs.prepare.outputs.agent_version }}
         run: |
           tag="agent-${VERSION}"
@@ -351,28 +370,46 @@ jobs:
 
   prepare-c-agent:
     if: >-
-      (github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'workflow_dispatch' &&
       inputs.target != 'server' &&
       inputs.target != 'agent') ||
-      (github.event.pull_request.merged == true &&
-      github.event.pull_request.head.ref == 'dev')
+      github.event_name == 'push')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      matrix: ${{ steps.plan.outputs.matrix }}
-      build_matrix: ${{ steps.plan.outputs.build_matrix }}
+      matrix: ${{ steps.plan.outputs.matrix || '{"include":[]}' }}
+      build_matrix: ${{ steps.plan.outputs.build_matrix || '{"include":[]}' }}
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
-      - name: Select C Agent versions to release
-        id: plan
+      - name: Verify release trigger
+        id: gate
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha || inputs.base_sha }}
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_SHA: ${{ github.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            echo "authorized=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          authorized=$(python3 scripts/release/verify_dev_merge.py \
+            --repo "$GITHUB_REPOSITORY" \
+            --sha "$HEAD_SHA" \
+            --before "$BEFORE_SHA")
+          echo "authorized=${authorized}" >> "$GITHUB_OUTPUT"
+      - name: Select C Agent versions to release
+        id: plan
+        if: steps.gate.outputs.authorized == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.before || inputs.base_sha }}
           EVENT_NAME: ${{ github.event_name }}
           TARGET: ${{ inputs.target || 'all' }}
         run: |
@@ -385,7 +422,7 @@ jobs:
             status=$?
             set -e
             if [[ $status -eq 0 ]]; then
-              if [[ "$EVENT_NAME" == "pull_request" ]]; then
+              if [[ "$EVENT_NAME" != "workflow_dispatch" ]]; then
                 echo "Release ${tag} already exists" >&2
                 exit 1
               fi
@@ -423,7 +460,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
+          ref: ${{ github.sha }}
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
@@ -449,7 +486,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
+          ref: ${{ github.sha }}
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
@@ -503,7 +540,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
+          ref: ${{ github.sha }}
       - uses: actions/download-artifact@v8
         with:
           pattern: c-agent_${{ matrix.platform }}__*
@@ -513,7 +550,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
+          MERGE_SHA: ${{ github.sha }}
           TAG: ${{ matrix.tag }}
           PLATFORM: ${{ matrix.platform }}
           VERSION: ${{ matrix.version }}
