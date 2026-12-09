@@ -6,15 +6,17 @@ import { setupRouter, openMobileSidebar, closeMobileSidebar } from './router.js'
 import { checkAuthStatus, handleLogin, handleLogout, handleChangePassword } from './auth.js';
 import { fetchOrRefreshClaimToken, updateInstallCommand, ensureInstallCommandReady } from './onboarding.js';
 import { initSettingsForm, refreshSettingsData, saveSettingsForm, clearSettingsToken, switchSettingsSection } from './settings.js';
-import { openRenameModal, closeRenameModal, saveRenameDevice, closeIpModal, closeAllDropdowns, closeAllModals, closeActiveModal } from './modals.js';
+import { closeRenameModal, saveRenameDevice, closeIpModal, closeAllDropdowns, closeActiveModal, bindModalBackdropClose, isAnyModalOpen } from './modals.js';
 import { fetchGitHubStatus, startGitHubDeviceFlow, closeGithubDeviceModal, handleDisconnectGitHub } from './github.js';
-import { fetchDevices, handleSyncAll, handleUpgradeAll, closeDeviceShareModal, closeDeviceTransferModal } from './devices/actions.js';
-import { renderDevices, renderDeviceDetailView, renderDashboardFocus } from './devices/render.js';
+import { fetchDevices, handleSyncAll, handleUpgradeAll } from './devices/actions.js';
+import { renderDevices, renderDeviceDetailView, renderDashboardFocus, refreshRelativeTimeElements, syncDashboardOnboardingVisibility } from './devices/render.js';
 import { fetchCommands, setCommandsUpdatedListener } from './commands.js';
 import { fetchUsersList } from './users.js';
 import { fetchFiles, initFileShare, loadFileSettings } from './files.js';
+import { syncTablistSelection, bindTablistKeyboardNav } from './a11y.js';
 
 let polling;
+let relativeTimeTimer = null;
 
 export function bindEventListeners() {
   initFileAccessTokens();
@@ -31,6 +33,8 @@ export function bindEventListeners() {
   const refreshBtn = document.getElementById('refreshBtn');
 
   const searchInput = document.getElementById('deviceSearchInput');
+  const deviceSortSelect = document.getElementById('deviceSortSelect');
+  const viewToggleBtns = document.querySelectorAll('#deviceViewToggle .view-toggle-btn');
   const filterPills = document.querySelectorAll('#deviceFilterPills .filter-pill');
   const tabBtns = document.querySelectorAll('.tab-btn');
   const btnRefreshClaimToken = document.getElementById('btnRefreshClaimToken');
@@ -73,13 +77,51 @@ export function bindEventListeners() {
     await polling.refresh({ force: true });
     await fetchFiles();
     await loadFileSettings().catch(() => {});
-    void ensureInstallCommandReady();
+    if (state.currentPage === 'onboarding' || (state.currentPage === 'dashboard' && ((state.devicesLoaded && state.devices.length === 0) || state.dashboardOnboardingExpanded))) {
+      void ensureInstallCommandReady();
+    }
   }));
   if (btnLogout) btnLogout.addEventListener('click', handleLogout);
 
+  // Header & Batch Dropdown Toggles
+  const bindHeaderDropdown = (toggleId, menuId) => {
+    const toggleBtn = document.getElementById(toggleId);
+    const menu = document.getElementById(menuId);
+    if (!toggleBtn || !menu) return;
+    toggleBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const willOpen = !menu.classList.contains('is-open');
+      closeAllDropdowns();
+      if (willOpen) {
+        menu.classList.add('is-open');
+        toggleBtn.setAttribute('aria-expanded', 'true');
+        if (menu.style && typeof menu.getBoundingClientRect === 'function' && typeof window !== 'undefined' && typeof window.innerWidth === 'number') {
+          menu.style.left = '';
+          menu.style.right = '';
+          const rect = menu.getBoundingClientRect();
+          if (rect.right > window.innerWidth - 8) {
+            menu.style.left = 'auto';
+            menu.style.right = '0';
+          } else if (rect.left < 8) {
+            menu.style.left = '0';
+            menu.style.right = 'auto';
+          }
+        }
+      }
+    });
+  };
+  bindHeaderDropdown('userMenuToggleBtn', 'userProfileMenu');
+  bindHeaderDropdown('batchActionsToggleBtn', 'batchActionsMenu');
+
   // Global Actions
-  if (btnSyncAll) btnSyncAll.addEventListener('click', handleSyncAll);
-  if (btnUpgradeAll) btnUpgradeAll.addEventListener('click', handleUpgradeAll);
+  if (btnSyncAll) btnSyncAll.addEventListener('click', () => {
+    closeAllDropdowns();
+    void handleSyncAll();
+  });
+  if (btnUpgradeAll) btnUpgradeAll.addEventListener('click', () => {
+    closeAllDropdowns();
+    void handleUpgradeAll();
+  });
   if (refreshBtn) {
     refreshBtn.addEventListener('click', () => {
       spinRefresh();
@@ -87,10 +129,57 @@ export function bindEventListeners() {
     });
   }
 
-  // Search & Filter
+  const btnToggleDashboardCommand = document.getElementById('btnToggleDashboardCommand');
+  if (btnToggleDashboardCommand) {
+    btnToggleDashboardCommand.addEventListener('click', () => {
+      state.dashboardOnboardingExpanded = !state.dashboardOnboardingExpanded;
+      syncDashboardOnboardingVisibility();
+      if (state.dashboardOnboardingExpanded && state.isAuthenticated) {
+        void ensureInstallCommandReady();
+      }
+    });
+  }
+
+  // Search & Filter & Sort & View Mode
   if (searchInput) {
     searchInput.addEventListener('input', () => {
       renderDevices();
+    });
+  }
+
+  if (deviceSortSelect) {
+    deviceSortSelect.value = state.deviceSortBy || 'default';
+    deviceSortSelect.addEventListener('change', () => {
+      state.deviceSortBy = deviceSortSelect.value || 'default';
+      if (typeof localStorage !== 'undefined' && typeof localStorage.setItem === 'function') {
+        localStorage.setItem('homeagent_device_sort', state.deviceSortBy);
+      }
+      renderDevices();
+    });
+  }
+
+  if (viewToggleBtns && viewToggleBtns.length > 0) {
+    const syncViewButtons = (mode) => {
+      viewToggleBtns.forEach(btn => {
+        const active = btn.dataset?.view === mode;
+        if (btn.classList) {
+          if (active) btn.classList.add('active');
+          else btn.classList.remove('active');
+        }
+        btn.setAttribute?.('aria-pressed', active ? 'true' : 'false');
+      });
+    };
+    syncViewButtons(state.deviceViewMode === 'table' ? 'table' : 'cards');
+    viewToggleBtns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        const nextView = btn.dataset?.view === 'table' ? 'table' : 'cards';
+        state.deviceViewMode = nextView;
+        if (typeof localStorage !== 'undefined' && typeof localStorage.setItem === 'function') {
+          localStorage.setItem('homeagent_device_view', nextView);
+        }
+        syncViewButtons(nextView);
+        renderDevices();
+      });
     });
   }
 
@@ -106,30 +195,34 @@ export function bindEventListeners() {
   // OS Tabs in Onboarding
   tabBtns.forEach(btn => {
     btn.addEventListener('click', () => {
-      tabBtns.forEach(b => b.classList.remove('active'));
-      btn.classList.add('active');
+      syncTablistSelection(tabBtns, b => b === btn);
       state.activeOSTab = btn.dataset.os;
       updateInstallCommand();
     });
   });
+  bindTablistKeyboardNav(document);
 
   // Claim Token refresh button
   if (btnRefreshClaimToken) {
     btnRefreshClaimToken.addEventListener('click', async () => {
       const ok = await fetchOrRefreshClaimToken();
       if (ok) {
-        showToast('已重新生成 Claim Token');
+        showToast('已重新生成 Claim Token', 'success');
       } else {
-        showToast('生成 Claim Token 失败，请检查权限或重试');
+        showToast('生成 Claim Token 失败，请检查权限或重试', 'error');
       }
     });
   }
 
   // Copy command buttons
   const copyCommandText = (el) => {
+    if (state.claimTokenConsumed) {
+      showToast('当前单次凭据已被使用，请先点击「刷新凭据」生成新命令', 'warn');
+      return;
+    }
     const text = el ? el.innerText.trim() : '';
     if (!state.currentClaimToken || !text || text.includes('正在生成') || text.includes('只读访客') || text.includes('无法生成')) {
-      showToast('安装命令尚未就绪，请先生成接入凭据');
+      showToast('安装命令尚未就绪，请先生成接入凭据', 'warn');
       return;
     }
     copyToClipboard(text, '安装命令已复制');
@@ -162,7 +255,8 @@ export function bindEventListeners() {
     });
   }
 
-  // Dropdown close on outside click or ESC key
+  // Modal backdrop click-to-close & dropdown close on outside click or ESC key
+  bindModalBackdropClose();
   document.addEventListener('click', (e) => {
     if (!e.target.closest('.dropdown-wrapper')) {
       closeAllDropdowns();
@@ -171,20 +265,12 @@ export function bindEventListeners() {
 
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
-      closeAllDropdowns();
-      closeActiveModal();
-      closeDeviceShareModal();
-      closeDeviceTransferModal();
+      if (isAnyModalOpen()) {
+        closeActiveModal();
+        return;
+      }
+      closeAllDropdowns({ restoreFocus: true });
       closeMobileSidebar();
-      if (typeof window !== 'undefined' && typeof window.closeChangePasswordModal === 'function') {
-        window.closeChangePasswordModal();
-      }
-      if (typeof window !== 'undefined' && typeof window.closeResetUserPasswordModal === 'function') {
-        window.closeResetUserPasswordModal();
-      }
-      if (typeof window !== 'undefined' && typeof window.closeCreateUserModal === 'function') {
-        window.closeCreateUserModal();
-      }
     }
   });
 
@@ -233,12 +319,24 @@ export async function init() {
     }
   });
   polling ||= startPolling({ state, fetchDevices, fetchGitHubStatus, fetchCommands, fetchUsersList });
+  if (!relativeTimeTimer && typeof setInterval === 'function') {
+    relativeTimeTimer = setInterval(() => {
+      if (document.visibilityState !== 'hidden') {
+        refreshRelativeTimeElements(document);
+      }
+    }, 10000);
+  }
   setupRouter((page, route) => {
     void polling.refresh();
     if (page === 'deviceDetail' && route) {
       renderDeviceDetailView(route.deviceId, route.section);
     } else if (page === 'dashboard') {
       renderDashboardFocus();
+      syncDashboardOnboardingVisibility();
+      if (state.isAuthenticated && ((state.devicesLoaded && state.devices.length === 0) || state.dashboardOnboardingExpanded)) {
+        void ensureInstallCommandReady();
+      }
+    } else if (page === 'onboarding') {
       if (state.isAuthenticated) {
         void ensureInstallCommandReady();
       }
@@ -257,7 +355,9 @@ export async function init() {
     void polling.refresh({ force: true });
     fetchFiles();
     loadFileSettings().catch(() => {});
-    void ensureInstallCommandReady();
+    if (state.currentPage === 'onboarding') {
+      void ensureInstallCommandReady();
+    }
   }
 }
 

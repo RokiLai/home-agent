@@ -1,6 +1,8 @@
 import { state } from './state.js';
 import { apiFetch } from './api.js';
 import { showToast, addLog, escapeHTML } from './utils.js';
+import { requestOpenModal, requestCloseModal, registerModalCloseHook } from './modals.js';
+import { openConfirmModal } from './confirm-modal.js';
 
 export async function fetchUsersList() {
   const usersTableBody = document.getElementById('usersTableBody');
@@ -78,22 +80,29 @@ export function renderUsersTable(users) {
   }).join('');
 }
 
-export function openCreateUserModal() {
-  const modal = document.getElementById('createUserModal');
+export function openCreateUserModal(triggerEl) {
+  if (!requestOpenModal('createUserModal', triggerEl)) return;
   const form = document.getElementById('createUserForm');
   const alert = document.getElementById('createUserAlert');
-  if (form) form.reset();
+  const usernameInput = document.getElementById('newUserNameInput');
+  if (form && typeof form.reset === 'function') form.reset();
   if (alert) {
     alert.classList.add('hidden');
     alert.innerText = '';
   }
-  if (modal) modal.classList.remove('hidden');
+  if (usernameInput && typeof usernameInput.focus === 'function') usernameInput.focus();
 }
 
 export function closeCreateUserModal() {
-  const modal = document.getElementById('createUserModal');
-  if (modal) modal.classList.add('hidden');
+  const alert = document.getElementById('createUserAlert');
+  if (alert) {
+    alert.classList.add('hidden');
+    alert.innerText = '';
+  }
+  requestCloseModal('createUserModal');
 }
+
+registerModalCloseHook('createUserModal', closeCreateUserModal);
 
 export async function handleCreateUserSubmit(e) {
   if (e) e.preventDefault();
@@ -138,7 +147,7 @@ export async function handleCreateUserSubmit(e) {
     }
 
     closeCreateUserModal();
-    showToast(`用户 [${username}] 创建成功`);
+    showToast(`用户 [${username}] 创建成功`, 'success');
     addLog('success', `成功创建用户 [${username}], 角色: ${role}`);
     await fetchUsersList();
   } catch (err) {
@@ -160,16 +169,16 @@ export async function handleRoleChange(userId, newRole) {
     });
 
     if (!res.ok) {
-      showToast('修改角色失败');
+      showToast('修改角色失败', 'error');
       await fetchUsersList();
       return;
     }
 
-    showToast('用户角色已更新');
+    showToast('用户角色已更新', 'success');
     addLog('info', `用户角色已更新为: ${newRole}`);
     await fetchUsersList();
   } catch (err) {
-    showToast(`修改角色异常: ${err.message}`);
+    showToast(`修改角色异常: ${err.message}`, 'error');
   }
 }
 
@@ -181,22 +190,22 @@ export async function handleToggleUserStatus(userId, currentStatus) {
     });
 
     if (!res.ok) {
-      showToast('操作失败');
+      showToast('操作失败', 'error');
       return;
     }
 
-    showToast(`用户已成功${targetAction === 'disable' ? '禁用' : '启用'}`);
+    showToast(`用户已成功${targetAction === 'disable' ? '禁用' : '启用'}`, 'success');
     await fetchUsersList();
   } catch (err) {
-    showToast(`操作异常: ${err.message}`);
+    showToast(`操作异常: ${err.message}`, 'error');
   }
 }
 
 let currentResetUserId = '';
 
-export function openResetUserPasswordModal(userId, username) {
+export function openResetUserPasswordModal(userId, username, triggerEl) {
+  if (!requestOpenModal('resetUserPasswordModal', triggerEl)) return;
   currentResetUserId = userId;
-  const modal = document.getElementById('resetUserPasswordModal');
   const targetDisplay = document.getElementById('resetPasswordUsernameDisplay');
   const input = document.getElementById('resetUserNewPasswordInput');
   const alert = document.getElementById('resetUserPasswordAlert');
@@ -206,14 +215,22 @@ export function openResetUserPasswordModal(userId, username) {
     alert.classList.add('hidden');
     alert.innerText = '';
   }
-  if (modal) modal.classList.remove('hidden');
+  if (input && typeof input.focus === 'function') input.focus();
 }
 
 export function closeResetUserPasswordModal() {
-  const modal = document.getElementById('resetUserPasswordModal');
-  if (modal) modal.classList.add('hidden');
   currentResetUserId = '';
+  const input = document.getElementById('resetUserNewPasswordInput');
+  const alert = document.getElementById('resetUserPasswordAlert');
+  if (input) input.value = '';
+  if (alert) {
+    alert.classList.add('hidden');
+    alert.innerText = '';
+  }
+  requestCloseModal('resetUserPasswordModal');
 }
+
+registerModalCloseHook('resetUserPasswordModal', closeResetUserPasswordModal);
 
 export async function handleResetUserPasswordSubmit(e) {
   if (e) e.preventDefault();
@@ -246,7 +263,7 @@ export async function handleResetUserPasswordSubmit(e) {
     }
 
     closeResetUserPasswordModal();
-    showToast('用户密码已成功重置');
+    showToast('用户密码已成功重置', 'success');
     addLog('info', '管理员已成功重置指定用户的登录密码');
   } catch (err) {
     if (alert) {
@@ -257,7 +274,15 @@ export async function handleResetUserPasswordSubmit(e) {
 }
 
 export async function handleDeleteUser(userId, username) {
-  if (!confirm(`警告：删除用户 [${username}] 将永久级联物理删除该用户所拥有的全部设备及授权记录！\n\n此操作不可逆，是否确认删除？`)) {
+  const confirmed = await openConfirmModal({
+    title: '确认删除用户账号',
+    message: `确定要永久删除用户「${username}」吗？`,
+    detail: '警告：该操作不可逆，将永久级联物理删除该用户所拥有的全部设备及授权记录。',
+    confirmText: '永久删除用户',
+    tone: 'danger',
+    requireText: username
+  });
+  if (!confirmed) {
     return;
   }
 
@@ -267,15 +292,15 @@ export async function handleDeleteUser(userId, username) {
     });
 
     if (!res.ok) {
-      showToast('删除用户失败');
+      showToast('删除用户失败', 'error');
       return;
     }
 
-    showToast(`用户 [${username}] 及其关联设备已成功删除`);
+    showToast(`用户 [${username}] 及其关联设备已成功删除`, 'success');
     addLog('warn', `用户 [${username}] 及其名下设备已级联物理删除`);
     await fetchUsersList();
   } catch (err) {
-    showToast(`删除异常: ${err.message}`);
+    showToast(`删除异常: ${err.message}`, 'error');
   }
 }
 

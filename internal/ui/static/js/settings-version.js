@@ -45,7 +45,7 @@ export function renderVersionStatus(data) {
   if (upgradeBtn) {
     upgradeBtn.disabled = isNonOwner || server.update_state !== 'update_available' || server.status !== 'available' || server.upgrade_supported !== true;
     upgradeBtn.title = isNonOwner
-      ? '仅所有者 (Owner) 可执行服务端自升级'
+      ? '仅所有者可执行服务端自升级'
       : (server.upgrade_supported === true ? '' : '尚未安装独立恢复监督器，服务端自升级保持禁用');
   }
   const releaseLink = document.getElementById('serverReleaseLink');

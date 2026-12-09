@@ -88,7 +88,8 @@ test('a real device-list response replaces the loading state without render erro
     assert.equal(renderErrors.length, 0, `unexpected render errors: ${renderErrors.flat().join(' ')}`);
     assert.doesNotMatch(nodes.get('deviceContainer').innerHTML, /正在拉取设备接入列表/);
     assert.match(nodes.get('deviceContainer').innerHTML, /MacBook Pro/);
-    assert.match(nodes.get('deviceContainer').innerHTML, /归属账号<\/span>\s*<span[^>]*>roki<\/span>/);
+    assert.match(nodes.get('deviceContainer').innerHTML, /v0\.5\.4/);
+    assert.match(nodes.get('deviceContainer').innerHTML, /macOS • amd64/);
     assert.doesNotMatch(nodes.get('deviceContainer').innerHTML, /usr_example/);
     assert.match(nodes.get('deviceContainer').innerHTML, /ssh exampleuser@192\.168\.50\.174/);
   } finally {
@@ -149,7 +150,8 @@ test('createDeviceCardHTML omits online-badge and retains health badge and sync 
   assert.doesNotMatch(htmlOffline, />\s*离线\s*<\/span>/, 'Device card header must NOT display "离线" connectivity badge');
   // Health OFFLINE badge should still be rendered as health status
   assert.match(htmlOffline, /health-offline/, 'Health OFFLINE status must continue to be rendered');
-  assert.match(htmlOffline, />\s*OFFLINE\s*</, 'Health status OFFLINE text must be rendered in health badge');
+  assert.match(htmlOffline, />\s*离线\s*<\/button>/, 'Health status Chinese label must be rendered in health badge');
+  assert.match(htmlOffline, /title="[^"]*OFFLINE/, 'Health badge title must retain OFFLINE code');
 });
 
 test('renderDevices filters by health state and normalizes retired sync or invalid filters to all', async () => {
@@ -292,7 +294,7 @@ test('createDeviceCardHTML renders explicit Administrator and non-default SSH po
   assert.match(htmlCustom, /ssh -p 2222 Administrator@192\.168\.1\.100/, 'Must render ssh -p 2222 Administrator@192.168.1.100 for custom port');
 });
 
-test('renderDeviceDetailView preserves active input value and focus during polling refresh in health section', async () => {
+test('renderDeviceDetailView preserves active input value and focus during polling refresh in network section', async () => {
   const { renderDeviceDetailView } = await import('../static/js/devices/render.js');
   const { state } = await import('../static/js/state.js');
 
@@ -352,8 +354,8 @@ test('renderDeviceDetailView preserves active input value and focus during polli
     activeElement: null
   };
 
-  // 1. Initial render of health section
-  renderDeviceDetailView(dev.id, 'health');
+  // 1. Initial render of network section
+  renderDeviceDetailView(dev.id, 'network');
   assert.match(container.innerHTML, /deviceDomainBindingInput/);
 
   // User types into the input and focuses it
@@ -364,7 +366,7 @@ test('renderDeviceDetailView preserves active input value and focus during polli
   globalThis.document.activeElement = inputElement;
 
   // 2. Trigger periodic polling refresh while user is typing
-  renderDeviceDetailView(dev.id, 'health', { isPolling: true });
+  renderDeviceDetailView(dev.id, 'network', { isPolling: true });
 
   // Assert: input value must NOT be wiped out
   assert.equal(inputElement.value, 'mbp.rokilai.online', 'Input value must be preserved during polling');
@@ -379,7 +381,13 @@ test('unchanged device display retains DOM; filters, operations and relative tim
   const originalDocument = globalThis.document;
   const originalNow = Date.now;
   let writes = 0, html = '', clock = Date.parse('2026-01-01T12:00:00Z');
-  const container = { firstChild: null };
+  const relativeNode = { dataset: { syncUpdatedAt: '2026-01-01T11:58:00Z' }, textContent: '2 分钟前' };
+  const container = {
+    firstChild: null,
+    querySelectorAll(sel) {
+      return sel === '.device-last-sync[data-sync-updated-at]' ? [relativeNode] : [];
+    }
+  };
   Object.defineProperty(container, 'innerHTML', {
     get() { return html; },
     set(value) { writes++; html = value; container.firstChild = { generation: writes }; }
@@ -407,14 +415,14 @@ test('unchanged device display retains DOM; filters, operations and relative tim
     renderDevices(); assert.equal(writes, 2); assert.match(html, /Renamed/); assert.match(html, /device-dropdown-menu is-open/);
     state.wakingDevices.add('stable'); renderDevices(); assert.equal(writes, 3);
     state.wakingDevices.delete('stable'); renderDevices(); assert.equal(writes, 4);
-    clock += 60000; renderDevices(); assert.equal(writes, 5, 'relative time must remain fresh');
-    search.value = 'absent'; renderDevices(); assert.equal(writes, 6); assert.match(html, /没有找到匹配/);
-    renderDevices(); assert.equal(writes, 6, 'empty display should also be stable');
-    search.value = ''; state.currentFilter = 'offline'; renderDevices(); assert.equal(writes, 6);
-    state.currentFilter = 'healthy'; renderDevices(); assert.equal(writes, 7);
+    clock += 60000; renderDevices(); assert.equal(writes, 4, 'relative time tick must update in place without rebuilding DOM'); assert.equal(relativeNode.textContent, '3 分钟前');
+    search.value = 'absent'; renderDevices(); assert.equal(writes, 5); assert.match(html, /没有找到匹配/);
+    renderDevices(); assert.equal(writes, 5, 'empty display should also be stable');
+    search.value = ''; state.currentFilter = 'offline'; renderDevices(); assert.equal(writes, 5);
+    state.currentFilter = 'healthy'; renderDevices(); assert.equal(writes, 6);
     // External DOM replacement invalidates the cached rendered tree.
-    container.innerHTML = 'loading'; renderDevices(); assert.equal(writes, 9); assert.match(html, /Renamed/);
-    state.devices = []; renderDevices(); assert.equal(writes, 10);
+    container.innerHTML = 'loading'; renderDevices(); assert.equal(writes, 8); assert.match(html, /Renamed/);
+    state.devices = []; renderDevices(); assert.equal(writes, 9);
   } finally {
     Object.assign(state, savedState); globalThis.document = originalDocument; Date.now = originalNow;
   }

@@ -75,12 +75,18 @@ export function registerCoreLayoutTests(test, ctx) {
     await setViewport(360, 640, true);
 
     const pageTargets = [
-      '#sidebarToggleBtn', '#refreshBtn', '#btnLogout',
-      '#dashboardCopyBtn', '#clearLogsBtn',
-      '#btnSyncAll', '#btnUpgradeAll', '#deviceSearchInput',
+      '#sidebarToggleBtn', '#refreshBtn', '#userMenuToggleBtn',
+      '#btnToggleDashboardCommand', '#clearLogsBtn',
+      '#batchActionsToggleBtn', '#deviceSortSelect', '#deviceSearchInput',
       '#copyCommandBtn', '#btnRefreshClaimToken',
-      '#settingsSaveBtn', '#settingsClearBtn', '#btnOpenChangePassword',
+      '#settingsSaveBtn', '#settingsClearBtn',
       '#fileUploadBtn'
+    ];
+
+    const menuTargets = [
+      '#btnOpenChangePassword', '#btnLogout',
+      '#btnSyncAll', '#btnUpgradeAll',
+      '#dashboardCopyBtn'
     ];
 
     const drawerTargets = [
@@ -99,6 +105,7 @@ export function registerCoreLayoutTests(test, ctx) {
 
     const contractInteractiveTargets = [
       ...pageTargets,
+      ...menuTargets,
       ...drawerTargets,
       ...modalTargets,
       ...authTargets
@@ -182,6 +189,33 @@ export function registerCoreLayoutTests(test, ctx) {
       }
     }
 
+    // 1b. Expand collapsible dashboard command, header user menu, and batch actions menu on 360x640
+    await evalJS(`window.location.hash = '#/dashboard';`);
+    await new Promise(r => setTimeout(r, 60));
+    await evalJS(`document.getElementById('btnToggleDashboardCommand').click();`);
+    await waitFor('!document.getElementById("dashboardOnboardingCommandWrap").classList.contains("hidden")');
+    await inspectAndHitTest('#dashboardCopyBtn');
+    await evalJS(`document.getElementById('btnToggleDashboardCommand').click();`);
+    await waitFor('document.getElementById("dashboardOnboardingCommandWrap").classList.contains("hidden")');
+
+    await evalJS(`document.getElementById('userMenuToggleBtn').click();`);
+    await waitFor('document.getElementById("userProfileMenu").classList.contains("is-open")');
+    await inspectAndHitTest('#btnOpenChangePassword');
+    await inspectAndHitTest('#btnLogout');
+    const userMenuOverflow = await evalJS('document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1');
+    assert.equal(userMenuOverflow, true, 'User profile menu must not cause horizontal overflow on 360x640');
+    await evalJS(`document.getElementById('userMenuToggleBtn').click();`);
+
+    await evalJS(`window.location.hash = '#/devices';`);
+    await new Promise(r => setTimeout(r, 60));
+    await evalJS(`document.getElementById('batchActionsToggleBtn').click();`);
+    await waitFor('document.getElementById("batchActionsMenu").classList.contains("is-open")');
+    await inspectAndHitTest('#btnSyncAll');
+    await inspectAndHitTest('#btnUpgradeAll');
+    const batchMenuOverflow = await evalJS('document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1');
+    assert.equal(batchMenuOverflow, true, 'Batch actions menu must not cause horizontal overflow on 360x640');
+    await evalJS(`document.getElementById('batchActionsToggleBtn').click();`);
+
     // 2. Test Mobile Sidebar Drawer Open State
     await evalJS(`document.getElementById('sidebarToggleBtn').click();`);
     await waitFor('document.body.classList.contains("sidebar-open")');
@@ -225,6 +259,8 @@ export function registerCoreLayoutTests(test, ctx) {
     await waitFor('document.getElementById("ipModal").classList.contains("hidden")');
 
     // Change Password Modal
+    await evalJS(`document.getElementById('userMenuToggleBtn').click();`);
+    await waitFor('document.getElementById("userProfileMenu").classList.contains("is-open")');
     await evalJS(`document.getElementById('btnOpenChangePassword').click();`);
     await waitFor('!document.getElementById("changePasswordModal").classList.contains("hidden")');
     for (const pwdTarget of ['#savePasswordBtn']) {
@@ -234,6 +270,8 @@ export function registerCoreLayoutTests(test, ctx) {
     await waitFor('document.getElementById("changePasswordModal").classList.contains("hidden")');
 
     // 4. Test Unauthenticated Login Overlay
+    await evalJS(`document.getElementById('userMenuToggleBtn').click();`);
+    await waitFor('document.getElementById("userProfileMenu").classList.contains("is-open")');
     await evalJS(`document.getElementById('btnLogout').click();`);
     await waitFor('!document.getElementById("loginOverlay").classList.contains("hidden")');
 

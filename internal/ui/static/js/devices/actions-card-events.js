@@ -3,19 +3,21 @@ import { apiFetch } from '../api.js';
 import { showToast, copyToClipboard, addLog, filterAndClassifyIPs } from '../utils.js';
 import { handleToggleGitHubSync, fetchGitHubStatus } from '../github.js';
 import { openRenameModal, openIpModal, closeAllDropdowns } from '../modals.js';
+import { openConfirmModal } from '../confirm-modal.js';
 import { renderDevices } from './render.js';
-import { commandHeaders } from './actions-shared.js';
+import { commandHeaders, resolveDeviceConfirmTarget } from './actions-shared.js';
 import { fetchDevices, shutdownDevice, wakeDevice, syncDevice, deleteDevice } from './actions.js';
 import { upgradeDevice } from './actions-upgrade.js';
 import { openHealthModal, closeHealthModal } from './actions-health.js';
 import { openDeviceShareModal, openDeviceTransferModal } from './actions-grants.js';
+import { bindCopyChipKeyboard } from '../a11y.js';
 
 export function attachDeviceCardEvents() {
   // Rename buttons
   document.querySelectorAll('.btn-rename-device').forEach(btn => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
-      openRenameModal(btn.dataset.id, btn.dataset.hostname, btn.dataset.alias, btn.dataset.mac);
+      openRenameModal(btn.dataset.id, btn.dataset.hostname, btn.dataset.alias, btn.dataset.mac, btn);
     });
   });
 
@@ -23,18 +25,19 @@ export function attachDeviceCardEvents() {
   document.querySelectorAll('.btn-copy-ip').forEach(chip => {
     chip.addEventListener('click', (e) => {
       e.stopPropagation();
-      copyToClipboard(chip.dataset.ip, 'IP 已复制');
+      copyToClipboard(chip.dataset.ip, chip.dataset.copyMsg || 'IP 已复制');
     });
   });
+  bindCopyChipKeyboard(document);
 
   // View all IPs
   document.querySelectorAll('.btn-view-ips').forEach(btn => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
-      const d = state.devices.find(x => x.id === btn.dataset.id);
-      if (!d) return;
-      const { ipv4, ipv6 } = filterAndClassifyIPs(d.addresses);
-      openIpModal(d.hostname || d.id, btn.dataset.type, btn.dataset.type === 'IPv4' ? ipv4 : ipv6);
+      const targetDevice = state.devices.find(item => item.id === btn.dataset.id);
+      if (!targetDevice) return;
+      const { ipv4, ipv6 } = filterAndClassifyIPs(targetDevice.addresses);
+      openIpModal(targetDevice.hostname || targetDevice.id, btn.dataset.type, btn.dataset.type === 'IPv4' ? ipv4 : ipv6, btn);
     });
   });
 
@@ -104,12 +107,19 @@ export function attachDeviceCardEvents() {
     });
   });
 
+  // Menu View detail link
+  document.querySelectorAll('.btn-view-detail').forEach(link => {
+    link.addEventListener('click', () => {
+      closeAllDropdowns();
+    });
+  });
+
   // Menu Delete single device
   document.querySelectorAll('.btn-menu-del').forEach(btn => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
       closeAllDropdowns();
-      deleteDevice(btn.dataset.id, btn.dataset.hostname);
+      deleteDevice(btn.dataset.id, btn.dataset.hostname, btn.dataset.alias || '', btn);
     });
   });
 
@@ -118,7 +128,7 @@ export function attachDeviceCardEvents() {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
       closeAllDropdowns();
-      openDeviceShareModal(btn.dataset.id, btn.dataset.hostname);
+      openDeviceShareModal(btn.dataset.id, btn.dataset.hostname, btn);
     });
   });
 
@@ -127,27 +137,12 @@ export function attachDeviceCardEvents() {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
       closeAllDropdowns();
-      openDeviceTransferModal(btn.dataset.id, btn.dataset.hostname);
+      openDeviceTransferModal(btn.dataset.id, btn.dataset.hostname, btn);
     });
   });
 
-  // GitHub Sync Toggle on Device Cards
-  document.querySelectorAll('.gh-sync-check').forEach(checkbox => {
-    checkbox.addEventListener('change', async (e) => {
-      const target = e.target;
-      const devID = target.dataset.id;
-      const enabled = Boolean(target.checked);
-      target.disabled = true;
-      const ok = await handleToggleGitHubSync(devID, enabled, async () => {
-        await fetchDevices();
-        await fetchGitHubStatus();
-      });
-      if (!ok) {
-        target.checked = !enabled;
-      }
-      target.disabled = false;
-    });
-  });
+  // GitHub Sync Toggle on Device Cards / Detail View
+  bindGitHubSyncCheckboxes(document);
 
   // View Health Modal
   document.querySelectorAll('.btn-view-health').forEach(btn => {
@@ -164,9 +159,41 @@ export function attachDeviceCardEvents() {
   if (closeHealthFooterBtn) closeHealthFooterBtn.onclick = () => closeHealthModal();
 }
 
+export function bindGitHubSyncCheckboxes(root = document) {
+  const nodes = typeof root?.querySelectorAll === 'function'
+    ? root.querySelectorAll('.gh-sync-check')
+    : (typeof document?.querySelectorAll === 'function' ? document.querySelectorAll('.gh-sync-check') : []);
+  (nodes || []).forEach(checkbox => {
+    if (!checkbox || checkbox.dataset?.ghBound === 'true') return;
+    if (checkbox.dataset) checkbox.dataset.ghBound = 'true';
+    checkbox.addEventListener?.('change', async (e) => {
+      const target = e.target;
+      const devID = target.dataset.id;
+      const enabled = Boolean(target.checked);
+      target.disabled = true;
+      const ok = await handleToggleGitHubSync(devID, enabled, async () => {
+        await fetchDevices();
+        await fetchGitHubStatus();
+      });
+      if (!ok) {
+        target.checked = !enabled;
+      }
+      target.disabled = false;
+    });
+  });
+}
+
 export async function handleDetailShutdown(deviceId, hostname) {
-  if (!confirm(`确认要远程关闭设备 [${hostname || deviceId}] 吗？`)) return;
-  if (!confirm(`再次确认：关机后无法通过网络连接该设备，仅支持在同一局域网内通过 WOL 唤醒或物理开机。`)) return;
+  const { displayName, confirmTarget } = resolveDeviceConfirmTarget(deviceId, hostname);
+  const confirmed = await openConfirmModal({
+    title: '确认远程关闭设备',
+    message: `即将向设备「${displayName}」下发远程关机指令。`,
+    detail: '关机后无法通过网络连接该设备，仅支持在同一局域网内通过 WOL 唤醒或物理开机。',
+    confirmText: '确认远程关机',
+    tone: 'warning',
+    requireText: confirmTarget
+  });
+  if (!confirmed) return;
   try {
     const res = await apiFetch(`${state.serverHost}/api/v1/devices/${encodeURIComponent(deviceId)}/shutdown`, {
       method: 'POST',
@@ -174,7 +201,7 @@ export async function handleDetailShutdown(deviceId, hostname) {
       body: JSON.stringify({ reason: 'web_console_user_action' })
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    showToast('已下发远程关机指令');
+    showToast('已下发远程关机指令', 'warn');
     addLog('warn', `设备 [${deviceId}] 关机指令已下发`);
     fetchDevices();
   } catch (err) {
@@ -183,15 +210,23 @@ export async function handleDetailShutdown(deviceId, hostname) {
 }
 
 export async function handleDetailRemove(deviceId, hostname) {
-  if (!confirm(`确认要移除设备 [${hostname || deviceId}] 吗？该操作不可逆。`)) return;
-  if (!confirm(`再次确认：移除后该设备将无法访问控制平面，需重新通过安装命令接入。`)) return;
+  const { displayName, confirmTarget } = resolveDeviceConfirmTarget(deviceId, hostname);
+  const confirmed = await openConfirmModal({
+    title: '确认移除此设备',
+    message: `确定要从控制平面永久移除设备「${displayName}」吗？`,
+    detail: '该操作不可逆。移除后设备凭据立即失效，如需重新接入必须再次运行安装命令。',
+    confirmText: '永久移除设备',
+    tone: 'danger',
+    requireText: confirmTarget
+  });
+  if (!confirmed) return;
   try {
     const res = await apiFetch(`${state.serverHost}/api/v1/devices/${encodeURIComponent(deviceId)}`, {
       method: 'DELETE',
       headers: commandHeaders()
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    showToast('设备已成功移除');
+    showToast('设备已成功移除', 'success');
     addLog('warn', `设备 [${deviceId}] 已被移除`);
     if (typeof window !== 'undefined') {
       window.location.hash = '#/devices';
@@ -209,7 +244,7 @@ export async function handleDetailSync(deviceId, hostname) {
       headers: commandHeaders()
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    showToast(`已向设备 [${hostname || deviceId}] 触发配置同步`);
+    showToast(`已向设备 [${hostname || deviceId}] 触发配置同步`, 'success');
     fetchDevices();
   } catch (err) {
     showToast(`同步失败: ${err.message}`, 'error');

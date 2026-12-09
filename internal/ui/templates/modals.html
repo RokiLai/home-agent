@@ -91,32 +91,32 @@
 
   <!-- Modal: Device Health & Metrics Modal -->
   <div id="deviceHealthModal" class="modal-backdrop hidden">
-    <div class="modal-dialog" style="max-width: 650px;">
+    <div class="modal-dialog modal-dialog-lg">
       <div class="modal-header">
         <div>
           <h3 class="modal-title" id="healthModalTitle">设备健康与运行详情</h3>
-          <div class="font-mono text-muted" id="healthModalSubtitle" style="font-size:0.75rem;margin-top:2px;"></div>
+          <div class="font-mono text-muted health-modal-subtitle" id="healthModalSubtitle"></div>
         </div>
         <button id="closeHealthModalBtn" class="modal-close">&times;</button>
       </div>
-      <div class="modal-body" style="max-height: 70vh; overflow-y: auto;">
+      <div class="modal-body modal-body-scroll">
         <!-- Status Header -->
-        <div style="display:flex;align-items:center;justify-content:space-between;padding:10px 14px;background:rgba(255,255,255,0.03);border-radius:8px;margin-bottom:14px;border:1px solid var(--border-color);">
-          <span style="font-size:0.88rem;font-weight:600;">综合健康状态</span>
-          <span id="healthModalStatusBadge" style="font-size:0.78rem;font-weight:700;padding:3px 10px;border-radius:6px;">-</span>
+        <div class="health-modal-summary-bar">
+          <span class="health-modal-summary-label">综合健康状态</span>
+          <span id="healthModalStatusBadge" class="health-badge">-</span>
         </div>
 
         <!-- Active Issues Section -->
-        <div style="margin-bottom:14px;">
-          <h4 style="font-size:0.85rem;margin-bottom:8px;color:var(--text-secondary);">活跃异常与规则判定</h4>
-          <div id="healthModalReasonsList" style="display:flex;flex-direction:column;gap:8px;">
+        <div class="health-modal-section">
+          <h4 class="health-modal-section-title">活跃异常与规则判定</h4>
+          <div id="healthModalReasonsList" class="health-modal-list">
             <!-- Dynamic reasons -->
           </div>
         </div>
 
         <!-- Runtime Metrics Section -->
-        <div style="margin-bottom:14px;">
-          <h4 style="font-size:0.85rem;margin-bottom:8px;color:var(--text-secondary);">运行指标事实 (Facts)</h4>
+        <div class="health-modal-section">
+          <h4 class="health-modal-section-title">运行指标事实 (Facts)</h4>
           <div id="healthModalFactsGrid" class="health-facts-grid">
             <!-- Dynamic metrics -->
           </div>
@@ -124,8 +124,8 @@
 
         <!-- Health Events Timeline Section -->
         <div>
-          <h4 style="font-size:0.85rem;margin-bottom:8px;color:var(--text-secondary);">健康状态变动历史</h4>
-          <div id="healthModalEventsTimeline" style="font-size:0.8rem;display:flex;flex-direction:column;gap:6px;">
+          <h4 class="health-modal-section-title">健康状态变动历史</h4>
+          <div id="healthModalEventsTimeline" class="health-modal-timeline">
             <!-- Dynamic events -->
           </div>
         </div>
@@ -145,7 +145,7 @@
       </div>
       <form id="createUserForm" onsubmit="window.handleCreateUserSubmit(event)">
         <div class="modal-body">
-          <div id="createUserAlert" class="alert-error hidden" style="margin-bottom: 12px; font-size: 0.84rem; padding: 8px 12px; border-radius: 6px; background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.3); color: #ef4444;"></div>
+          <div id="createUserAlert" class="alert-error hidden"></div>
           <div class="form-group">
             <label for="newUserNameInput">用户名</label>
             <input type="text" id="newUserNameInput" class="form-control" placeholder="如 alice" required autocomplete="off">
@@ -157,9 +157,9 @@
           <div class="form-group">
             <label for="newUserRoleSelect">权限角色</label>
             <select id="newUserRoleSelect" class="form-control">
-              <option value="admin">管理员 (Admin - 可管理自身设备)</option>
-              <option value="viewer">只读访客 (Viewer - 仅查看已获授权设备)</option>
-              <option value="owner">系统所有者 (Owner - 拥有全量管理权限)</option>
+              <option value="admin">管理员（可管理自身设备）</option>
+              <option value="viewer">只读访客（仅查看已获授权设备）</option>
+              <option value="owner">系统所有者（拥有全量管理权限）</option>
             </select>
           </div>
         </div>
@@ -180,7 +180,7 @@
       </div>
       <form id="resetUserPasswordForm" onsubmit="window.handleResetUserPasswordSubmit(event)">
         <div class="modal-body">
-          <div id="resetUserPasswordAlert" class="alert-error hidden" style="margin-bottom: 12px; font-size: 0.84rem; padding: 8px 12px; border-radius: 6px; background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.3); color: #ef4444;"></div>
+          <div id="resetUserPasswordAlert" class="alert-error hidden"></div>
           <p style="font-size:0.85rem; color:var(--text-secondary); margin-bottom:12px;">正在为用户 <strong id="resetPasswordUsernameDisplay" style="color:var(--text-primary);">-</strong> 重置登录密码：</p>
           <div class="form-group">
             <label for="resetUserNewPasswordInput">新登录密码</label>
@@ -204,7 +204,7 @@
       </div>
       <form id="changePasswordForm">
         <div class="modal-body">
-          <div id="changePasswordAlert" class="alert-error hidden" style="margin-bottom: 12px; font-size: 0.84rem; padding: 8px 12px; border-radius: 6px; background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.3); color: #ef4444;"></div>
+          <div id="changePasswordAlert" class="alert-error hidden"></div>
           <div class="form-group">
             <label for="oldPasswordInput">当前旧密码</label>
             <input type="password" id="oldPasswordInput" class="form-control" placeholder="••••••••" required autocomplete="current-password">
@@ -237,7 +237,7 @@
         <button class="modal-close" onclick="window.closeDeviceShareModal()">&times;</button>
       </div>
       <div class="modal-body">
-        <div id="shareModalAlert" class="alert-error hidden" style="margin-bottom: 12px; font-size: 0.84rem; padding: 8px 12px; border-radius: 6px; background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.3); color: #ef4444;"></div>
+        <div id="shareModalAlert" class="alert-error hidden"></div>
 
         <!-- Add New Grant Form -->
         <form id="addGrantForm" onsubmit="window.handlePutGrantSubmit(event)" style="padding:12px; background:rgba(255,255,255,0.02); border-radius:8px; border:1px solid var(--border-color); margin-bottom:16px;">
@@ -285,7 +285,7 @@
       </div>
       <form id="deviceTransferForm" onsubmit="window.handleTransferSubmit(event)">
         <div class="modal-body">
-          <div id="transferModalAlert" class="alert-error hidden" style="margin-bottom: 12px; font-size: 0.84rem; padding: 8px 12px; border-radius: 6px; background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.3); color: #ef4444;"></div>
+          <div id="transferModalAlert" class="alert-error hidden"></div>
           <p style="font-size:0.85rem; color:var(--text-secondary); line-height:1.5; margin-bottom:14px;">
             转移所有权后，该设备将直接归属于目标用户管理。原所有者将默认失去全部访问权限。
           </p>
@@ -319,7 +319,7 @@
       </div>
 
       <form id="loginForm" class="login-form">
-        <div id="loginError" class="alert-error hidden" style="margin-bottom: 12px; font-size: 0.84rem; padding: 8px 12px; border-radius: 6px; background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.3); color: #ef4444;"></div>
+        <div id="loginError" class="alert-error hidden"></div>
         
         <div class="form-group">
           <label for="loginUsername">管理员账号</label>
@@ -358,7 +358,29 @@
     </div>
   </dialog>
 
+  <!-- Modal: Confirm Dangerous / Batch Action -->
+  <div id="confirmActionModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="confirmModalTitle">
+    <div id="confirmModalDialog" class="modal-dialog confirm-modal-dialog">
+      <div class="modal-header">
+        <h3 class="modal-title" id="confirmModalTitle">确认操作</h3>
+        <button type="button" id="closeConfirmModalBtn" class="modal-close" aria-label="关闭">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p id="confirmModalMessage" class="confirm-modal-message"></p>
+        <div id="confirmModalDetail" class="confirm-modal-detail hidden"></div>
+        <div id="confirmModalTypeGroup" class="form-group hidden">
+          <label for="confirmModalInput">请输入 <strong id="confirmModalExpectedText" class="font-mono"></strong> 以确认此操作</label>
+          <input type="text" id="confirmModalInput" class="form-control" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="cancelConfirmModalBtn" class="btn btn-secondary">取消</button>
+        <button type="button" id="confirmModalSubmitBtn" class="btn btn-danger">确认</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast Notification -->
-  <div id="toast" class="toast hidden">
+  <div id="toast" class="toast hidden" role="status" aria-live="polite" aria-atomic="true">
     <span id="toastMsg">已复制到剪贴板</span>
   </div>

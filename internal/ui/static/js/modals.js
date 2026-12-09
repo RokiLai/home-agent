@@ -4,6 +4,13 @@ import { escapeHTML, copyToClipboard, showToast, addLog } from './utils.js';
 
 let activeModalId = null;
 let lastActiveElement = null;
+const modalCloseHooks = new Map();
+
+export function registerModalCloseHook(modalId, onClose) {
+  if (modalId && typeof onClose === 'function') {
+    modalCloseHooks.set(modalId, onClose);
+  }
+}
 
 export function isAnyModalOpen() {
   return Boolean(activeModalId);
@@ -15,7 +22,7 @@ export function getActiveModalId() {
 
 export function canOpenModal(modalId) {
   if (activeModalId && activeModalId !== modalId) {
-    showToast('请先完成或关闭当前操作');
+    showToast('请先完成或关闭当前操作', 'warn');
     return false;
   }
   return true;
@@ -72,6 +79,10 @@ export function requestCloseModal(modalId) {
 
 export function closeActiveModal() {
   if (!activeModalId) return;
+  if (modalCloseHooks.has(activeModalId)) {
+    modalCloseHooks.get(activeModalId)();
+    return;
+  }
   if (activeModalId === 'renameModal') {
     closeRenameModal();
   } else if (activeModalId === 'ipModal') {
@@ -83,7 +94,18 @@ export function closeActiveModal() {
 
 export function closeAllModals() {
   closeActiveModal();
-  ['ipModal', 'renameModal', 'githubDeviceModal', 'deviceHealthModal'].forEach(id => {
+  [
+    'ipModal',
+    'renameModal',
+    'githubDeviceModal',
+    'deviceHealthModal',
+    'createUserModal',
+    'resetUserPasswordModal',
+    'changePasswordModal',
+    'deviceShareModal',
+    'deviceTransferModal',
+    'confirmActionModal'
+  ].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.classList.add('hidden');
   });
@@ -93,6 +115,22 @@ export function closeAllModals() {
     document.body.classList.remove('modal-open');
   }
   lastActiveElement = null;
+}
+
+export function bindModalBackdropClose(root = document) {
+  if (!root || typeof root.querySelectorAll !== 'function') return;
+  root.querySelectorAll('.modal-backdrop').forEach(backdrop => {
+    if (!backdrop || typeof backdrop.addEventListener !== 'function') return;
+    if (backdrop.dataset?.backdropBound === 'true') return;
+    if (backdrop.dataset) {
+      backdrop.dataset.backdropBound = 'true';
+    }
+    backdrop.addEventListener('click', (e) => {
+      if (e && e.target === backdrop && activeModalId && activeModalId === backdrop.id) {
+        closeActiveModal();
+      }
+    });
+  });
 }
 
 export function openRenameModal(deviceId, hostname, alias, mac, triggerEl) {
@@ -145,7 +183,7 @@ export async function saveRenameDevice(onSaved) {
       throw new Error(errText || `HTTP ${res.status}`);
     }
 
-    showToast(newAlias ? `已设置别名为 "${newAlias}"` : '已清空设备别名');
+    showToast(newAlias ? `已设置别名为 "${newAlias}"` : '已清空设备别名', 'success');
     addLog('success', `更新设备 [${state.currentRenameDeviceId}] 备注名: ${newAlias || '(无)'}`);
     closeRenameModal();
     if (onSaved) {
@@ -153,7 +191,7 @@ export async function saveRenameDevice(onSaved) {
     }
   } catch (err) {
     console.error('Failed to update device alias:', err);
-    showToast(`保存失败: ${err.message}`);
+    showToast(`保存失败: ${err.message}`, 'error');
     addLog('warn', `更新设备备注失败: ${err.message}`);
   } finally {
     if (saveRenameBtn) {
@@ -193,12 +231,19 @@ export function closeIpModal() {
   requestCloseModal('ipModal');
 }
 
-export function closeAllDropdowns() {
+export function closeAllDropdowns(options = {}) {
   state.openDropdownDevID = null;
-  document.querySelectorAll('.device-dropdown-menu.is-open').forEach(menu => {
+  if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return;
+  const activeTrigger = options?.restoreFocus && typeof document.querySelector === 'function'
+    ? document.querySelector('.btn-more-actions[aria-expanded="true"], #userMenuToggleBtn[aria-expanded="true"], #batchActionsToggleBtn[aria-expanded="true"]')
+    : null;
+  document.querySelectorAll('.device-dropdown-menu.is-open, .header-dropdown-menu.is-open').forEach(menu => {
     menu.classList.remove('is-open');
   });
-  document.querySelectorAll('.btn-more-actions[aria-expanded="true"]').forEach(btn => {
+  document.querySelectorAll('.btn-more-actions[aria-expanded="true"], #userMenuToggleBtn[aria-expanded="true"], #batchActionsToggleBtn[aria-expanded="true"]').forEach(btn => {
     btn.setAttribute('aria-expanded', 'false');
   });
+  if (options?.restoreFocus && activeTrigger && typeof activeTrigger.focus === 'function') {
+    activeTrigger.focus();
+  }
 }

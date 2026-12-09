@@ -1,14 +1,14 @@
         <section id="pageSettings" class="page-view">
           <div class="settings-container">
-            <div class="detail-tab-nav settings-tab-nav" style="display: flex; gap: 8px; margin: 0 0 16px 0; border-bottom: 1px solid var(--border-color); padding-bottom: 10px; overflow-x: auto;">
-              <button class="filter-pill settings-tab active" data-section="all" onclick="location.hash = '#/settings'">全部</button>
-              <button class="filter-pill settings-tab" data-section="general" onclick="location.hash = '#/settings/general'">通用与安全</button>
-              <button class="filter-pill settings-tab" data-section="version" onclick="location.hash = '#/settings/version'">版本与更新</button>
-              <button class="filter-pill settings-tab" data-section="network" onclick="location.hash = '#/settings/network'">IPv6 DDNS</button>
-              <button class="filter-pill settings-tab" data-section="files" onclick="location.hash = '#/settings/files'">文件中转</button>
-              <button class="filter-pill settings-tab hidden" data-section="users" id="settingsTabUsers" onclick="location.hash = '#/settings/users'">用户权限</button>
-              <button class="filter-pill settings-tab" data-section="github" id="settingsTabGithub" onclick="location.hash = '#/settings/github'">GitHub 集成</button>
-              <button class="filter-pill settings-tab" data-section="about" onclick="location.hash = '#/settings/about'">关于系统</button>
+            <div class="detail-tab-nav settings-tab-nav" role="tablist" aria-label="系统设置分区">
+              <button type="button" role="tab" aria-selected="true" tabindex="0" class="filter-pill settings-tab active" data-section="all" onclick="location.hash = '#/settings'">全部</button>
+              <button type="button" role="tab" aria-selected="false" tabindex="-1" class="filter-pill settings-tab" data-section="general" onclick="location.hash = '#/settings/general'">通用与安全</button>
+              <button type="button" role="tab" aria-selected="false" tabindex="-1" class="filter-pill settings-tab" data-section="version" onclick="location.hash = '#/settings/version'">版本与更新</button>
+              <button type="button" role="tab" aria-selected="false" tabindex="-1" class="filter-pill settings-tab" data-section="network" onclick="location.hash = '#/settings/network'">IPv6 DDNS</button>
+              <button type="button" role="tab" aria-selected="false" tabindex="-1" class="filter-pill settings-tab" data-section="files" onclick="location.hash = '#/settings/files'">文件中转</button>
+              <button type="button" role="tab" aria-selected="false" tabindex="-1" class="filter-pill settings-tab hidden" data-section="users" id="settingsTabUsers" onclick="location.hash = '#/settings/users'">用户权限</button>
+              <button type="button" role="tab" aria-selected="false" tabindex="-1" class="filter-pill settings-tab" data-section="github" id="settingsTabGithub" onclick="location.hash = '#/settings/github'">GitHub 集成</button>
+              <button type="button" role="tab" aria-selected="false" tabindex="-1" class="filter-pill settings-tab" data-section="about" onclick="location.hash = '#/settings/about'">关于系统</button>
             </div>
 
             <div id="settingsSecGeneral" class="content-panel settings-section active" data-section="general">
@@ -250,6 +250,10 @@
               <div class="detail-row" style="padding: 6px 0;">
                 <span class="detail-label">服务版本</span>
                 <span id="aboutServerVersion" class="detail-value font-mono">-</span>
+              </div>
+              <div class="detail-row" style="padding: 6px 0;">
+                <span class="detail-label">服务端配置 Hash</span>
+                <span id="statLatestVersion" class="detail-value text-violet font-mono">-</span>
               </div>
               <div class="detail-row" style="padding: 6px 0;">
                 <span class="detail-label">控制平面协议</span>

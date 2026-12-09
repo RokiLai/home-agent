@@ -1,6 +1,8 @@
 import { state } from './state.js';
 import { apiFetch, setAuthFailureHandler } from './api.js';
 import { showToast, addLog } from './utils.js';
+import { requestOpenModal, requestCloseModal, registerModalCloseHook, closeAllDropdowns } from './modals.js';
+import { resetOnboardingWatch } from './onboarding.js';
 
 export function showLoginOverlay() {
   const loginOverlay = document.getElementById('loginOverlay');
@@ -65,13 +67,16 @@ export function updateRBACVisibility() {
   // 2. 角色 Badge 标签展示
   const adminRoleBadge = document.getElementById('adminRoleBadge');
   if (adminRoleBadge && state.currentUser) {
-    const roleTextMap = { owner: '所有者 (Owner)', admin: '管理员 (Admin)', viewer: '只读访客 (Viewer)' };
+    const roleTextMap = { owner: '所有者', admin: '管理员', viewer: '只读访客' };
+    const roleTitleMap = { owner: 'Owner', admin: 'Admin', viewer: 'Viewer' };
     adminRoleBadge.innerText = roleTextMap[state.currentUser.role] || state.currentUser.role;
+    adminRoleBadge.title = roleTitleMap[state.currentUser.role] || state.currentUser.role || '';
     adminRoleBadge.className = 'role-badge role-' + (state.currentUser.role || 'owner');
   }
 
   // 3. 只读访客 (Viewer) 隐藏危险操作按钮（保留个人修改密码 #savePasswordBtn）
   const writeActionSelectors = [
+    '#batchActionsToggleBtn',
     '#btnUpgradeAll',
     '#btnSyncAll',
     '#btnRefreshClaimToken',
@@ -96,8 +101,17 @@ function bumpAuthEpoch() {
   state.authEpoch = (state.authEpoch || 0) + 1;
 }
 
-export async function checkAuthStatus() {
+function syncUserMenuDisplay(username) {
+  const displayName = (username || 'admin').trim() || 'admin';
   const adminUsernameDisplay = document.getElementById('adminUsernameDisplay');
+  const userMenuUsername = document.getElementById('userMenuUsername');
+  const userAvatarInitial = document.getElementById('userAvatarInitial');
+  if (adminUsernameDisplay) adminUsernameDisplay.innerText = displayName;
+  if (userMenuUsername) userMenuUsername.innerText = displayName;
+  if (userAvatarInitial) userAvatarInitial.innerText = displayName.slice(0, 1).toUpperCase();
+}
+
+export async function checkAuthStatus() {
   const sidebarTokenStatus = document.getElementById('sidebarTokenStatus');
   try {
     const res = await fetch(`${state.serverHost}/api/v1/auth/me`, { credentials: 'same-origin' });
@@ -115,8 +129,8 @@ export async function checkAuthStatus() {
         state.publicUrl = data.public_url;
       }
       hideLoginOverlay();
-      if (adminUsernameDisplay && data.username) {
-        adminUsernameDisplay.innerText = data.username;
+      if (data.username) {
+        syncUserMenuDisplay(data.username);
       }
       if (sidebarTokenStatus) {
         sidebarTokenStatus.innerText = '已登录';
@@ -140,7 +154,6 @@ export async function handleLogin(e, onLoginSuccess) {
   const loginPassword = document.getElementById('loginPassword');
   const loginRememberMe = document.getElementById('loginRememberMe');
   const loginSubmitBtn = document.getElementById('loginSubmitBtn');
-  const adminUsernameDisplay = document.getElementById('adminUsernameDisplay');
   const sidebarTokenStatus = document.getElementById('sidebarTokenStatus');
 
   const username = loginUsername ? loginUsername.value.trim() : '';
@@ -204,15 +217,13 @@ export async function handleLogin(e, onLoginSuccess) {
       }
     } catch (_) {}
     hideLoginOverlay();
-    if (adminUsernameDisplay) {
-      adminUsernameDisplay.innerText = (data.user && data.user.username) || username;
-    }
+    syncUserMenuDisplay((data.user && data.user.username) || username);
     if (sidebarTokenStatus) {
       sidebarTokenStatus.innerText = '已登录';
       sidebarTokenStatus.className = 'font-mono text-emerald';
     }
     updateRBACVisibility();
-    showToast('登录成功');
+    showToast('登录成功', 'success');
     addLog('success', `用户 [${username}] 成功登入控制台`);
     if (onLoginSuccess) {
       await onLoginSuccess();
@@ -228,6 +239,7 @@ export async function handleLogin(e, onLoginSuccess) {
 }
 
 export async function handleLogout() {
+  closeAllDropdowns();
   bumpAuthEpoch();
   state.claimTokenRequestSeq = (state.claimTokenRequestSeq || 0) + 1;
   try {
@@ -241,10 +253,13 @@ export async function handleLogout() {
   state.isAuthenticated = false;
   state.currentUser = { id: '', username: '', role: '', permissions: [] };
   state.devices = [];
+  state.devicesLoaded = false;
+  state.dashboardOnboardingExpanded = false;
   state.usersList = [];
   state.recentCommands = [];
   state.currentClaimToken = '';
   state.claimTokenExpiresAt = null;
+  resetOnboardingWatch();
   state.latestGitHubData = null;
   state.lastDetailFingerprint = '';
   state.currentDetailDeviceId = '';
@@ -261,6 +276,8 @@ export async function handleLogout() {
     if (countdown) countdown.textContent = '';
     const previewCode = document.getElementById('dashboardInstallPreviewCode');
     if (previewCode) previewCode.innerText = '正在生成安装命令...';
+    const commandWrap = document.getElementById('dashboardOnboardingCommandWrap');
+    commandWrap?.classList?.add('hidden');
     const installCode = document.getElementById('installCommandCode');
     if (installCode) installCode.innerText = '';
     const secUsers = document.getElementById('settingsSecUsers');
@@ -270,7 +287,7 @@ export async function handleLogout() {
     }
   }
   showLoginOverlay();
-  showToast('已安全登出');
+  showToast('已安全登出', 'info');
   addLog('info', '用户已退出登录');
 }
 
@@ -327,7 +344,7 @@ export async function handleChangePassword(e) {
       return;
     }
 
-    showToast('登录密码修改成功');
+    showToast('登录密码修改成功', 'success');
     addLog('success', '用户登录密码已成功更新');
     closeChangePasswordModal();
   } catch (err) {
@@ -337,8 +354,9 @@ export async function handleChangePassword(e) {
   }
 }
 
-export function openChangePasswordModal() {
-  const modal = document.getElementById('changePasswordModal');
+export function openChangePasswordModal(triggerEl) {
+  closeAllDropdowns();
+  if (!requestOpenModal('changePasswordModal', triggerEl)) return;
   const alert = document.getElementById('changePasswordAlert');
   const form = document.getElementById('changePasswordForm');
   if (alert) {
@@ -346,22 +364,22 @@ export function openChangePasswordModal() {
     alert.innerText = '';
   }
   if (form) form.reset();
-  if (modal) modal.classList.remove('hidden');
   const oldPass = document.getElementById('oldPasswordInput');
   if (oldPass) oldPass.focus();
 }
 
 export function closeChangePasswordModal() {
-  const modal = document.getElementById('changePasswordModal');
   const alert = document.getElementById('changePasswordAlert');
   const form = document.getElementById('changePasswordForm');
-  if (modal) modal.classList.add('hidden');
   if (alert) {
     alert.classList.add('hidden');
     alert.innerText = '';
   }
   if (form) form.reset();
+  requestCloseModal('changePasswordModal');
 }
+
+registerModalCloseHook('changePasswordModal', closeChangePasswordModal);
 
 export function showChangePasswordError(msg) {
   const changePasswordAlert = document.getElementById('changePasswordAlert');
