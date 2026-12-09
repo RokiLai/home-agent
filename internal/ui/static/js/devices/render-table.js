@@ -113,15 +113,26 @@ function renderTableRowHTML(dev) {
               <span class="ssh-cmd-text">${escapeHTML(sshCmd)}</span>
               <span class="ssh-btn-text">复制</span>
             </button>
-            <button class="btn-wake-device ${online ? 'is-online' : 'is-offline'} ${isWaking ? 'is-waking' : ''}" data-id="${escapeHTML(dev.id)}" data-hostname="${escapeHTML(dev.hostname || '')}" data-mac="${escapeHTML(dev.mac || '')}" aria-label="唤醒设备" ${!dev.mac ? 'disabled title="客户端尚未上报 MAC 地址"' : (isWaking ? 'disabled title="正在唤醒中..."' : `title="${online ? '设备当前在线 (点击可再次发送 WOL 封包)' : '发送局域网 WOL 魔术包唤醒设备'}"`)}>
+            ${online ? `
+            <a href="#/devices/${encodeURIComponent(dev.id)}/overview" class="btn-card-detail" title="查看设备运行概览与诊断详情" aria-label="查看设备详情">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <circle cx="12" cy="12" r="10"/>
+                <line x1="12" y1="16" x2="12" y2="12"/>
+                <line x1="12" y1="8" x2="12.01" y2="8"/>
+              </svg>
+              <span>详情</span>
+            </a>
+            ` : `
+            <button class="btn-wake-device is-offline ${isWaking ? 'is-waking' : ''}" data-id="${escapeHTML(dev.id)}" data-hostname="${escapeHTML(dev.hostname || '')}" data-mac="${escapeHTML(dev.mac || '')}" aria-label="唤醒设备" ${!dev.mac ? 'disabled title="客户端尚未上报 MAC 地址"' : (isWaking ? 'disabled title="正在唤醒中..."' : 'title="发送局域网 WOL 魔术包唤醒设备"')}>
               <span class="wake-icon">${isWaking ? '⏳' : '⚡'}</span>
             </button>
+            `}
             <div class="dropdown-wrapper">
               <button class="btn-more-actions" data-id="${escapeHTML(dev.id)}" title="更多设备与电源操作" aria-label="更多设备与电源操作" aria-expanded="${state.openDropdownDevID === dev.id ? 'true' : 'false'}">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/><circle cx="5" cy="12" r="1.5"/></svg>
               </button>
               <div class="device-dropdown-menu ${state.openDropdownDevID === dev.id ? 'is-open' : ''}" id="dropdown-${escapeHTML(dev.id)}">
-                ${createDeviceActionsMenuHTML(dev, { online, isUpgrading, isShuttingDown })}
+                ${createDeviceActionsMenuHTML(dev, { online, isWaking, isUpgrading, isShuttingDown })}
               </div>
             </div>
           </div>

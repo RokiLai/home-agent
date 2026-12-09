@@ -156,7 +156,7 @@ export function registerBindingLayoutTests(test, ctx) {
           count: items.length,
           columns,
           focusOutline: getComputedStyle(items[0]).outlineWidth,
-          coloredRowBackgrounds: ['.btn-menu-sync', '.btn-menu-upgrade', '.btn-menu-shutdown', '.btn-menu-del']
+          coloredRowBackgrounds: ['.btn-menu-sync', '.btn-menu-upgrade', '.btn-menu-wake', '.btn-menu-shutdown', '.btn-menu-del']
             .map(selector => getComputedStyle(menu.querySelector(selector)).backgroundColor),
           top: bounds.top,
           bottom: bounds.bottom,
@@ -170,7 +170,7 @@ export function registerBindingLayoutTests(test, ctx) {
         };
       })()`);
       const context = `${viewport.width}x${viewport.height} at ${viewport.scale}x text scale`;
-      assert.equal(layout.count, 7, `all menu actions must render at ${context}`);
+      assert.equal(layout.count, 8, `all online menu actions must render at ${context}`);
       assert.equal(layout.expanded, 'true', `menu trigger must report expanded at ${context}`);
       assert.ok(parseFloat(layout.focusOutline) >= 2, `keyboard focus must be visible at ${context}: ${layout.focusOutline}`);
       assert.ok(layout.coloredRowBackgrounds.every(color => color === 'rgba(0, 0, 0, 0)'), `semantic rows must use a common transparent resting surface at ${context}`);
@@ -184,8 +184,12 @@ export function registerBindingLayoutTests(test, ctx) {
       assert.ok(layout.pageWidth <= layout.clientWidth + 1, `menu must not cause page overflow at ${context}`);
       await evalJS(`document.querySelector('.device-card .btn-more-actions').click()`);
     }
-    const offlineShutdownDisabled = await evalJS(`document.querySelector('#dropdown-dev-test-3 .btn-menu-shutdown').disabled`);
-    assert.equal(offlineShutdownDisabled, true, 'offline device shutdown must remain disabled');
+    const offlineMenu = await evalJS(`({
+      count: document.querySelectorAll('#dropdown-dev-test-3 .dropdown-item').length,
+      shutdownDisabled: document.querySelector('#dropdown-dev-test-3 .btn-menu-shutdown').disabled
+    })`);
+    assert.equal(offlineMenu.count, 7, 'offline device menu must omit duplicate wake item');
+    assert.equal(offlineMenu.shutdownDisabled, true, 'offline device shutdown must remain disabled');
     await ctx.cdp.send('Emulation.setEmulatedOSTextScale', { scale: 1 }, ctx.targetSessionId);
     assert.equal(runtimeErrors.length, 0, `menu interaction must not emit runtime errors: ${runtimeErrors.join('; ')}`);
   });

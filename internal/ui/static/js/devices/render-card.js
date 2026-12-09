@@ -3,7 +3,18 @@ import { escapeHTML, getOSInfo, filterAndClassifyIPs } from '../utils.js';
 import { getDeviceSyncStatus, isDeviceOnline } from './render.js';
 import { getHealthStatusMeta, getSyncStatusMeta } from './status-labels.js';
 
-export function createDeviceActionsMenuHTML(d, { online, isUpgrading, isShuttingDown }) {
+export function createDeviceActionsMenuHTML(d, { online, isWaking = false, isUpgrading, isShuttingDown }) {
+  const wakeMenuItem = online ? `
+              <button class="dropdown-item btn-wake-device btn-menu-wake is-online ${isWaking ? 'is-waking' : ''}"
+                      data-id="${escapeHTML(d.id)}"
+                      data-hostname="${escapeHTML(d.hostname || '')}"
+                      data-mac="${escapeHTML(d.mac || '')}"
+                      ${!d.mac ? 'disabled title="客户端尚未上报 MAC 地址"' : (isWaking ? 'disabled title="正在唤醒中..."' : 'title="发送局域网 WOL 魔术包"')}>
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
+                </svg>
+                <span>${isWaking ? '正在发送唤醒...' : '发送 WOL 唤醒'}</span>
+              </button>` : '';
   return `
               <a href="#/devices/${encodeURIComponent(d.id)}/overview" class="dropdown-item btn-view-detail">
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -49,6 +60,7 @@ export function createDeviceActionsMenuHTML(d, { online, isUpgrading, isShutting
                 <span>转移设备所有权</span>
               </button>
               <div class="dropdown-divider"></div>
+              ${wakeMenuItem}
               <button class="dropdown-item is-warning btn-shutdown-device btn-menu-shutdown ${!online ? 'is-offline' : ''} ${isShuttingDown ? 'is-shutting-down' : ''}"
                       data-id="${escapeHTML(d.id)}"
                       data-hostname="${escapeHTML(d.hostname || '')}"
@@ -199,16 +211,27 @@ export function createDeviceCardHTML(d) {
             </span>
           </button>
 
-          <!-- WOL Wake Button -->
-          <button class="btn-wake-device ${online ? 'is-online' : 'is-offline'} ${isWaking ? 'is-waking' : ''}"
+          <!-- Primary Context Action: Online -> Detail, Offline -> WOL Wake -->
+          ${online ? `
+          <a href="#/devices/${encodeURIComponent(d.id)}/overview" class="btn-card-detail" title="查看设备运行概览与诊断详情" aria-label="查看设备详情">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <circle cx="12" cy="12" r="10"/>
+              <line x1="12" y1="16" x2="12" y2="12"/>
+              <line x1="12" y1="8" x2="12.01" y2="8"/>
+            </svg>
+            <span>详情</span>
+          </a>
+          ` : `
+          <button class="btn-wake-device is-offline ${isWaking ? 'is-waking' : ''}"
                   data-id="${escapeHTML(d.id)}"
                   data-hostname="${escapeHTML(d.hostname || '')}"
                   data-mac="${escapeHTML(d.mac || '')}"
                   aria-label="唤醒设备"
-                  ${!d.mac ? 'disabled title="客户端尚未上报 MAC 地址"' : (isWaking ? 'disabled title="正在唤醒中..."' : `title="${online ? '设备当前在线 (点击可再次发送 WOL 封包)' : '发送局域网 WOL 魔术包唤醒设备'}"`)}>
+                  ${!d.mac ? 'disabled title="客户端尚未上报 MAC 地址"' : (isWaking ? 'disabled title="正在唤醒中..."' : 'title="发送局域网 WOL 魔术包唤醒设备"')}>
             <span class="wake-icon">${isWaking ? '⏳' : '⚡'}</span>
             <span>${isWaking ? '唤醒中' : '唤醒'}</span>
           </button>
+          `}
 
           <!-- More Actions Dropdown Wrapper -->
           <div class="dropdown-wrapper">
@@ -220,7 +243,7 @@ export function createDeviceCardHTML(d) {
               </svg>
             </button>
             <div class="device-dropdown-menu ${state.openDropdownDevID === d.id ? 'is-open' : ''}" id="dropdown-${escapeHTML(d.id)}">
-              ${createDeviceActionsMenuHTML(d, { online, isUpgrading, isShuttingDown })}
+              ${createDeviceActionsMenuHTML(d, { online, isWaking, isUpgrading, isShuttingDown })}
             </div>
           </div>
         </div>
