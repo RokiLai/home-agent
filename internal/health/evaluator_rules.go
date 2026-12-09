@@ -2,6 +2,7 @@ package health
 
 import (
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -253,7 +254,23 @@ func evaluateUpgradeRule(cfg EvaluatorConfig, input EvaluationInput, now time.Ti
 			},
 		}}
 	}
-	if input.UpgradeCmd.Status == "succeeded" && input.Device != nil && input.VersionPolicy != nil && input.VersionPolicy.RecommendedVersion != "" && input.Device.AgentVersion != input.VersionPolicy.RecommendedVersion {
+	target := strings.TrimSpace(input.UpgradeCmd.TargetVersion)
+	if target == "" && input.VersionPolicy != nil {
+		target = strings.TrimSpace(input.VersionPolicy.RecommendedVersion)
+	}
+	if input.UpgradeCmd.Status == "succeeded" && input.Device != nil && target != "" {
+		current := strings.TrimSpace(input.Device.AgentVersion)
+		var notConverged bool
+		if current == "" {
+			notConverged = true
+		} else if isValidSemVer(current) && isValidSemVer(target) {
+			notConverged = semverCompare(current, target) < 0
+		} else {
+			notConverged = current != target
+		}
+		if !notConverged {
+			return nil
+		}
 		finishedAge := now.Sub(input.UpgradeCmd.CreatedAt)
 		if input.UpgradeCmd.FinishedAt != nil && !input.UpgradeCmd.FinishedAt.IsZero() {
 			finishedAge = now.Sub(*input.UpgradeCmd.FinishedAt)
@@ -263,13 +280,13 @@ func evaluateUpgradeRule(cfg EvaluatorConfig, input EvaluationInput, now time.Ti
 				Code:            "upgrade_not_converged",
 				State:           RuleFiring,
 				Severity:        SeverityWarning,
-				Summary:         fmt.Sprintf("自升级已成功执行，但上报版本 (%s) 超过 %d 分钟未收敛至最新版本 (%s)", input.Device.AgentVersion, int(cfg.UpgradeConvergenceTimeout.Minutes()), input.VersionPolicy.RecommendedVersion),
+				Summary:         fmt.Sprintf("自升级已成功执行，但上报版本 (%s) 超过 %d 分钟未收敛至目标版本 (%s)", input.Device.AgentVersion, int(cfg.UpgradeConvergenceTimeout.Minutes()), target),
 				FirstObservedAt: now,
 				LastObservedAt:  now,
 				SuggestedAction: "查看自升级日志并检查 Agent 重启与运行状态",
 				Evidence: map[string]any{
 					"current_version": input.Device.AgentVersion,
-					"target_version":  input.VersionPolicy.RecommendedVersion,
+					"target_version":  target,
 					"command_id":      input.UpgradeCmd.CommandID,
 				},
 			}}

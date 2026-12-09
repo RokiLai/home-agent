@@ -409,3 +409,75 @@ func TestEvaluator_SSHSyncErrorStatusFiresEvenIfHashMatches(t *testing.T) {
 		t.Fatalf("expected ssh_sync_failed reason firing, got %+v", snap.Reasons)
 	}
 }
+
+func TestEvaluator_UpgradeConvergenceTargetAndSemVer(t *testing.T) {
+	cfg := DefaultEvaluatorConfig()
+	cfg.UpgradeConvergenceTimeout = 10 * time.Minute
+	now := time.Now().UTC()
+	finished := now.Add(-15 * time.Minute)
+
+	// 1. OpenWrt C Agent (v0.6.36) > Go fallback policy (v0.6.35) -> must NOT fire upgrade_not_converged
+	snapAhead, _ := Evaluate(cfg, EvaluationInput{
+		Device: &DeviceFactSummary{
+			ID:           "dev-openwrt-ahead",
+			AgentVersion: "v0.6.36",
+			LastSeenAt:   now,
+		},
+		UpgradeCmd: &CommandSummary{
+			CommandID:  "cmd-upg-ahead",
+			Kind:       "upgrade",
+			Status:     "succeeded",
+			FinishedAt: &finished,
+		},
+		VersionPolicy: &VersionPolicyInfo{RecommendedVersion: "v0.6.35"},
+		Now:           now,
+	})
+	if snapAhead.Status != StatusHealthy {
+		t.Fatalf("expected healthy when device version exceeds fallback policy, got %s (reasons=%+v)", snapAhead.Status, snapAhead.Reasons)
+	}
+
+	// 2. Command TargetVersion takes precedence over policy: converged to TargetVersion (v0.6.36) is healthy
+	snapTargetMet, _ := Evaluate(cfg, EvaluationInput{
+		Device: &DeviceFactSummary{
+			ID:           "dev-openwrt-met",
+			AgentVersion: "v0.6.36",
+			LastSeenAt:   now,
+		},
+		UpgradeCmd: &CommandSummary{
+			CommandID:     "cmd-upg-met",
+			Kind:          "upgrade",
+			Status:        "succeeded",
+			TargetVersion: "v0.6.36",
+			FinishedAt:    &finished,
+		},
+		VersionPolicy: &VersionPolicyInfo{RecommendedVersion: "v0.6.35"},
+		Now:           now,
+	})
+	if snapTargetMet.Status != StatusHealthy {
+		t.Fatalf("expected healthy when reported version matches command target_version, got %s (reasons=%+v)", snapTargetMet.Status, snapTargetMet.Reasons)
+	}
+
+	// 3. Reported version still below command TargetVersion (v0.6.35 < v0.6.36) after timeout -> fires with target_version
+	snapBehind, _ := Evaluate(cfg, EvaluationInput{
+		Device: &DeviceFactSummary{
+			ID:           "dev-openwrt-behind",
+			AgentVersion: "v0.6.35",
+			LastSeenAt:   now,
+		},
+		UpgradeCmd: &CommandSummary{
+			CommandID:     "cmd-upg-behind",
+			Kind:          "upgrade",
+			Status:        "succeeded",
+			TargetVersion: "v0.6.36",
+			FinishedAt:    &finished,
+		},
+		VersionPolicy: &VersionPolicyInfo{RecommendedVersion: "v0.6.35"},
+		Now:           now,
+	})
+	if snapBehind.Status != StatusDegraded || len(snapBehind.Reasons) == 0 || snapBehind.Reasons[0].Code != "upgrade_not_converged" {
+		t.Fatalf("expected upgrade_not_converged when below TargetVersion, got %s (reasons=%+v)", snapBehind.Status, snapBehind.Reasons)
+	}
+	if got := snapBehind.Reasons[0].Evidence["target_version"]; got != "v0.6.36" {
+		t.Fatalf("expected evidence target_version=v0.6.36, got %v", got)
+	}
+}

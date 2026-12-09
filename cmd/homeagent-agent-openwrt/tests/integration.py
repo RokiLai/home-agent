@@ -168,6 +168,20 @@ def final_acks(state, command, status):
     return [ack for ack in state.acks if ack.get("command_id") == command and ack["status"] == status]
 
 
+def assert_runtime_facts(body):
+    rt = body.get("runtime")
+    assert isinstance(rt, dict), f"missing runtime facts: {body}"
+    assert isinstance(rt.get("observed_at"), str) and rt["observed_at"].endswith("Z"), rt
+    assert isinstance(rt.get("logical_cpu_count"), int) and rt["logical_cpu_count"] >= 1, rt
+    assert isinstance(rt.get("uptime_seconds"), int) and rt["uptime_seconds"] >= 1, rt
+    assert isinstance(rt.get("load_1"), (int, float)) and rt["load_1"] >= 0, rt
+    assert isinstance(rt.get("memory_total_bytes"), int) and isinstance(rt.get("memory_available_bytes"), int), rt
+    assert rt["memory_total_bytes"] >= rt["memory_available_bytes"] > 0, rt
+    assert isinstance(rt.get("disk_total_bytes"), int) and isinstance(rt.get("disk_available_bytes"), int), rt
+    assert rt["disk_total_bytes"] >= rt["disk_available_bytes"] >= 0, rt
+    assert isinstance(rt.get("disk_mount"), str) and rt["disk_mount"], rt
+
+
 def script(path, source):
     path.write_text("#!/bin/sh\n" + source)
     path.chmod(0o755)
@@ -250,6 +264,7 @@ echo '{"ipv6-prefix-assignment":[{"address":"2001:db8:1234:56::abcd","mask":64,"
         assert "# personal key entry\n" in keys.read_text()
         assert f"{key} other\n" in keys.read_text() and "homeagent-admin" not in keys.read_text()
         assert state.facts[-1]["control_protocols"] == [1]
+        assert_runtime_facts(state.facts[-1])
         assert [item["revision"] for item in state.prefixes][:2] == [1, 30]
         assert state.prefixes[1]["prefixes"][0]["prefix"] == "2001:db8:1234:56::/64"
         assert len(state.prefixes[1]["prefixes"]) == 1
@@ -302,6 +317,7 @@ echo '{"ipv6-prefix-assignment":[{"address":"2001:db8:1234:56::abcd","mask":64,"
             assert len(final_acks(state, "upgrade-1", "succeeded")) >= 2
         assert state.prefixes[-1]["revision"] > 30
         assert state.facts[-1]["agent_version"] == candidate_info["agent_version"]
+        assert_runtime_facts(state.facts[-1])
 
         if args.go_agent:
             shutil.copy2(args.go_agent, binary)
@@ -315,6 +331,7 @@ echo '{"ipv6-prefix-assignment":[{"address":"2001:db8:1234:56::abcd","mask":64,"
             with run_daemon(binary, config, keys, env):
                 wait_for(lambda: len(state.facts) > previous, "migrated agent facts")
             assert state.facts[-1]["agent_version"] == candidate_info["agent_version"]
+            assert_runtime_facts(state.facts[-1])
         print("claim, prefixes, key sync, command replay, upgrade and restart passed")
     finally:
         server.shutdown()

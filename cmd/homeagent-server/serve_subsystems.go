@@ -430,7 +430,7 @@ func buildServerUpgradeRunner(c config, releaseClient *githubrelease.Client, log
 func startVersionStatusRefreshLoop(ctx context.Context, versionStatusSvc *versionstatus.Service, logger *slog.Logger) {
 	go func() {
 		refresh := func() {
-			for _, component := range []githubrelease.Component{githubrelease.ComponentServer, githubrelease.ComponentAgent} {
+			for _, component := range []githubrelease.Component{githubrelease.ComponentServer, githubrelease.ComponentAgent, githubrelease.ComponentAgentOpenWrt} {
 				if ctx.Err() != nil {
 					return
 				}
@@ -450,7 +450,7 @@ func startVersionStatusRefreshLoop(ctx context.Context, versionStatusSvc *versio
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				for _, component := range []githubrelease.Component{githubrelease.ComponentServer, githubrelease.ComponentAgent} {
+				for _, component := range []githubrelease.Component{githubrelease.ComponentServer, githubrelease.ComponentAgent, githubrelease.ComponentAgentOpenWrt} {
 					if ctx.Err() != nil {
 						return
 					}
