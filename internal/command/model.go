@@ -108,15 +108,10 @@ func (c Command) Terminal() bool {
 	return false
 }
 
-// AllowsOfflineQueue 返回该类任务是否允许在设备离线时排队并在重连后自动恢复投递。
-// 关机与自升级属于高风险副作用操作，禁止离线静默排队。
+// AllowsOfflineQueue 返回该类任务是否允许在设备离线时自动重排队。
+// 关机属于高风险即时操作，离线时不自动重排队；升级与密钥同步允许按策略在重连后收敛（受 TTL 限制）。
 func (k Kind) AllowsOfflineQueue() bool {
-	switch k {
-	case KindShutdown, KindUpgrade:
-		return false
-	default:
-		return true
-	}
+	return k != KindShutdown
 }
 
 // ExpiredAt 基于服务端时钟判断任务在排队或等待阶段是否已超过有效期。

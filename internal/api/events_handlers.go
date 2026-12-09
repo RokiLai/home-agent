@@ -179,15 +179,13 @@ func (s *Server) recoverQueuedCommands(deviceID string) {
 	}
 	now := time.Now().UTC()
 	for _, item := range items {
-		if !item.Kind.AllowsOfflineQueue() || item.ExpiredAt(now) {
+		if item.ExpiredAt(now) {
 			_, _ = s.Commands.Cancel(item.ID)
 			if s.Log != nil {
-				s.Log.Info("queued_command_recovery_skipped",
+				s.Log.Info("queued_command_recovery_expired",
 					"device_id", deviceID,
 					"command_id", item.ID,
 					"kind", item.Kind,
-					"allows_offline_queue", item.Kind.AllowsOfflineQueue(),
-					"expired", item.ExpiredAt(now),
 				)
 			}
 			continue

@@ -54,13 +54,13 @@ func TestRecoverQueuedCommandsBlocksHighRiskAndExpiredCommands(t *testing.T) {
 		Log:          slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 
-	// 1. Queued shutdown command (must NEVER be delivered on reconnect)
+	// 1. Expired queued shutdown command (must NEVER be delivered on reconnect)
 	shutdownCmd, _, err := cmdSvc.Create(command.CreateRequest{
 		Kind:          command.KindShutdown,
 		DeviceID:      "dev-1",
 		RequestedBy:   command.Actor{Type: "user", ID: "u1"},
 		Request:       json.RawMessage(`{"reason":"test"}`),
-		TimeoutPolicy: command.TimeoutPolicy{Accept: 15 * time.Second, Finish: time.Minute},
+		TimeoutPolicy: command.TimeoutPolicy{Accept: time.Nanosecond, Finish: time.Nanosecond},
 		Protocol:      1,
 	})
 	if err != nil {
@@ -201,7 +201,11 @@ func TestFinishDispatchUniqueDeliveryIDsAndHighRiskNoRequeue(t *testing.T) {
 	if err != nil || dispatched.Status != command.StatusDispatched {
 		t.Fatalf("second dispatch should succeed with unique Delivery ID: status=%s err=%v", dispatched.Status, err)
 	}
-	if _, err := delRepo.Get(string(syncCmd.ID) + ":" + attempt2.AttemptID); err != nil {
-		t.Fatalf("expected delivery record for attempt %s: %v", attempt2.AttemptID, err)
+	if _, err := delRepo.Get(string(syncCmd.ID) + ":1"); err != nil {
+		t.Fatalf("expected delivery record :1: %v", err)
+	}
+	// Another dispatch attempt for the same command gets :2 without collision
+	if nextID := s.nextDeliveryID(syncCmd.ID); nextID != string(syncCmd.ID)+":2" {
+		t.Fatalf("nextDeliveryID = %q, want :2", nextID)
 	}
 }

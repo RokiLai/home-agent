@@ -69,11 +69,14 @@ func ComputeKeySetHash(keys []Key) string {
 	var lines []string
 	seen := map[string]bool{}
 	for _, k := range keys {
-		alg, body, err := validatePublicKey(k.PublicKey)
-		if err != nil {
+		if strings.ContainsAny(k.PublicKey, "\r\n\x00") || containsForbiddenPrivateKeyMarker(k.PublicKey) {
 			continue
 		}
-		identity := alg + " " + body
+		fields := strings.Fields(k.PublicKey)
+		if len(fields) < 2 || !allowedAlgorithms[fields[0]] {
+			continue
+		}
+		identity := fields[0] + " " + fields[1]
 		if seen[identity] {
 			continue
 		}
@@ -83,6 +86,16 @@ func ComputeKeySetHash(keys []Key) string {
 	sort.Strings(lines)
 	h := sha256.Sum256([]byte(strings.Join(lines, "\n")))
 	return hex.EncodeToString(h[:])
+}
+
+func containsForbiddenPrivateKeyMarker(raw string) bool {
+	lower := strings.ToLower(raw)
+	for _, marker := range forbiddenPrivateKeyMarkers {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
 }
 
 // UpdateManagedBlock 在已有 authorized_keys 内容中原子替换或追加 HomeAgent 托管公钥块，同时完整保留用户自身原有密钥。
