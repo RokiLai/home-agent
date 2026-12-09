@@ -94,11 +94,18 @@ func (s *Server) commandTimeout(kind command.Kind, finish time.Duration) command
 }
 func (s *Server) finishDispatch(c command.Command, listeners int) (command.Command, error) {
 	if listeners == 0 {
+		if !c.Kind.AllowsOfflineQueue() {
+			return s.Commands.DispatchResult(c.ID, false)
+		}
 		return s.Commands.Requeue(c.ID)
 	}
 	if listeners > 0 && s.DeliveryRepo != nil {
 		now := time.Now().UTC()
-		d := command.Delivery{ID: string(c.ID) + ":1", CommandID: c.ID, DeviceID: c.DeviceID, Status: command.DeliveryPending}
+		attemptSuffix := c.AttemptID
+		if attemptSuffix == "" {
+			attemptSuffix = "1"
+		}
+		d := command.Delivery{ID: string(c.ID) + ":" + attemptSuffix, CommandID: c.ID, DeviceID: c.DeviceID, Status: command.DeliveryPending}
 		if err := s.DeliveryRepo.Create(d); err != nil {
 			return c, err
 		}

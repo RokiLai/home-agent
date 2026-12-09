@@ -177,7 +177,21 @@ func (s *Server) recoverQueuedCommands(deviceID string) {
 		}
 		return
 	}
+	now := time.Now().UTC()
 	for _, item := range items {
+		if !item.Kind.AllowsOfflineQueue() || item.ExpiredAt(now) {
+			_, _ = s.Commands.Cancel(item.ID)
+			if s.Log != nil {
+				s.Log.Info("queued_command_recovery_skipped",
+					"device_id", deviceID,
+					"command_id", item.ID,
+					"kind", item.Kind,
+					"allows_offline_queue", item.Kind.AllowsOfflineQueue(),
+					"expired", item.ExpiredAt(now),
+				)
+			}
+			continue
+		}
 		started, err := s.Commands.StartDispatch(item.ID)
 		if err != nil {
 			continue
