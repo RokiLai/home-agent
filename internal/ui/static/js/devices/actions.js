@@ -370,9 +370,11 @@ export * from './actions-health.js';
 export * from './actions-grants.js';
 export * from './actions-domain-bindings.js';
 export * from './actions-card-events.js';
+export * from './actions-sync-preview.js';
 
 import { openDeviceShareModal, closeDeviceShareModal, handlePutGrantSubmit, handleRevokeGrant, openDeviceTransferModal, closeDeviceTransferModal, handleTransferSubmit, loadDeviceDetailGrants } from './actions-grants.js';
 import { handleDetailShutdown, handleDetailRemove, handleDetailSync } from './actions-card-events.js';
+import { loadDeviceSyncPreview, closeDeviceSyncPreview } from './actions-sync-preview.js';
 
 if (typeof window !== 'undefined') {
   window.openDeviceShareModal = openDeviceShareModal;
@@ -385,6 +387,8 @@ if (typeof window !== 'undefined') {
   window.handleDetailShutdown = handleDetailShutdown;
   window.handleDetailRemove = handleDetailRemove;
   window.handleDetailSync = handleDetailSync;
+  window.loadDeviceSyncPreview = loadDeviceSyncPreview;
+  window.closeDeviceSyncPreview = closeDeviceSyncPreview;
   window.saveSSHPort = saveSSHPort;
   window.toggleDeviceDDNSIgnoreRouterPrefix = toggleDeviceDDNSIgnoreRouterPrefix;
   window.copySSHCommand = copySSHCommand;

@@ -1,6 +1,8 @@
 package api
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -24,6 +26,99 @@ func (s *Server) deviceKeys(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, payload)
+}
+
+type syncPreviewKeyItem struct {
+	DeviceID    string `json:"device_id"`
+	Algorithm   string `json:"algorithm"`
+	Fingerprint string `json:"fingerprint"`
+	IsAdmin     bool   `json:"is_admin"`
+}
+
+type syncPreviewInvalidKey struct {
+	DeviceID string `json:"device_id"`
+	Reason   string `json:"reason"`
+}
+
+type deviceSyncPreviewResponse struct {
+	DeviceID        string                  `json:"device_id"`
+	Online          bool                    `json:"online"`
+	SyncStatus      string                  `json:"sync_status,omitempty"`
+	NeedsSync       bool                    `json:"needs_sync"`
+	ExpectedVersion int64                   `json:"expected_version"`
+	AppliedVersion  int64                   `json:"applied_version"`
+	ExpectedHash    string                  `json:"expected_hash"`
+	AppliedHash     string                  `json:"applied_hash,omitempty"`
+	KeyCount        int                     `json:"key_count"`
+	Keys            []syncPreviewKeyItem    `json:"keys"`
+	InvalidKeys     []syncPreviewInvalidKey `json:"invalid_keys"`
+}
+
+func (s *Server) deviceSyncPreview(w http.ResponseWriter, r *http.Request) {
+	deviceID := r.PathValue("id")
+	dev, err := s.Registry.Get(deviceID)
+	if err != nil {
+		statusError(w, err)
+		return
+	}
+	payload, err := s.resolveDeviceKeySyncPayload(deviceID)
+	if err != nil {
+		statusError(w, err)
+		return
+	}
+
+	validKeys := make([]sshsync.Key, 0, len(payload.Keys))
+	invalidKeys := make([]syncPreviewInvalidKey, 0)
+	for _, k := range payload.Keys {
+		if err := sshsync.ValidatePublicKey(k.PublicKey); err != nil {
+			invalidKeys = append(invalidKeys, syncPreviewInvalidKey{
+				DeviceID: k.DeviceID,
+				Reason:   err.Error(),
+			})
+			continue
+		}
+		validKeys = append(validKeys, k)
+	}
+
+	plan, _, err := sshsync.PlanManagedBlock(nil, validKeys)
+	if err != nil {
+		http.Error(w, "build sync preview failed: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	items := make([]syncPreviewKeyItem, 0, len(plan.Added))
+	for _, entry := range plan.Added {
+		items = append(items, syncPreviewKeyItem{
+			DeviceID:    entry.DeviceID,
+			Algorithm:   entry.Algorithm,
+			Fingerprint: formatPublicKeyFingerprint(entry.KeyBody),
+			IsAdmin:     entry.DeviceID == "homeagent-admin",
+		})
+	}
+
+	resp := deviceSyncPreviewResponse{
+		DeviceID:        dev.ID,
+		Online:          s.Broker != nil && s.Broker.IsConnected(dev.ID),
+		SyncStatus:      dev.SyncStatus,
+		NeedsSync:       payload.Hash != dev.AppliedHash,
+		ExpectedVersion: payload.Version,
+		AppliedVersion:  dev.AppliedVersion,
+		ExpectedHash:    payload.Hash,
+		AppliedHash:     dev.AppliedHash,
+		KeyCount:        len(items),
+		Keys:            items,
+		InvalidKeys:     invalidKeys,
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func formatPublicKeyFingerprint(keyBody string) string {
+	decoded, err := base64.StdEncoding.DecodeString(keyBody)
+	if err != nil || len(decoded) == 0 {
+		return ""
+	}
+	sum := sha256.Sum256(decoded)
+	return "SHA256:" + base64.RawStdEncoding.EncodeToString(sum[:])
 }
 
 func (s *Server) resolveDeviceKeySyncPayload(targetID string) (sshsync.KeySyncPayload, error) {

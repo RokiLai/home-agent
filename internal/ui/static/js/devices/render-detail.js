@@ -189,8 +189,10 @@ export function renderDeviceDetailView(deviceId, section = 'overview', options =
                 <button class="btn btn-copy" data-ssh="${escapeHTML(sshCmd)}" onclick="copySSHCommand(this)">复制</button>
               </div>
             </div>
+            <div id="deviceSyncPreviewPanel" class="sync-preview-panel hidden" data-device-id="${escapeHTML(device.id)}" style="grid-column: 1 / -1;"></div>
           </div>
-          <div class="card-footer mt-3" style="display:flex; justify-content:flex-end;">
+          <div class="card-footer mt-3" style="display:flex; justify-content:flex-end; gap:8px;">
+            <button class="btn btn-secondary btn-sm btn-detail-sync-preview" data-device-id="${escapeHTML(device.id)}" data-device-hostname="${escapeHTML(device.hostname || '')}" onclick="loadDeviceSyncPreview(this.dataset.deviceId, this.dataset.deviceHostname)">预览同步变更</button>
             <button class="btn btn-primary btn-sm btn-detail-sync" data-device-id="${escapeHTML(device.id)}" data-device-hostname="${escapeHTML(device.hostname || '')}" onclick="handleDetailSync(this.dataset.deviceId, this.dataset.deviceHostname)">立即同步公钥</button>
           </div>
         </div>
