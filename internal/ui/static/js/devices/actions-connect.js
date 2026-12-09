@@ -3,8 +3,10 @@ import { apiFetch } from '../api.js';
 import { escapeHTML, copyToClipboard, showToast } from '../utils.js';
 
 let connectInfoSeq = 0;
+let connectCheckSeq = 0;
 let sshConfigExportSeq = 0;
 const connectInfoCache = new Map();
+const selectedEndpointHost = new Map();
 let lastExportedSSHConfig = '';
 
 export function renderConnectInfoHTML(info) {
@@ -40,6 +42,7 @@ export function renderConnectInfoHTML(info) {
         <span class="text-muted font-sm">推荐连接方式：<strong id="deviceConnectActiveLabel">${escapeHTML(recommended.label || recommended.kind || '')}</strong></span>
         <div style="display:flex; gap:6px; flex-wrap:wrap;">
           ${chips}
+          <button type="button" class="btn btn-secondary btn-xs" data-device-id="${escapeHTML(deviceId)}" onclick="runDeviceConnectCheck(this.dataset.deviceId)">连通性自检</button>
           <button type="button" class="btn btn-secondary btn-xs" data-device-id="${escapeHTML(deviceId)}" onclick="copyDeviceSSHConfig(this.dataset.deviceId)">复制 SSH Config</button>
         </div>
       </div>
@@ -47,6 +50,7 @@ export function renderConnectInfoHTML(info) {
         <code id="deviceConnectActiveCmd" class="font-mono">${escapeHTML(recommended.command || '')}</code>
         <button id="deviceConnectCopyBtn" type="button" class="btn btn-copy" data-ssh="${escapeHTML(recommended.command || '')}" onclick="copySSHCommand(this)">复制</button>
       </div>
+      <div id="deviceConnectCheckResult" class="hidden mt-2" data-device-id="${escapeHTML(deviceId)}"></div>
       ${wakeBlock}
     </div>
   `;
@@ -56,12 +60,19 @@ export function selectConnectEndpoint(deviceId, index) {
   const info = connectInfoCache.get(deviceId);
   if (!info || !Array.isArray(info.endpoints) || !info.endpoints[index]) return;
   const ep = info.endpoints[index];
+  selectedEndpointHost.set(deviceId, ep.host || '');
   const cmdEl = document.getElementById('deviceConnectActiveCmd');
   const labelEl = document.getElementById('deviceConnectActiveLabel');
   const copyBtn = document.getElementById('deviceConnectCopyBtn');
   if (cmdEl) cmdEl.innerText = ep.command || '';
   if (labelEl) labelEl.innerText = ep.label || ep.kind || '';
   if (copyBtn) copyBtn.dataset.ssh = ep.command || '';
+
+  const checkEl = document.getElementById('deviceConnectCheckResult');
+  if (checkEl) {
+    checkEl.classList.add('hidden');
+    checkEl.innerHTML = '';
+  }
 
   const box = document.getElementById('deviceConnectInfoBox');
   if (box && typeof box.querySelectorAll === 'function') {
@@ -104,9 +115,73 @@ export async function loadDeviceConnectInfo(deviceId) {
     const info = await res.json();
     if (!isCurrent()) return;
     connectInfoCache.set(deviceId, info);
+    selectedEndpointHost.set(deviceId, info?.recommended?.host || '');
     box.innerHTML = renderConnectInfoHTML(info);
   } catch (_) {
     // 保留基础 SSH 命令兜底，避免打断页面
+  }
+}
+
+export function renderConnectCheckHTML(data) {
+  const steps = Array.isArray(data?.steps) ? data.steps : [];
+  const passed = data?.overall === 'passed';
+  const badgeColor = passed ? 'var(--emerald, #10b981)' : 'var(--rose, #f43f5e)';
+  const titleText = passed
+    ? `连通性自检通过（${data.host}:${data.port}）`
+    : `连通性自检失败（${data.host || '-'}:${data.port || '-'}）`;
+
+  const statusLabel = { passed: '通过', failed: '失败', skipped: '跳过' };
+  const rows = steps.map(step => `
+    <div style="display:flex; justify-content:space-between; gap:8px; padding:4px 0; border-bottom:1px solid var(--border-color); flex-wrap:wrap;">
+      <div>
+        <strong>${escapeHTML(step.label || step.name || '')}</strong>
+        <span class="badge badge-secondary font-sm" style="margin-left:6px;">${escapeHTML(statusLabel[step.status] || step.status || '')}</span>
+      </div>
+      <div class="text-muted font-sm">${escapeHTML(step.detail || '')}${step.duration_ms > 0 ? ` (${step.duration_ms}ms)` : ''}</div>
+    </div>
+  `).join('');
+
+  return `
+    <div class="connect-check-box" style="padding:10px; border-radius:6px; border:1px solid ${badgeColor}; background:var(--bg-subtle, rgba(148,163,184,0.06));">
+      <div style="font-weight:600; color:${badgeColor};">${escapeHTML(titleText)}</div>
+      <div class="mt-1">${rows}</div>
+      ${data?.suggestion ? `<div class="font-sm mt-2" style="color:var(--amber, #f59e0b);">排查建议：${escapeHTML(data.suggestion)}</div>` : ''}
+    </div>
+  `;
+}
+
+export async function runDeviceConnectCheck(deviceId) {
+  const resultEl = document.getElementById('deviceConnectCheckResult');
+  if (!resultEl || !deviceId) return;
+
+  const seq = ++connectCheckSeq;
+  const host = selectedEndpointHost.get(deviceId) || connectInfoCache.get(deviceId)?.recommended?.host || '';
+  resultEl.classList.remove('hidden');
+  resultEl.innerHTML = `<div class="text-muted font-sm">正在自检 ${escapeHTML(host || '默认入口')}（DNS → 端口 → SSH 握手）…</div>`;
+
+  const isCurrent = () => {
+    if (seq !== connectCheckSeq) return false;
+    const current = document.getElementById('deviceConnectCheckResult');
+    if (!current || current.dataset?.deviceId !== deviceId) return false;
+    if (state.currentPage === 'deviceDetail' && (state.currentDetailDeviceId !== deviceId || state.currentDetailSection !== 'ssh')) {
+      return false;
+    }
+    return true;
+  };
+
+  try {
+    const res = await apiFetch(`${state.serverHost}/api/v1/devices/${encodeURIComponent(deviceId)}/connect-check`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(host ? { host } : {})
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    if (!isCurrent()) return;
+    resultEl.innerHTML = renderConnectCheckHTML(data);
+  } catch (err) {
+    if (!isCurrent()) return;
+    resultEl.innerHTML = `<div class="font-sm" style="color:var(--rose);">连通性自检异常：${escapeHTML(err?.message || '未知错误')}</div>`;
   }
 }
 

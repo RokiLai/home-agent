@@ -7,6 +7,7 @@ globalThis.localStorage = { getItem() { return null; } };
 const { state } = await import('../static/js/state.js');
 const {
   renderConnectInfoHTML,
+  renderConnectCheckHTML,
   renderSSHConfigExportHTML,
   loadDeviceConnectInfo,
   selectConnectEndpoint
@@ -105,4 +106,25 @@ test('loadDeviceConnectInfo updates command on endpoint switch and ignores stale
     globalThis.document = origDoc;
     globalThis.fetch = origFetch;
   }
+});
+
+test('renderConnectCheckHTML renders 3-step breakdown and suggestion on failure', () => {
+  const html = renderConnectCheckHTML({
+    host: 'nas.example.com',
+    port: 2222,
+    overall: 'failed',
+    failed_step: 'tcp',
+    suggestion: '请确认设备在线并检查防火墙规则',
+    steps: [
+      { name: 'dns', label: 'DNS 解析', status: 'passed', detail: '解析成功：2409:8a00::1', duration_ms: 12 },
+      { name: 'tcp', label: 'SSH 端口连通', status: 'failed', detail: 'connection refused', duration_ms: 5 },
+      { name: 'ssh_banner', label: 'SSH 协议握手', status: 'skipped', detail: '端口未连通，已跳过', duration_ms: 0 }
+    ]
+  });
+
+  assert.match(html, /连通性自检失败（nas\.example\.com:2222）/);
+  assert.match(html, /DNS 解析/);
+  assert.match(html, /SSH 端口连通/);
+  assert.match(html, /SSH 协议握手/);
+  assert.match(html, /排查建议：请确认设备在线并检查防火墙规则/);
 });

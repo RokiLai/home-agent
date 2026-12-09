@@ -376,7 +376,7 @@ export * from './actions-connect.js';
 import { openDeviceShareModal, closeDeviceShareModal, handlePutGrantSubmit, handleRevokeGrant, openDeviceTransferModal, closeDeviceTransferModal, handleTransferSubmit, loadDeviceDetailGrants } from './actions-grants.js';
 import { handleDetailShutdown, handleDetailRemove, handleDetailSync } from './actions-card-events.js';
 import { loadDeviceSyncPreview, closeDeviceSyncPreview } from './actions-sync-preview.js';
-import { loadDeviceConnectInfo, selectConnectEndpoint, copyDeviceSSHConfig, openSSHConfigExport, closeSSHConfigExport, copyExportedSSHConfig, downloadExportedSSHConfig } from './actions-connect.js';
+import { loadDeviceConnectInfo, selectConnectEndpoint, copyDeviceSSHConfig, runDeviceConnectCheck, openSSHConfigExport, closeSSHConfigExport, copyExportedSSHConfig, downloadExportedSSHConfig } from './actions-connect.js';
 
 if (typeof window !== 'undefined') {
   window.openDeviceShareModal = openDeviceShareModal;
@@ -394,6 +394,7 @@ if (typeof window !== 'undefined') {
   window.loadDeviceConnectInfo = loadDeviceConnectInfo;
   window.selectConnectEndpoint = selectConnectEndpoint;
   window.copyDeviceSSHConfig = copyDeviceSSHConfig;
+  window.runDeviceConnectCheck = runDeviceConnectCheck;
   window.openSSHConfigExport = openSSHConfigExport;
   window.closeSSHConfigExport = closeSSHConfigExport;
   window.copyExportedSSHConfig = copyExportedSSHConfig;
