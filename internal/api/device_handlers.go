@@ -39,9 +39,14 @@ func (s *Server) devices(w http.ResponseWriter, r *http.Request) {
 	}
 
 	list := s.Registry.FilterDevicesForUser(userID, isOwner)
+	bindingsByDevice := s.loadDeviceDomainBindingsMap(r.Context())
 	dtos := make([]deviceDTO, 0, len(list))
 	for _, d := range list {
-		dtos = append(dtos, s.deviceDTOForRequest(r, d))
+		dto := s.deviceDTOForRequest(r, d)
+		if bindingsByDevice != nil {
+			s.populatePreferredSSH(r.Context(), &dto, bindingsByDevice[d.ID])
+		}
+		dtos = append(dtos, dto)
 	}
 	writeJSON(w, 200, map[string]any{"devices": dtos, "server_hash": s.serverKeySetHash(list)})
 }

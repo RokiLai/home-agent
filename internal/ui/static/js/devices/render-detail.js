@@ -170,8 +170,8 @@ export function renderDeviceDetailView(deviceId, section = 'overview', options =
   } else if (section === 'ssh') {
     const isSynced = isDeviceSynced(device);
     const portArg = device.ssh_port && device.ssh_port !== 22 ? `-p ${device.ssh_port} ` : '';
-    const primaryIP = (device.addresses && device.addresses[0]) || device.hostname || '127.0.0.1';
-    const sshCmd = `ssh ${portArg}${device.ssh_user || 'root'}@${primaryIP}`;
+    const primaryIP = device.preferred_ssh_host || (device.addresses && device.addresses[0]) || device.hostname || '127.0.0.1';
+    const sshCmd = device.preferred_ssh_command || `ssh ${portArg}${device.ssh_user || 'root'}@${primaryIP}`;
     const shared = Array.isArray(device.shared_users) ? device.shared_users : [];
     const hasGrantLoader = typeof window !== 'undefined' && typeof window.loadDeviceDetailGrants === 'function';
 

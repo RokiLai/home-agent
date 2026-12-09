@@ -9,12 +9,15 @@ import (
 
 type deviceDTO struct {
 	device.Device
-	OwnerUsername   string                 `json:"owner_username,omitempty"`
-	Connected       bool                   `json:"connected"`
-	CanEditSSHPort  bool                   `json:"can_edit_ssh_port"`
-	SSHPortReported int                    `json:"ssh_port_reported"`
-	SSHPortOverride int                    `json:"ssh_port_override"`
-	Health          *health.HealthSnapshot `json:"health,omitempty"`
+	OwnerUsername       string                 `json:"owner_username,omitempty"`
+	Connected           bool                   `json:"connected"`
+	CanEditSSHPort      bool                   `json:"can_edit_ssh_port"`
+	SSHPortReported     int                    `json:"ssh_port_reported"`
+	SSHPortOverride     int                    `json:"ssh_port_override"`
+	PreferredSSHHost    string                 `json:"preferred_ssh_host,omitempty"`
+	PreferredSSHKind    string                 `json:"preferred_ssh_kind,omitempty"`
+	PreferredSSHCommand string                 `json:"preferred_ssh_command,omitempty"`
+	Health              *health.HealthSnapshot `json:"health,omitempty"`
 }
 
 func (s *Server) toDeviceDTO(d device.Device) deviceDTO {
@@ -34,7 +37,7 @@ func (s *Server) toDeviceDTO(d device.Device) deviceDTO {
 			ownerUsername = owner.Username
 		}
 	}
-	return deviceDTO{
+	dto := deviceDTO{
 		Device:          d,
 		OwnerUsername:   ownerUsername,
 		SSHPortReported: d.SSHPortReported,
@@ -42,4 +45,6 @@ func (s *Server) toDeviceDTO(d device.Device) deviceDTO {
 		Connected:       connected,
 		Health:          snap,
 	}
+	s.populatePreferredSSH(context.Background(), &dto, nil)
+	return dto
 }
