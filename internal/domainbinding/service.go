@@ -42,6 +42,7 @@ type CreateCommand struct {
 }
 
 type PreflightCommand struct {
+	SourceType SourceType
 	FQDN       string
 	RecordType RecordType
 	TargetFQDN string
@@ -110,8 +111,11 @@ func (service *Service) PreflightWithOptions(ctx context.Context, command Prefli
 			cnameTargets[binding.FQDN] = binding.TargetFQDN
 		}
 	}
-	if service.restrictNewNames && !IsNewBindingName(normalized) {
-		return PreflightResult{}, fmt.Errorf("%w: new bindings require %s", ErrInvalidFQDN, NewBindingPattern)
+	if service.restrictNewNames && command.SourceType != SourceDevice && !IsNewBindingName(normalized) {
+		return PreflightResult{}, fmt.Errorf("%w: new server bindings require %s", ErrInvalidFQDN, NewBindingPattern)
+	}
+	if normalized == ManagedSuffix {
+		return PreflightResult{}, fmt.Errorf("%w: apex domain %s cannot be bound", ErrInvalidFQDN, ManagedSuffix)
 	}
 	if recordType == RecordTypeCNAME {
 		visited := map[string]bool{normalized: true}
@@ -142,6 +146,7 @@ func (service *Service) PreflightWithOptions(ctx context.Context, command Prefli
 
 func (service *Service) Create(ctx context.Context, command CreateCommand) (Binding, error) {
 	preflight, err := service.PreflightWithOptions(ctx, PreflightCommand{
+		SourceType: command.SourceType,
 		FQDN:       command.FQDN,
 		RecordType: command.RecordType,
 		TargetFQDN: command.TargetFQDN,

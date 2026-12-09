@@ -340,3 +340,34 @@ func TestNewBindingNameRestrictionPreservesExistingBindings(t *testing.T) {
 		t.Fatalf("create = %+v, %v", created, err)
 	}
 }
+
+func TestDeviceBindingsAllowArbitraryManagedSubdomainWhileBlockingApex(t *testing.T) {
+	ctx := context.Background()
+	service, _ := newTestService(t)
+	service.RestrictNewBindingNames()
+
+	// Device binding allows arbitrary subdomain under rokilai.online
+	pf, err := service.PreflightWithOptions(ctx, PreflightCommand{
+		SourceType: SourceDevice,
+		FQDN:       "vps-hk.rokilai.online",
+	})
+	if err != nil || !pf.Available || pf.FQDN != "vps-hk.rokilai.online" {
+		t.Fatalf("device preflight = %+v, %v", pf, err)
+	}
+	created, err := service.Create(ctx, CreateCommand{
+		SourceType: SourceDevice,
+		SourceID:   "dev-vps-hk",
+		FQDN:       "vps-hk.rokilai.online",
+	})
+	if err != nil || created.FQDN != "vps-hk.rokilai.online" {
+		t.Fatalf("device create = %+v, %v", created, err)
+	}
+
+	// Apex domain must still be rejected for devices
+	if _, err := service.PreflightWithOptions(ctx, PreflightCommand{
+		SourceType: SourceDevice,
+		FQDN:       ManagedSuffix,
+	}); !errors.Is(err, ErrInvalidFQDN) {
+		t.Fatalf("apex domain preflight err = %v, want ErrInvalidFQDN", err)
+	}
+}

@@ -211,7 +211,26 @@ func TestRouterAuthorizesNewNamespaceAndExactLegacyEntries(t *testing.T) {
 			})
 		}
 	}
-	if _, err := NewHandler(testToken, []string{"*.rokilai.online"}, provider); err == nil {
-		t.Fatal("broader wildcard accepted in allowlist")
+	wildcardHandler, err := NewHandler(testToken, []string{"*.rokilai.online"}, provider)
+	if err != nil {
+		t.Fatalf("expected *.rokilai.online allowlist to be accepted: %v", err)
+	}
+	for _, tt := range []struct {
+		name string
+		want int
+	}{
+		{"vps-hk.rokilai.online", http.StatusOK},
+		{"app.mac.rokilai.online", http.StatusOK},
+		{"rokilai.online", http.StatusForbidden},
+		{"*.rokilai.online", http.StatusForbidden},
+		{"vps-hk.other.example", http.StatusForbidden},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/v1/observe", strings.NewReader(`{"FQDN":"`+tt.name+`"}`))
+		req.Header.Set("Authorization", "Bearer "+testToken)
+		resp := httptest.NewRecorder()
+		wildcardHandler.ServeHTTP(resp, req)
+		if resp.Code != tt.want {
+			t.Fatalf("wildcard allowlist %q status = %d, want %d: %s", tt.name, resp.Code, tt.want, resp.Body)
+		}
 	}
 }
