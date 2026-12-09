@@ -58,7 +58,11 @@ export function attachDeviceCardEvents() {
 
   // WOL Wake
   document.querySelectorAll('.btn-wake-device').forEach(btn => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', (e) => {
+      if (btn.classList.contains('dropdown-item')) {
+        e.stopPropagation();
+        closeAllDropdowns();
+      }
       wakeDevice(btn);
     });
   });

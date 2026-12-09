@@ -142,3 +142,69 @@ test('Files page uses content-panel wrapper and SVG icons instead of unicode emo
   assert.ok(!filesJS.includes('&#128279;'), 'files.js must use SVG icon instead of unicode link');
   assert.ok(filesJS.includes('FILE_ACTION_ICONS'), 'files.js must use unified SVG action icons');
 });
+
+test('Online devices show detail primary action and single menu wake; offline devices keep wake primary action', async () => {
+  const { state } = await import('../static/js/state.js');
+  const { createDeviceCardHTML } = await import('../static/js/devices/render-card.js');
+  const { createDeviceTableHTML } = await import('../static/js/devices/render-table.js');
+  const savedWaking = new Set(state.wakingDevices);
+
+  const onlineDev = {
+    id: 'dev-online',
+    hostname: 'macmini.lan',
+    mac: 'aa:bb:cc:dd:ee:01',
+    os: 'darwin',
+    arch: 'arm64',
+    addresses: ['192.168.1.10'],
+    connected: true,
+    sync_status: 'synced',
+    health: { status: 'healthy', reasons: [] }
+  };
+  const offlineDev = {
+    id: 'dev-offline',
+    hostname: 'nas.lan',
+    mac: 'aa:bb:cc:dd:ee:02',
+    os: 'linux',
+    arch: 'amd64',
+    addresses: ['192.168.1.20'],
+    connected: false,
+    sync_status: 'pending',
+    health: { status: 'offline', reasons: [] }
+  };
+
+  try {
+    state.wakingDevices.clear();
+    for (const [label, renderHTML] of [
+      ['card', d => createDeviceCardHTML(d)],
+      ['table', d => createDeviceTableHTML([d])]
+    ]) {
+      const onlineHTML = renderHTML(onlineDev);
+      const onlineBeforeDropdown = onlineHTML.slice(0, onlineHTML.indexOf('class="dropdown-wrapper"'));
+      const onlineDropdown = onlineHTML.slice(onlineHTML.indexOf('class="device-dropdown-menu'));
+      assert.match(onlineBeforeDropdown, /class="btn-card-detail"/, `${label} online primary action must be .btn-card-detail`);
+      assert.doesNotMatch(onlineBeforeDropdown, /btn-wake-device/, `${label} online primary action must omit standalone .btn-wake-device`);
+      assert.match(onlineDropdown, /class="dropdown-item btn-wake-device btn-menu-wake is-online/, `${label} online dropdown must include .btn-menu-wake`);
+      assert.match(onlineDropdown, /发送 WOL 唤醒/);
+
+      const offlineHTML = renderHTML(offlineDev);
+      const offlineBeforeDropdown = offlineHTML.slice(0, offlineHTML.indexOf('class="dropdown-wrapper"'));
+      const offlineDropdown = offlineHTML.slice(offlineHTML.indexOf('class="device-dropdown-menu'));
+      assert.match(offlineBeforeDropdown, /class="btn-wake-device is-offline/, `${label} offline primary action must be .btn-wake-device.is-offline`);
+      assert.doesNotMatch(offlineBeforeDropdown, /btn-card-detail/, `${label} offline primary action must omit .btn-card-detail`);
+      assert.doesNotMatch(offlineDropdown, /btn-menu-wake/, `${label} offline dropdown must not duplicate wake action`);
+    }
+
+    state.wakingDevices.add(onlineDev.id);
+    const wakingCardHTML = createDeviceCardHTML(onlineDev);
+    const wakingTableHTML = createDeviceTableHTML([onlineDev]);
+    assert.match(wakingCardHTML, /正在发送唤醒\.\.\./);
+    assert.match(wakingTableHTML, /正在发送唤醒\.\.\./);
+  } finally {
+    state.wakingDevices = savedWaking;
+  }
+
+  const batch4CSS = fs.readFileSync(path.join(UI_ROOT, 'static/css/13-ui-polish-batch4.css'), 'utf8');
+  assert.match(batch4CSS, /\.btn-rename-device\s*\{\s*margin:\s*-10px 0;/);
+  assert.match(batch4CSS, /\.btn-view-health\.health-badge::before\s*\{[\s\S]*?inset:\s*8px 0;/);
+  assert.match(batch4CSS, /\.device-dropdown-menu \.dropdown-item\.btn-menu-wake/);
+});

@@ -324,10 +324,130 @@
   gap: 8px;
 }
 
-/* Mobile polish: device card rename icon, +1 pill, and settings tab scroll hint */
+/* Online device card primary detail action */
+.btn-card-detail {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-input);
+  color: var(--text-secondary);
+  font-size: 0.76rem;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.btn-card-detail:hover {
+  background: rgba(99, 102, 241, 0.12);
+  border-color: rgba(99, 102, 241, 0.35);
+  color: var(--text-primary);
+}
+
+.btn-card-detail:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.device-dropdown-menu .dropdown-item.btn-menu-wake,
+.device-dropdown-menu .dropdown-item.btn-menu-wake.is-online,
+.device-dropdown-menu .dropdown-item.btn-menu-wake:disabled {
+  background: transparent;
+  border-color: transparent;
+  color: #e2e8f0;
+  font-size: 0.78rem;
+  font-weight: 500;
+  gap: 8px;
+  padding: 10px 12px;
+  justify-content: flex-start;
+  flex: none;
+}
+
+.device-dropdown-menu .dropdown-item.btn-menu-wake:hover:not(:disabled) {
+  background: rgba(16, 185, 129, 0.15);
+  border-color: transparent;
+  color: #6ee7b7;
+}
+
+.device-dropdown-menu .dropdown-item.btn-menu-wake:disabled {
+  color: var(--text-muted);
+  opacity: 0.4;
+}
+
+.device-dropdown-menu .dropdown-item.btn-menu-wake.is-waking {
+  background: rgba(99, 102, 241, 0.15);
+  border-color: transparent;
+  color: #a5b4fc;
+}
+
+/* Mobile polish: device card rename icon, health badge alignment, +1 pill, and settings tab scroll hint */
 @media (max-width: 640px) {
   .device-hostname {
     flex: 0 1 auto;
+  }
+
+  .btn-rename-device {
+    margin: -10px 0;
+  }
+
+  .btn-view-health.health-badge {
+    position: relative;
+    z-index: 0;
+    background: transparent;
+    border: 0;
+    padding: 0 8px;
+  }
+
+  .btn-view-health.health-badge::before {
+    content: "";
+    position: absolute;
+    inset: 8px 0;
+    border-radius: 5px;
+    border: 1px solid var(--border-color);
+    background: var(--surface-subtle);
+    box-sizing: border-box;
+    z-index: -1;
+  }
+
+  .btn-view-health.health-badge.health-healthy::before {
+    border-color: var(--emerald);
+    background: var(--emerald-bg);
+  }
+
+  .btn-view-health.health-badge.health-degraded::before {
+    border-color: var(--amber);
+    background: var(--amber-bg);
+  }
+
+  .btn-view-health.health-badge.health-offline::before {
+    border-color: var(--danger);
+    background: var(--danger-bg);
+  }
+
+  .btn-view-health.health-badge.health-unknown::before {
+    border-color: var(--text-muted);
+    background: var(--surface-subtle);
+  }
+
+  .btn-card-detail {
+    min-height: 44px;
+    padding: 8px 12px;
+    font-size: 0.82rem;
+  }
+
+  .device-dropdown-menu .dropdown-item.btn-menu-wake,
+  .device-dropdown-menu .dropdown-item.btn-menu-wake.is-online,
+  .device-dropdown-menu .dropdown-item.btn-menu-wake:disabled {
+    min-height: 46px;
+    padding: 10px 12px;
+    font-size: 0.82rem;
+    justify-content: flex-start;
+    flex: none;
   }
 
   .ip-more-btn {
