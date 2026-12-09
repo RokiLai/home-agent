@@ -161,6 +161,22 @@ export async function handleCreateUserSubmit(e) {
 }
 
 export async function handleRoleChange(userId, newRole) {
+  const targetUser = (state.usersList || []).find(user => user.id === userId);
+  const label = targetUser?.username || userId;
+  const roleNames = { owner: '所有者', admin: '管理员', viewer: '只读访客' };
+  const roleLabel = roleNames[newRole] || newRole;
+  const confirmed = await openConfirmModal({
+    title: '确认变更用户角色',
+    message: `确定将用户「${label}」的角色修改为「${roleLabel}」吗？`,
+    detail: '角色变更将立即影响该用户的管理与查看权限。',
+    confirmText: '确认修改',
+    tone: 'warning'
+  });
+  if (!confirmed) {
+    renderUsersTable(state.usersList);
+    return;
+  }
+
   try {
     const res = await apiFetch(`${state.serverHost}/api/v1/users/${userId}`, {
       method: 'PATCH',
@@ -184,6 +200,20 @@ export async function handleRoleChange(userId, newRole) {
 
 export async function handleToggleUserStatus(userId, currentStatus) {
   const targetAction = currentStatus === 'active' ? 'disable' : 'enable';
+  const isDisabling = targetAction === 'disable';
+  const targetUser = (state.usersList || []).find(user => user.id === userId);
+  const label = targetUser?.username || userId;
+  const confirmed = await openConfirmModal({
+    title: isDisabling ? '确认禁用用户账号' : '确认启用用户账号',
+    message: `确定要${isDisabling ? '禁用' : '启用'}用户「${label}」吗？`,
+    detail: isDisabling ? '禁用后该用户将被立即禁止登录与访问受管设备。' : '启用后该用户可恢复正常登录与权限范围内的操作。',
+    confirmText: isDisabling ? '确认禁用' : '确认启用',
+    tone: isDisabling ? 'warning' : 'primary'
+  });
+  if (!confirmed) {
+    return;
+  }
+
   try {
     const res = await apiFetch(`${state.serverHost}/api/v1/users/${userId}/${targetAction}`, {
       method: 'POST'

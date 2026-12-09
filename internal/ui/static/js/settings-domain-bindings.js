@@ -1,10 +1,13 @@
 import { state } from './state.js';
 import { showToast, escapeHTML } from './utils.js';
 import { apiFetch } from './api.js';
+import { openConfirmModal } from './confirm-modal.js';
+import { formatDomainBindingState } from './devices/status-labels.js';
 
 function renderDomainBindingRows(bindings) {
   const visible = bindings.filter(binding => binding.config_state !== 'deleted');
   if (!visible.length) return '<div class="text-muted font-sm">暂无受管域名</div>';
+  const canMutate = !state.currentUser?.role || state.currentUser.role === 'owner';
   return visible.map(binding => {
     const recordType = (binding.record_type || 'AAAA').toUpperCase();
     const typeBadge = `<span class="domain-binding-badge domain-binding-badge-${recordType.toLowerCase()}">${escapeHTML(recordType)}</span>`;
@@ -18,12 +21,18 @@ function renderDomainBindingRows(bindings) {
     const errorLine = binding.last_error
       ? `<div class="text-danger font-sm">${escapeHTML(binding.last_error)}</div>`
       : '';
-    const primaryAction = binding.config_state === 'observing' || binding.config_state === 'disabled'
-      ? `<button type="button" class="btn btn-primary" data-binding-id="${escapeHTML(binding.binding_id)}" data-revision="${escapeHTML(String(binding.revision))}" onclick="enableServerDomainBinding(this.dataset.bindingId, Number(this.dataset.revision))">${binding.config_state === 'observing' ? '确认接管' : '重新启用'}</button>`
-      : binding.config_state === 'enabled'
-        ? `<button type="button" class="btn btn-secondary" data-binding-id="${escapeHTML(binding.binding_id)}" data-revision="${escapeHTML(String(binding.revision))}" onclick="disableServerDomainBinding(this.dataset.bindingId, Number(this.dataset.revision))">禁用</button>`
-        : '';
-    return `<div class="detail-row"><div><div class="domain-binding-title"><strong>${escapeHTML(binding.fqdn)}</strong>${typeBadge}${proxyBadge}</div>${targetLine}<div class="text-muted font-sm">${escapeHTML(binding.config_state)} / ${escapeHTML(binding.runtime_state)}</div>${errorLine}</div><div class="detail-actions">${primaryAction}<button type="button" class="btn btn-danger" data-binding-id="${escapeHTML(binding.binding_id)}" data-revision="${escapeHTML(String(binding.revision))}" onclick="deleteServerDomainBinding(this.dataset.bindingId, Number(this.dataset.revision))">删除</button></div></div>`;
+    const primaryAction = canMutate
+      ? (binding.config_state === 'observing' || binding.config_state === 'disabled'
+        ? `<button type="button" class="btn btn-primary" data-binding-id="${escapeHTML(binding.binding_id)}" data-revision="${escapeHTML(String(binding.revision))}" onclick="enableServerDomainBinding(this.dataset.bindingId, Number(this.dataset.revision))">${binding.config_state === 'observing' ? '确认接管' : '重新启用'}</button>`
+        : binding.config_state === 'enabled'
+          ? `<button type="button" class="btn btn-secondary" data-binding-id="${escapeHTML(binding.binding_id)}" data-revision="${escapeHTML(String(binding.revision))}" onclick="disableServerDomainBinding(this.dataset.bindingId, Number(this.dataset.revision))">禁用</button>`
+          : '')
+      : '';
+    const actionsHTML = canMutate
+      ? `<div class="detail-actions">${primaryAction}<button type="button" class="btn btn-danger" data-binding-id="${escapeHTML(binding.binding_id)}" data-revision="${escapeHTML(String(binding.revision))}" onclick="deleteServerDomainBinding(this.dataset.bindingId, Number(this.dataset.revision))">删除</button></div>`
+      : '';
+    const stateMeta = formatDomainBindingState(binding.config_state, binding.runtime_state);
+    return `<div class="detail-row"><div><div class="domain-binding-title"><strong>${escapeHTML(binding.fqdn)}</strong>${typeBadge}${proxyBadge}</div>${targetLine}<div class="text-muted font-sm" title="${escapeHTML(stateMeta.raw)}">${escapeHTML(stateMeta.text)}</div>${errorLine}</div>${actionsHTML}</div>`;
   }).join('');
 }
 
@@ -63,6 +72,8 @@ export async function createServerDomainBinding() {
   const typeEl = document.getElementById('serverDomainBindingType');
   const targetInput = document.getElementById('serverDomainBindingTargetInput');
   const proxiedInput = document.getElementById('serverDomainBindingProxied');
+  const existingRecordInput = document.getElementById('serverDomainBindingExistingRecord');
+  const createBtn = document.getElementById('btnCreateServerDomainBinding');
   const fqdn = input?.value.trim();
   if (!fqdn) return;
   const recordType = (typeEl?.value || 'AAAA').toUpperCase();
@@ -85,11 +96,23 @@ export async function createServerDomainBinding() {
       await loadServerDomainBindings();
       return;
     }
-    const existingPrompt = preflight.requires_type_replacement
-      ? `预检通过：${preflight.fqdn}\n检测到 Cloudflare 当前存在 ${preflight.record?.record_type || 'AAAA'} 记录（${preflight.record?.content || preflight.record?.ipv6 || ''}），启用后将删除旧记录并创建 CNAME -> ${preflight.target_fqdn || targetFqdn}。是否标记为接管已有记录？`
-      : `预检通过：${preflight.fqdn}\n该域名是否已有需要迁移的 DNS 记录？`;
-    const existingRecord = confirm(existingPrompt);
-    if (!confirm(`确认保存 ${preflight.fqdn}？保存不会立即写入 DNS。`)) return;
+    const existingRecord = Boolean(existingRecordInput?.checked)
+      || Boolean(preflight.requires_type_replacement)
+      || Boolean(preflight.record?.exists);
+    const saveDetail = preflight.requires_type_replacement
+      ? `检测到 Cloudflare 当前存在 ${preflight.record?.record_type || 'AAAA'} 记录（${preflight.record?.content || preflight.record?.ipv6 || ''}），将保存为接管已有记录（观察模式）；启用时将替换为 CNAME → ${preflight.target_fqdn || targetFqdn}。保存本身不会立即写入 DNS。`
+      : (existingRecord
+        ? '将以「接管已有 DNS 记录」模式保存（观察模式），保存本身不会立即修改 Cloudflare DNS 记录。'
+        : '预检通过；保存后仅写入配置，不会立即修改 Cloudflare DNS 记录。');
+    const confirmed = await openConfirmModal({
+      title: '确认保存受管域名',
+      message: `确认保存受管域名「${preflight.fqdn}」？`,
+      detail: saveDetail,
+      confirmText: '确认保存',
+      tone: 'primary',
+      triggerEl: createBtn
+    });
+    if (!confirmed) return;
     const createBody = {
       fqdn: preflight.fqdn,
       expected_revision: Number(panel?.dataset.revision || 0),
@@ -118,6 +141,8 @@ export async function createServerDomainBinding() {
       return;
     }
     input.value = '';
+    if (existingRecordInput) existingRecordInput.checked = false;
+    showToast(`受管域名「${preflight.fqdn}」已保存`, 'success');
     await loadServerDomainBindings();
   } catch (error) {
     showToast(error.message || '网络异常，保存域名失败', 'error');
@@ -128,21 +153,39 @@ export async function createServerDomainBinding() {
 }
 
 export async function disableServerDomainBinding(bindingId, revision) {
-  if (!confirm('禁用后 HomeAgent 将停止调和，但 DNS 记录不会自动删除。确认继续？')) return;
-  await transitionServerDomainBinding(bindingId, 'disable', 'POST', { expected_revision: revision }, '禁用域名失败');
+  const confirmed = await openConfirmModal({
+    title: '确认禁用受管域名',
+    message: '禁用后 HomeAgent 将停止调和该受管域名，但 DNS 记录不会自动删除。确认继续？',
+    confirmText: '确认禁用',
+    tone: 'warning'
+  });
+  if (!confirmed) return;
+  await transitionServerDomainBinding(bindingId, 'disable', 'POST', { expected_revision: revision }, '禁用域名失败', '已禁用受管域名');
 }
 
 export async function enableServerDomainBinding(bindingId, revision) {
-  if (!confirm('确认其他发布者已停止管理该域名，并由 HomeAgent 创建或更新 DNS 记录？')) return;
-  await transitionServerDomainBinding(bindingId, 'enable', 'POST', { expected_revision: revision, publisher_disabled_confirmed: true }, '启用域名失败');
+  const confirmed = await openConfirmModal({
+    title: '确认启用受管域名',
+    message: '确认其他发布者已停止管理该域名，并由 HomeAgent 创建或更新 DNS 记录？',
+    confirmText: '确认启用',
+    tone: 'primary'
+  });
+  if (!confirmed) return;
+  await transitionServerDomainBinding(bindingId, 'enable', 'POST', { expected_revision: revision, publisher_disabled_confirmed: true }, '启用域名失败', '已启用受管域名');
 }
 
 export async function deleteServerDomainBinding(bindingId, revision) {
-  if (!confirm('删除绑定不会删除 Cloudflare DNS AAAA/CNAME 记录，并将释放该域名供重新绑定。确认继续？')) return;
-  await transitionServerDomainBinding(bindingId, '', 'DELETE', { expected_revision: revision }, '删除域名绑定失败');
+  const confirmed = await openConfirmModal({
+    title: '确认删除域名绑定',
+    message: '删除绑定不会删除 Cloudflare DNS AAAA/CNAME 记录，并将释放该域名供重新绑定。确认继续？',
+    confirmText: '确认删除',
+    tone: 'danger'
+  });
+  if (!confirmed) return;
+  await transitionServerDomainBinding(bindingId, '', 'DELETE', { expected_revision: revision }, '删除域名绑定失败', '已删除域名绑定');
 }
 
-async function transitionServerDomainBinding(bindingId, action, method, body, fallback) {
+async function transitionServerDomainBinding(bindingId, action, method, body, fallback, successMessage) {
   const url = `${state.serverHost}/api/v1/server/domain-bindings/${encodeURIComponent(bindingId)}${action ? `/${action}` : ''}`;
   try {
     const response = await apiFetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -151,13 +194,14 @@ async function transitionServerDomainBinding(bindingId, action, method, body, fa
       try {
         message = (await response.json()).error || fallback;
       } catch (_) {}
-      showToast(message);
+      showToast(message, 'error');
       if (response.status === 404 || response.status === 409) await loadServerDomainBindings();
       return;
     }
+    if (successMessage) showToast(successMessage, 'success');
     await loadServerDomainBindings();
   } catch (error) {
-    showToast(error.message === 'Unauthorized' ? '登录状态已失效' : `${fallback}：${error.message}`);
+    showToast(error.message === 'Unauthorized' ? '登录状态已失效' : `${fallback}：${error.message}`, 'error');
   }
 }
 

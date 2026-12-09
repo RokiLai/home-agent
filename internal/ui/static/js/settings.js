@@ -11,11 +11,13 @@ import { syncTablistSelection } from './a11y.js';
 
 export function switchSettingsSection(sectionName) {
   const validSections = ['general', 'version', 'network', 'files', 'users', 'github', 'about'];
-  const isAll = !sectionName || sectionName === 'all';
-  let section = isAll ? 'all' : (validSections.includes(sectionName) ? sectionName : 'general');
+  const sectionRaw = sectionName || 'general';
+  const isAll = sectionRaw === 'all';
+  let section = isAll ? 'all' : (validSections.includes(sectionRaw) ? sectionRaw : 'general');
+  const isNonOwner = Boolean(state.currentUser && state.currentUser.role && state.currentUser.role !== 'owner');
 
-  // RBAC fallback protection: non-owner cannot switch to users section
-  if (section === 'users' && state.currentUser && state.currentUser.role !== 'owner') {
+  // RBAC fallback protection: non-owner cannot switch to users or github section
+  if ((section === 'users' || section === 'github') && isNonOwner) {
     section = 'general';
   }
   state.currentSettingsSection = section;
@@ -25,7 +27,7 @@ export function switchSettingsSection(sectionName) {
   sections.forEach(sec => {
     const secSection = (sec.dataset && sec.dataset.section) || (sec.id ? sec.id.replace('settingsSec', '').toLowerCase() : '');
     if (section === 'all') {
-      if (secSection === 'users' && state.currentUser && state.currentUser.role !== 'owner') {
+      if ((secSection === 'users' || secSection === 'github') && isNonOwner) {
         sec.classList.remove('active');
       } else {
         sec.classList.add('active');
@@ -50,10 +52,8 @@ export function switchSettingsSection(sectionName) {
   if (section === 'version' || section === 'about' || section === 'all') {
     loadVersionStatus();
   }
-  if (section === 'general' || section === 'network' || section === 'all') {
-    loadServerDomainBindings();
-  }
   if (section === 'network' || section === 'all') {
+    loadServerDomainBindings();
     loadServerNetworkSettings();
   }
   if (section === 'files' || section === 'all') {

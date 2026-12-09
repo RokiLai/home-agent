@@ -39,5 +39,5 @@ export const state = {
   recentCommands: [],
   currentDetailDeviceId: '',
   currentDetailSection: 'overview',
-  currentSettingsSection: 'all'
+  currentSettingsSection: 'general'
 };

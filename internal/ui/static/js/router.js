@@ -79,7 +79,7 @@ export function parseRoute(hashString) {
 
   if (root === 'settings') {
     const rawSection = parts[1];
-    const section = rawSection && validSettingsSections.has(rawSection) ? rawSection : (rawSection ? 'general' : 'all');
+    const section = rawSection && validSettingsSections.has(rawSection) ? rawSection : 'general';
     return { page: 'settings', deviceId: null, section };
   }
 
@@ -129,7 +129,7 @@ export function switchPage(pageName, routeParams = {}) {
     state.currentDetailSection = routeParams.section || 'overview';
   }
   if (pageName === 'settings') {
-    state.currentSettingsSection = routeParams.section || 'all';
+    state.currentSettingsSection = routeParams.section || 'general';
   }
 
   const navItems = document.querySelectorAll('.nav-item');

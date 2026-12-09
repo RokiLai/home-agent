@@ -294,7 +294,7 @@ export function registerFeatureLayoutTests(test, ctx) {
       `);
       await waitFor('document.getElementById("loginOverlay").classList.contains("hidden")');
     }
-    await evalJS(`window.location.hash = '#/settings';`);
+    await evalJS(`window.location.hash = '#/settings/version';`);
     await waitFor('document.querySelector("#pageSettings.active .version-status-panel")');
 
     for (const viewport of [{ width: 1280, height: 800, mobile: false }, { width: 360, height: 640, mobile: true }]) {
@@ -305,10 +305,12 @@ export function registerFeatureLayoutTests(test, ctx) {
           const panels = [...container.children].filter(node => node.classList.contains('content-panel'));
           const panel = document.querySelector('.version-status-panel');
           const form = panel.querySelector('.version-status-form');
-          const channels = panel.querySelectorAll('.version-channel');
+          const channels = [...panel.querySelectorAll('.version-channel')];
+          const rects = channels.map(ch => ch.getBoundingClientRect());
           return {
             panelIndex: panels.indexOf(panel),
             channelCount: channels.length,
+            rects: rects.map(r => ({ left: r.left, right: r.right, top: r.top, bottom: r.bottom })),
             formWidth: form.getBoundingClientRect().width,
             panelScrollWidth: panel.scrollWidth,
             panelClientWidth: panel.clientWidth,
@@ -319,7 +321,12 @@ export function registerFeatureLayoutTests(test, ctx) {
       `);
       assert.equal(geometry.panelIndex, 1, 'Version panel must be the second settings content panel');
       assert.equal(geometry.channelCount, 2, 'Server and Agent must render as two independent regions');
-      assert.ok(geometry.formWidth <= 600.5, `Version form must preserve 600px alignment at ${viewport.width}px`);
+      assert.ok(geometry.formWidth <= 960.5, `Version form must keep max 960px alignment at ${viewport.width}px`);
+      if (!viewport.mobile) {
+        assert.ok(geometry.rects[0].right <= geometry.rects[1].left + 1, 'Desktop 1280px must show 2-column version channels side by side');
+      } else {
+        assert.ok(geometry.rects[0].bottom <= geometry.rects[1].top + 1, 'Mobile 360px must stack version channels in 1 column');
+      }
       assert.ok(geometry.panelScrollWidth <= geometry.panelClientWidth + 1, `Version panel must not overflow at ${viewport.width}px`);
       assert.ok(geometry.pageScrollWidth <= geometry.pageClientWidth + 1, `Settings page must not overflow at ${viewport.width}px`);
     }
@@ -331,7 +338,7 @@ export function registerFeatureLayoutTests(test, ctx) {
   });
 
   test('9. Server network resolves interface and IPv6 automatically without editable selectors', async () => {
-    await evalJS(`window.location.hash = '#/settings';`);
+    await evalJS(`window.location.hash = '#/settings/network';`);
     await waitFor('document.getElementById("serverNetworkResolvedInterface").textContent === "en0"');
     const result = await evalJS(`(() => ({
       legacyInput: Boolean(document.getElementById('serverNetworkInterfaceInput')),

@@ -36,31 +36,48 @@ export function updateRBACVisibility() {
   const isOwner = state.currentUser && state.currentUser.role === 'owner';
   const isViewer = state.currentUser && state.currentUser.role === 'viewer';
 
-  // 1. 用户管理入口仅对 Owner 可见
-  const navUsers = document.getElementById('navUsers');
-  if (navUsers) {
-    if (isOwner) {
-      navUsers.classList.remove('hidden');
-    } else {
-      navUsers.classList.add('hidden');
-    }
-  }
-  const settingsTabUsers = document.getElementById('settingsTabUsers');
-  if (settingsTabUsers) {
-    if (isOwner) {
-      settingsTabUsers.classList.remove('hidden');
-    } else {
-      settingsTabUsers.classList.add('hidden');
+  // 1. 用户管理与 GitHub 集成入口仅对 Owner 可见
+  for (const tabId of ['settingsTabUsers', 'settingsTabGithub']) {
+    const tabEl = document.getElementById(tabId);
+    if (tabEl?.classList) {
+      if (isOwner) tabEl.classList.remove('hidden');
+      else tabEl.classList.add('hidden');
     }
   }
 
-  const settingsSecUsers = document.getElementById('settingsSecUsers');
-  if (settingsSecUsers && settingsSecUsers.classList) {
-    if (isOwner) {
-      settingsSecUsers.classList.remove('hidden');
-    } else {
-      settingsSecUsers.classList.remove('active');
-      settingsSecUsers.classList.add('hidden');
+  for (const secId of ['settingsSecUsers', 'settingsSecGithub']) {
+    const secEl = document.getElementById(secId);
+    if (secEl?.classList) {
+      if (isOwner) {
+        secEl.classList.remove('hidden');
+      } else {
+        secEl.classList.remove('active');
+        secEl.classList.add('hidden');
+      }
+    }
+  }
+
+  const domainReadonlyHint = document.getElementById('serverDomainBindingsReadonlyHint');
+  if (domainReadonlyHint?.classList) {
+    if (isOwner) domainReadonlyHint.classList.add('hidden');
+    else domainReadonlyHint.classList.remove('hidden');
+  }
+  const domainCreateForm = document.getElementById('serverDomainBindingCreateForm');
+  if (domainCreateForm?.classList) {
+    if (isOwner) domainCreateForm.classList.remove('hidden');
+    else domainCreateForm.classList.add('hidden');
+  }
+  for (const fieldId of [
+    'serverDomainBindingType',
+    'serverDomainBindingInput',
+    'serverDomainBindingTargetInput',
+    'serverDomainBindingProxied',
+    'serverDomainBindingExistingRecord',
+    'btnCreateServerDomainBinding'
+  ]) {
+    const fieldEl = document.getElementById(fieldId);
+    if (fieldEl) {
+      fieldEl.disabled = !isOwner;
     }
   }
 
@@ -280,10 +297,16 @@ export async function handleLogout() {
     commandWrap?.classList?.add('hidden');
     const installCode = document.getElementById('installCommandCode');
     if (installCode) installCode.innerText = '';
-    const secUsers = document.getElementById('settingsSecUsers');
-    if (secUsers && secUsers.classList) {
-      secUsers.classList.remove('active');
-      secUsers.classList.add('hidden');
+    for (const secId of ['settingsSecUsers', 'settingsSecGithub']) {
+      const secEl = document.getElementById(secId);
+      if (secEl?.classList) {
+        secEl.classList.remove('active');
+        secEl.classList.add('hidden');
+      }
+    }
+    for (const tabId of ['settingsTabUsers', 'settingsTabGithub']) {
+      const tabEl = document.getElementById(tabId);
+      tabEl?.classList?.add('hidden');
     }
   }
   showLoginOverlay();

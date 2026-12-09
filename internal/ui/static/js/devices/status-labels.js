@@ -56,3 +56,32 @@ export function getSyncStatusMeta(syncStatus) {
       };
   }
 }
+
+const DOMAIN_CONFIG_STATE_LABELS = {
+  observing: '观察中',
+  enabled: '已启用',
+  disabled: '已禁用',
+  deleted: '已删除'
+};
+
+const DOMAIN_RUNTIME_STATE_LABELS = {
+  waiting_report: '等待上报',
+  synced: '已同步',
+  pending: '待同步',
+  drifted: '记录漂移',
+  error: '同步异常',
+  failed: '同步失败',
+  updating: '同步中',
+  disabled: '已停用'
+};
+
+export function formatDomainBindingState(configState, runtimeState) {
+  const cfg = configState || '';
+  const run = runtimeState || '';
+  const configLabel = DOMAIN_CONFIG_STATE_LABELS[cfg] || cfg || '未知';
+  const runtimeLabel = DOMAIN_RUNTIME_STATE_LABELS[run] || run || '未知';
+  return {
+    text: `${configLabel} · ${runtimeLabel}`,
+    raw: `${cfg} / ${run}`
+  };
+}

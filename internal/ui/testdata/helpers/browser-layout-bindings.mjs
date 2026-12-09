@@ -94,8 +94,11 @@ export function registerBindingLayoutTests(test, ctx) {
       window.location.hash = '#/settings/network';
     })()`);
     await waitFor('document.querySelector("#serverDomainBindingList .btn-danger")');
+    assert.equal(await evalJS('document.getElementById("serverDomainBindings").offsetParent !== null'), true);
     assert.match(await evalJS('document.getElementById("serverDomainBindingList").textContent'), /files\.rokilai\.online/);
     await evalJS(`document.querySelector('#serverDomainBindingList .btn-danger').click()`);
+    await waitFor('!document.getElementById("confirmActionModal").classList.contains("hidden")');
+    await evalJS(`document.getElementById('confirmModalSubmitBtn').click()`);
     await waitFor('document.getElementById("serverDomainBindingList").textContent.includes("暂无受管域名")');
 
     const requests = await evalJS('window.bindingRequests');

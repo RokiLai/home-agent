@@ -221,9 +221,16 @@ export function renderFileSettings(data, user = state.currentUser) {
   const input = document.getElementById('fileRetentionDaysInput');
   const button = document.getElementById('saveFileSettingsBtn');
   const usage = document.getElementById('fileSettingsUsage');
+  const readonlyHint = document.getElementById('fileSettingsReadonlyHint');
+  const isOwner = user?.role === 'owner';
+  const isReadOnly = Boolean(user?.role && !isOwner);
   settingsRevision = Number(data?.revision || 0);
-  if (input) { input.value = Number(data?.retention_days || 7); input.disabled = user?.role !== 'owner'; }
-  if (button) button.disabled = user?.role !== 'owner';
+  if (input) { input.value = Number(data?.retention_days || 7); input.disabled = !isOwner; }
+  if (button) button.disabled = !isOwner;
+  if (readonlyHint?.classList) {
+    if (isReadOnly) readonlyHint.classList.remove('hidden');
+    else readonlyHint.classList.add('hidden');
+  }
   if (usage) usage.innerText = `${formatBytes(data?.used_bytes)} / ${formatBytes(data?.quota_bytes)}`;
 }
 
@@ -233,14 +240,53 @@ export async function loadFileSettings() {
   renderFileSettings(await response.json());
 }
 
+let fileSettingsSaving = false;
+
 export async function saveFileSettings() {
-  const retentionDays = Number(document.getElementById('fileRetentionDaysInput')?.value);
-  const response = await apiFetch(`${state.serverHost}/api/v1/files/settings`, {
-    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ retention_days: retentionDays, revision: settingsRevision })
-  });
-  if (!response.ok) { showToast(`设置保存失败（HTTP ${response.status}）`); return; }
-  showToast('文件保留设置已保存');
-  await loadFileSettings();
+  if (fileSettingsSaving) return;
+  const input = document.getElementById('fileRetentionDaysInput');
+  const button = document.getElementById('saveFileSettingsBtn');
+  const feedback = document.getElementById('fileRetentionFeedback');
+  const rawVal = String(input?.value ?? '').trim();
+  const retentionDays = Number(rawVal);
+
+  if (rawVal === '' || !Number.isInteger(retentionDays) || retentionDays < 1 || retentionDays > 365) {
+    input?.setAttribute?.('aria-invalid', 'true');
+    if (feedback) feedback.textContent = '请输入 1–365 之间的整数天数';
+    showToast('请输入 1–365 之间的整数天数', 'error');
+    return;
+  }
+
+  fileSettingsSaving = true;
+  input?.removeAttribute?.('aria-invalid');
+  if (feedback) feedback.textContent = '正在保存…';
+  if (button) {
+    button.disabled = true;
+    button.textContent = '保存中...';
+  }
+
+  try {
+    const response = await apiFetch(`${state.serverHost}/api/v1/files/settings`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ retention_days: retentionDays, revision: settingsRevision })
+    });
+    if (!response.ok) {
+      if (feedback) feedback.textContent = `保存失败（HTTP ${response.status}）`;
+      showToast(`设置保存失败（HTTP ${response.status}）`, 'error');
+      return;
+    }
+    showToast('文件保留设置已保存', 'success');
+    if (feedback) feedback.textContent = '已保存';
+    await loadFileSettings();
+  } catch (err) {
+    if (feedback) feedback.textContent = `保存失败：${err.message}`;
+    showToast(`设置保存失败：${err.message}`, 'error');
+  } finally {
+    fileSettingsSaving = false;
+    if (button) {
+      button.textContent = '保存设置';
+      button.disabled = state.currentUser?.role !== 'owner';
+    }
+  }
 }
 
 export function initFileShare() {

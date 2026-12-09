@@ -1,6 +1,7 @@
 import { state } from '../state.js';
 import { apiFetch } from '../api.js';
 import { showToast, escapeHTML } from '../utils.js';
+import { formatDomainBindingState } from './status-labels.js';
 
 let deviceDomainBindingsSeq = 0;
 
@@ -51,7 +52,8 @@ export function renderDeviceDomainBindingRows(deviceId, bindings) {
     const primaryAction = binding.config_state === 'disabled' || binding.config_state === 'observing'
       ? `<button class="btn btn-primary" data-device-id="${escapeHTML(deviceId)}" data-binding-id="${escapeHTML(binding.binding_id)}" data-revision="${escapeHTML(String(binding.revision))}" onclick="enableDeviceDomainBinding(this.dataset.deviceId, this.dataset.bindingId, Number(this.dataset.revision))">${enableLabel}</button>`
       : `<button class="btn btn-secondary" data-device-id="${escapeHTML(deviceId)}" data-binding-id="${escapeHTML(binding.binding_id)}" data-revision="${escapeHTML(String(binding.revision))}" onclick="disableDeviceDomainBinding(this.dataset.deviceId, this.dataset.bindingId, Number(this.dataset.revision))">禁用</button>`;
-    return `<div class="detail-row"><div><div class="domain-binding-title"><strong>${escapeHTML(binding.fqdn)}</strong>${typeBadge}${proxyBadge}</div>${targetLine}<div class="text-muted font-sm">${escapeHTML(binding.config_state)} / ${escapeHTML(binding.runtime_state)}</div>${errorLine}</div><div class="detail-actions">${primaryAction}<button class="btn btn-danger" data-device-id="${escapeHTML(deviceId)}" data-binding-id="${escapeHTML(binding.binding_id)}" data-revision="${escapeHTML(String(binding.revision))}" onclick="deleteDeviceDomainBinding(this.dataset.deviceId, this.dataset.bindingId, Number(this.dataset.revision))">删除</button></div></div>`;
+    const stateMeta = formatDomainBindingState(binding.config_state, binding.runtime_state);
+    return `<div class="detail-row"><div><div class="domain-binding-title"><strong>${escapeHTML(binding.fqdn)}</strong>${typeBadge}${proxyBadge}</div>${targetLine}<div class="text-muted font-sm" title="${escapeHTML(stateMeta.raw)}">${escapeHTML(stateMeta.text)}</div>${errorLine}</div><div class="detail-actions">${primaryAction}<button class="btn btn-danger" data-device-id="${escapeHTML(deviceId)}" data-binding-id="${escapeHTML(binding.binding_id)}" data-revision="${escapeHTML(String(binding.revision))}" onclick="deleteDeviceDomainBinding(this.dataset.deviceId, this.dataset.bindingId, Number(this.dataset.revision))">删除</button></div></div>`;
   }).join('');
 }
 
