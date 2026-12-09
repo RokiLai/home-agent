@@ -36,17 +36,44 @@ type KeySyncPayload struct {
 	Keys    []Key  `json:"keys"`
 }
 
+var allowedAlgorithms = map[string]bool{
+	"ssh-ed25519":        true,
+	"ssh-rsa":            true,
+	"ecdsa-sha2-nistp256": true,
+	"ecdsa-sha2-nistp384": true,
+	"ecdsa-sha2-nistp521": true,
+}
+
+var forbiddenPrivateKeyMarkers = []string{
+	"-----begin",
+	"private key-----",
+	"openssh private key",
+	"rsa private key",
+	"ec private key",
+	"dsa private key",
+	"encrypted private key",
+	"putty-user-key-file-",
+	"private-lines:",
+	"private-mac:",
+	"private-hash:",
+}
+
+// ValidatePublicKey 严格校验单条待下发 SSH 公钥，显式拒绝私钥标记、控制字符、非法算法和非法 Base64。
+func ValidatePublicKey(raw string) error {
+	_, _, err := validatePublicKey(raw)
+	return err
+}
+
 // ComputeKeySetHash 对 SSH 公钥切片计算确定性的 SHA256 十六进制摘要，用于版本与内容一致性校验。
 func ComputeKeySetHash(keys []Key) string {
-
 	var lines []string
 	seen := map[string]bool{}
 	for _, k := range keys {
-		fields := strings.Fields(k.PublicKey)
-		if len(fields) < 2 {
+		alg, body, err := validatePublicKey(k.PublicKey)
+		if err != nil {
 			continue
 		}
-		identity := fields[0] + " " + fields[1]
+		identity := alg + " " + body
 		if seen[identity] {
 			continue
 		}
@@ -60,80 +87,63 @@ func ComputeKeySetHash(keys []Key) string {
 
 // UpdateManagedBlock 在已有 authorized_keys 内容中原子替换或追加 HomeAgent 托管公钥块，同时完整保留用户自身原有密钥。
 func UpdateManagedBlock(existing []byte, keys []Key) ([]byte, error) {
+	_, updated, err := PlanManagedBlock(existing, keys)
+	if err != nil {
+		return nil, err
+	}
+	return updated, nil
+}
 
-	seen := map[string]bool{}
-	var block []string
+func validateKeySet(keys []Key) ([]KeyEntry, error) {
+	seen := make(map[string]bool, len(keys))
+	entries := make([]KeyEntry, 0, len(keys))
 	for _, k := range keys {
-		fields, err := validatePublicKey(k.PublicKey)
+		alg, body, err := validatePublicKey(k.PublicKey)
 		if err != nil {
 			return nil, fmt.Errorf("invalid public key for %s: %w", k.DeviceID, err)
 		}
-		identity := fields[0] + " " + fields[1]
+		identity := alg + " " + body
 		if seen[identity] {
 			continue
 		}
 		seen[identity] = true
-		block = append(block, identity+" "+sanitizeComment(k.DeviceID))
-	}
-	lines := scanLines(existing)
-	start, end := -1, -1
-	for i, line := range lines {
-		if line == Begin {
-			if start >= 0 {
-				return nil, fmt.Errorf("multiple managed blocks")
-			}
-			start = i
+		comment := sanitizeComment(k.DeviceID)
+		line := identity
+		if comment != "" {
+			line = identity + " " + comment
 		}
-		if line == End {
-			if start < 0 || end >= 0 {
-				return nil, fmt.Errorf("malformed managed block")
-			}
-			end = i
-		}
+		entries = append(entries, KeyEntry{
+			DeviceID:  k.DeviceID,
+			Algorithm: alg,
+			KeyBody:   body,
+			Line:      line,
+		})
 	}
-	if (start >= 0) != (end >= 0) || end >= 0 && end < start {
-		return nil, fmt.Errorf("malformed managed block")
-	}
-	replacement := append([]string{Begin}, block...)
-	replacement = append(replacement, End)
-	if start >= 0 {
-		lines = append(append(append([]string{}, lines[:start]...), replacement...), lines[end+1:]...)
-	} else {
-		if len(lines) > 0 && lines[len(lines)-1] != "" {
-			lines = append(lines, "")
-		}
-		lines = append(lines, replacement...)
-	}
-	return []byte(strings.Join(lines, "\n") + "\n"), nil
+	return entries, nil
 }
 
-var allowedAlgorithms = map[string]bool{
-	"ssh-ed25519": true, "ssh-rsa": true,
-	"ecdsa-sha2-nistp256": true, "ecdsa-sha2-nistp384": true, "ecdsa-sha2-nistp521": true,
-}
-
-func validatePublicKey(raw string) ([]string, error) {
-	if strings.Contains(raw, "-----BEGIN") || strings.Contains(raw, "PRIVATE KEY-----") || strings.ContainsAny(raw, "\r\n\x00") {
-		return nil, fmt.Errorf("private key or embedded newline is not allowed")
+func validatePublicKey(raw string) (string, string, error) {
+	if strings.ContainsAny(raw, "\r\n\x00") {
+		return "", "", fmt.Errorf("private key or embedded newline is not allowed")
+	}
+	lower := strings.ToLower(raw)
+	for _, marker := range forbiddenPrivateKeyMarkers {
+		if strings.Contains(lower, marker) {
+			return "", "", fmt.Errorf("private key material is not allowed")
+		}
 	}
 	fields := strings.Fields(raw)
 	if len(fields) < 2 {
-		return nil, fmt.Errorf("missing algorithm or key body")
+		return "", "", fmt.Errorf("missing algorithm or key body")
 	}
-	algorithm := -1
-	for i, field := range fields {
-		if allowedAlgorithms[field] {
-			algorithm = i
-			break
-		}
+	if !allowedAlgorithms[fields[0]] {
+		return "", "", fmt.Errorf("unsupported public key algorithm or unexpected options")
 	}
-	if algorithm < 0 || algorithm+1 >= len(fields) {
-		return nil, fmt.Errorf("unsupported public key algorithm")
+	decoded, err := base64.StdEncoding.DecodeString(fields[1])
+	if err != nil || len(decoded) == 0 {
+		return "", "", fmt.Errorf("invalid key body: %v", err)
 	}
-	if _, err := base64.StdEncoding.DecodeString(fields[algorithm+1]); err != nil {
-		return nil, fmt.Errorf("invalid key body: %w", err)
-	}
-	return fields[algorithm:], nil
+	return fields[0], fields[1], nil
 }
 
 func scanLines(b []byte) []string {
