@@ -91,8 +91,33 @@ export function initFileAccessTokens() {
     }
   });
   element('fileTokensList').addEventListener('click', async event => {
+    const cancelBtn = event.target.closest('button[data-cancel-revoke]');
+    if (cancelBtn && dialog.contains(cancelBtn)) {
+      const row = cancelBtn.closest('.file-token-row');
+      const tokenId = cancelBtn.dataset.tokenId;
+      const tokenName = cancelBtn.dataset.tokenName;
+      if (row) {
+        row.querySelector('.inline-confirm-actions')?.replaceWith(Object.assign(document.createElement('button'), {
+          type: 'button', className: 'btn btn-secondary', textContent: '撤销'
+        }));
+        const restored = row.querySelector('button:last-of-type');
+        if (restored) { restored.dataset.tokenId = tokenId; restored.dataset.tokenName = tokenName; }
+      }
+      message('');
+      return;
+    }
     const button = event.target.closest('button[data-token-id]');
-    if (!button || busy || !dialog.contains(button) || !window.confirm(`撤销“${button.dataset.tokenName}”？使用此令牌的快捷指令将无法继续访问；已生成的下载链接仍有效。`)) return;
+    if (!button || busy || !dialog.contains(button)) return;
+    if (button.dataset.confirmRevoke !== 'true') {
+      const tokenId = button.dataset.tokenId;
+      const tokenName = button.dataset.tokenName;
+      const wrap = document.createElement('div');
+      wrap.className = 'inline-confirm-actions';
+      wrap.innerHTML = `<button type="button" class="btn btn-danger btn-sm" data-token-id="${escapeHTML(tokenId)}" data-token-name="${escapeHTML(tokenName)}" data-confirm-revoke="true">确认撤销</button><button type="button" class="btn btn-secondary btn-sm" data-cancel-revoke="true" data-token-id="${escapeHTML(tokenId)}" data-token-name="${escapeHTML(tokenName)}">取消</button>`;
+      button.replaceWith(wrap);
+      message(`再次点击「确认撤销」将使“${tokenName}”失效（已生成的下载链接仍有效）。`);
+      return;
+    }
     const epoch = generation; setBusy(true); button.disabled = true; message('');
     try { await request(`${getEndpoint()}/${encodeURIComponent(button.dataset.tokenId)}`, { method: 'DELETE' }); if (epoch === generation && dialog.open) { message('已撤销。'); await refresh(epoch); } }
     catch (error) { if (epoch === generation && dialog.open) { button.disabled = false; message(error.message); } }

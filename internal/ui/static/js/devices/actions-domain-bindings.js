@@ -1,6 +1,7 @@
 import { state } from '../state.js';
 import { apiFetch } from '../api.js';
 import { showToast, escapeHTML } from '../utils.js';
+import { openConfirmModal } from '../confirm-modal.js';
 import { formatDomainBindingState } from './status-labels.js';
 
 let deviceDomainBindingsSeq = 0;
@@ -90,8 +91,20 @@ export async function createDeviceDomainBinding(deviceId) {
     const existingPrompt = preflight.requires_type_replacement
       ? `预检通过：${preflight.fqdn}\n检测到 Cloudflare 当前存在 ${preflight.record?.record_type || 'AAAA'} 记录（${preflight.record?.content || preflight.record?.ipv6 || ''}），启用后将删除旧记录并创建 CNAME -> ${preflight.target_fqdn || targetFqdn}。是否标记为接管已有记录？`
       : `预检通过：${preflight.fqdn}\n该域名是否已有需要迁移的 DNS 记录？`;
-    const existingRecord = confirm(existingPrompt);
-    if (!confirm(`确认保存 ${preflight.fqdn}？保存不会立即写入 DNS。`)) return;
+    const existingRecord = await openConfirmModal({
+      title: '域名预检结果',
+      message: existingPrompt,
+      confirmText: '已有旧记录，标记接管',
+      cancelText: '无旧记录，直接新建',
+      tone: 'primary'
+    });
+    const confirmedSave = await openConfirmModal({
+      title: '保存设备域名绑定',
+      message: `确认保存 ${preflight.fqdn}？保存不会立即写入 DNS。`,
+      confirmText: '确认保存',
+      tone: 'primary'
+    });
+    if (!confirmedSave) return;
     const createBody = {
       fqdn: preflight.fqdn,
       expected_revision: Number(panel?.dataset.revision || 0),
@@ -130,21 +143,39 @@ export async function createDeviceDomainBinding(deviceId) {
 }
 
 export async function enableDeviceDomainBinding(deviceId, bindingId, revision) {
-  if (!confirm('确认 ddns-go 或其他发布者已停止管理该域名，并由 HomeAgent 接管？')) return;
+  const confirmed = await openConfirmModal({
+    title: '接管并启用域名',
+    message: '确认 ddns-go 或其他发布者已停止管理该域名，并由 HomeAgent 接管？',
+    confirmText: '确认接管',
+    tone: 'warning'
+  });
+  if (!confirmed) return;
   const response = await apiFetch(`${state.serverHost}/api/v1/devices/${encodeURIComponent(deviceId)}/domain-bindings/${encodeURIComponent(bindingId)}/enable`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({expected_revision:revision, publisher_disabled_confirmed:true})});
   if (!response.ok) { showToast(await domainBindingError(response, '启用域名失败'), 'error'); return; }
   await loadDeviceDomainBindings(deviceId);
 }
 
 export async function disableDeviceDomainBinding(deviceId, bindingId, revision) {
-  if (!confirm('禁用后 HomeAgent 将停止调和，但 DNS AAAA 不会自动删除。确认继续？')) return;
+  const confirmed = await openConfirmModal({
+    title: '禁用域名调和',
+    message: '禁用后 HomeAgent 将停止调和，但 DNS AAAA 不会自动删除。确认继续？',
+    confirmText: '确认禁用',
+    tone: 'warning'
+  });
+  if (!confirmed) return;
   const response = await apiFetch(`${state.serverHost}/api/v1/devices/${encodeURIComponent(deviceId)}/domain-bindings/${encodeURIComponent(bindingId)}/disable`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({expected_revision:revision})});
   if (!response.ok) { showToast(await domainBindingError(response, '禁用域名失败'), 'error'); return; }
   await loadDeviceDomainBindings(deviceId);
 }
 
 export async function deleteDeviceDomainBinding(deviceId, bindingId, revision) {
-  if (!confirm('删除绑定不会删除 Cloudflare DNS AAAA 记录，并将释放该域名供重新绑定。确认继续？')) return;
+  const confirmed = await openConfirmModal({
+    title: '删除域名绑定',
+    message: '删除绑定不会删除 Cloudflare DNS AAAA 记录，并将释放该域名供重新绑定。确认继续？',
+    confirmText: '确认删除',
+    tone: 'danger'
+  });
+  if (!confirmed) return;
   const response = await apiFetch(`${state.serverHost}/api/v1/devices/${encodeURIComponent(deviceId)}/domain-bindings/${encodeURIComponent(bindingId)}`, {method:'DELETE', headers:{'Content-Type':'application/json'}, body:JSON.stringify({expected_revision:revision})});
   if (!response.ok) { showToast(await domainBindingError(response, '删除域名绑定失败'), 'error'); return; }
   await loadDeviceDomainBindings(deviceId);

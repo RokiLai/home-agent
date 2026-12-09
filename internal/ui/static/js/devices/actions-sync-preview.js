@@ -18,8 +18,8 @@ export function renderSyncPreviewHTML(data, deviceId, hostname = '') {
   const onlineText = online ? '设备当前在线（可通过 SSE 实时下发）' : '设备当前离线（立即同步可能等待重连或失败）';
 
   const invalidBlock = invalidKeys.length > 0 ? `
-    <div class="alert-box mt-2" style="border-left: 3px solid var(--rose); padding: 8px 10px; background: rgba(244,63,94,0.08);">
-      <div style="font-weight: 600; color: var(--rose);">发现 ${invalidKeys.length} 条异常公钥（不会写入设备）</div>
+    <div class="alert-box mt-2 sync-preview-invalid">
+      <div class="sync-preview-invalid-title">发现 ${invalidKeys.length} 条异常公钥（不会写入设备）</div>
       ${invalidKeys.map(item => `
         <div class="font-sm text-muted">${escapeHTML(item.device_id || '未知来源')}：${escapeHTML(item.reason || '校验失败')}</div>
       `).join('')}
@@ -27,13 +27,13 @@ export function renderSyncPreviewHTML(data, deviceId, hostname = '') {
   ` : '';
 
   const keyListHTML = keys.length > 0 ? `
-    <div class="sync-preview-keys mt-2" style="display:flex; flex-direction:column; gap:6px;">
+    <div class="sync-preview-keys mt-2">
       ${keys.map(k => `
-        <div class="sync-preview-key-row" style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:6px 8px; border:1px solid var(--border-color); border-radius:6px; flex-wrap:wrap;">
+        <div class="sync-preview-key-row">
           <div>
             <strong>${escapeHTML(k.device_id || 'unknown')}</strong>
-            ${k.is_admin ? '<span class="badge badge-secondary font-sm" style="margin-left:6px;">管理员</span>' : ''}
-            <span class="text-muted font-sm" style="margin-left:6px;">${escapeHTML(k.algorithm || '')}</span>
+            ${k.is_admin ? '<span class="badge badge-secondary font-sm sync-preview-badge">管理员</span>' : ''}
+            <span class="text-muted font-sm sync-preview-badge">${escapeHTML(k.algorithm || '')}</span>
           </div>
           <code class="font-mono font-sm text-muted">${escapeHTML(k.fingerprint || '')}</code>
         </div>
@@ -42,8 +42,8 @@ export function renderSyncPreviewHTML(data, deviceId, hostname = '') {
   ` : '<p class="text-muted font-sm mt-2">当前无待写入的托管公钥（将清空 HomeAgent 托管区，不影响用户自有密钥）。</p>';
 
   return `
-    <div class="sync-preview-box" style="margin-top:12px; padding:12px; border:1px solid var(--border-color); border-radius:8px; background:var(--bg-subtle, rgba(148,163,184,0.06));">
-      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+    <div class="sync-preview-box">
+      <div class="sync-preview-header">
         <strong>SSH 公钥同步预览（共 ${keys.length} 条）</strong>
         <button class="btn btn-secondary btn-xs" onclick="closeDeviceSyncPreview()">收起预览</button>
       </div>
@@ -53,7 +53,7 @@ export function renderSyncPreviewHTML(data, deviceId, hostname = '') {
       </div>
       ${invalidBlock}
       ${keyListHTML}
-      <div class="mt-3" style="display:flex; justify-content:flex-end; gap:8px;">
+      <div class="mt-3 sync-preview-actions">
         <button class="btn btn-secondary btn-sm" onclick="closeDeviceSyncPreview()">取消</button>
         <button class="btn btn-primary btn-sm" data-device-id="${escapeHTML(deviceId)}" data-device-hostname="${escapeHTML(hostname)}" onclick="handleDetailSync(this.dataset.deviceId, this.dataset.deviceHostname)">确认并立即同步</button>
       </div>
@@ -98,8 +98,8 @@ export async function loadDeviceSyncPreview(deviceId, hostname = '') {
   } catch (err) {
     if (!isCurrentPanel()) return;
     panel.innerHTML = `
-      <div class="sync-preview-box mt-2" style="padding:10px; border:1px solid var(--rose); border-radius:8px;">
-        <span style="color: var(--rose);">加载同步预览失败：${escapeHTML(err?.message || '未知错误')}</span>
+      <div class="sync-preview-box is-error mt-2">
+        <span class="text-rose">加载同步预览失败：${escapeHTML(err?.message || '未知错误')}</span>
       </div>
     `;
   }

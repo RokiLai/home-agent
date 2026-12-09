@@ -1,6 +1,13 @@
 import { apiFetch } from './api.js';
 import { state } from './state.js';
 import { copyToClipboard, escapeHTML, showToast } from './utils.js';
+import { openConfirmModal } from './confirm-modal.js';
+
+const FILE_ACTION_ICONS = {
+  download: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>',
+  link: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>',
+  trash: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>'
+};
 
 let settingsRevision = 0;
 let activeFileId = '';
@@ -49,9 +56,9 @@ export function renderFileList(data) {
       <td>${escapeHTML(formatDate(file.created_at))}</td>
       <td>${escapeHTML(formatDate(file.expires_at))}</td>
       <td><div class="file-actions">
-        <button class="btn btn-icon btn-secondary" title="下载文件" aria-label="下载 ${escapeHTML(file.name)}" data-file-id="${escapeHTML(file.id)}" onclick="window.downloadFile(this.dataset.fileId)">&#8595;</button>
-        <button class="btn btn-icon btn-secondary" title="管理限时链接" aria-label="管理 ${escapeHTML(file.name)} 的限时链接" data-file-id="${escapeHTML(file.id)}" data-file-name="${escapeHTML(file.name)}" onclick="window.openFileLinks(this.dataset.fileId, this.dataset.fileName)">&#128279;</button>
-        <button class="btn btn-icon btn-danger-ghost" title="删除文件" aria-label="删除 ${escapeHTML(file.name)}" data-file-id="${escapeHTML(file.id)}" data-file-name="${escapeHTML(file.name)}" onclick="window.deleteFile(this.dataset.fileId, this.dataset.fileName)">&#128465;</button>
+        <button class="btn btn-icon btn-secondary" title="下载文件" aria-label="下载 ${escapeHTML(file.name)}" data-file-id="${escapeHTML(file.id)}" onclick="window.downloadFile(this.dataset.fileId)">${FILE_ACTION_ICONS.download}</button>
+        <button class="btn btn-icon btn-secondary" title="管理限时链接" aria-label="管理 ${escapeHTML(file.name)} 的限时链接" data-file-id="${escapeHTML(file.id)}" data-file-name="${escapeHTML(file.name)}" onclick="window.openFileLinks(this.dataset.fileId, this.dataset.fileName)">${FILE_ACTION_ICONS.link}</button>
+        <button class="btn btn-icon btn-danger-ghost" title="删除文件" aria-label="删除 ${escapeHTML(file.name)}" data-file-id="${escapeHTML(file.id)}" data-file-name="${escapeHTML(file.name)}" onclick="window.deleteFile(this.dataset.fileId, this.dataset.fileName)">${FILE_ACTION_ICONS.trash}</button>
       </div></td>
     </tr>`).join('');
 }
@@ -170,19 +177,34 @@ export function downloadFile(id) {
 }
 
 export async function deleteFile(id, name) {
-  if (!window.confirm(`确认删除“${name}”？相关限时链接会立即失效。`)) return;
+  const confirmed = await openConfirmModal({
+    title: '删除临时文件',
+    message: `确认删除“${name}”？`,
+    detail: '删除后不可恢复，相关限时下载链接会立即失效。',
+    confirmText: '确认删除',
+    tone: 'danger'
+  });
+  if (!confirmed) return;
   const response = await apiFetch(`${state.serverHost}/api/v1/files/${encodeURIComponent(id)}`, { method: 'DELETE' });
   if (!response.ok) { showToast(`删除失败（HTTP ${response.status}）`); return; }
   showToast('文件已删除');
   await fetchFiles();
 }
 
+let pendingRevokeLinkId = '';
+let latestFileLinks = [];
+
 function renderLinks(links) {
+  latestFileLinks = Array.isArray(links) ? links : [];
   const list = document.getElementById('fileLinksList');
   if (!list) return;
-  list.innerHTML = links.length ? links.map(link => `
-    <div class="file-link-row"><span>有效至 ${escapeHTML(formatDate(link.expires_at))}${link.revoked_at ? '（已撤销）' : ''}</span>
-    ${link.revoked_at ? '' : `<button class="btn btn-secondary btn-sm" data-link-id="${escapeHTML(link.id)}" onclick="window.revokeFileLink(this.dataset.linkId)">撤销</button>`}</div>`).join('') : '<p class="text-muted">尚未创建限时链接</p>';
+  list.innerHTML = latestFileLinks.length ? latestFileLinks.map(link => {
+    const isConfirming = !link.revoked_at && pendingRevokeLinkId === link.id;
+    const actionHTML = link.revoked_at ? '' : (isConfirming
+      ? `<div class="inline-confirm-actions"><button class="btn btn-danger btn-sm" data-link-id="${escapeHTML(link.id)}" onclick="window.revokeFileLink(this.dataset.linkId, true)">确认撤销</button><button class="btn btn-secondary btn-sm" onclick="window.cancelRevokeFileLink()">取消</button></div>`
+      : `<button class="btn btn-secondary btn-sm" data-link-id="${escapeHTML(link.id)}" onclick="window.revokeFileLink(this.dataset.linkId)">撤销</button>`);
+    return `<div class="file-link-row"><span>有效至 ${escapeHTML(formatDate(link.expires_at))}${link.revoked_at ? '（已撤销）' : ''}</span>${actionHTML}</div>`;
+  }).join('') : '<p class="text-muted">尚未创建限时链接</p>';
 }
 
 async function loadLinks() {
@@ -210,8 +232,18 @@ export async function createFileLink() {
   await loadLinks();
 }
 
-export async function revokeFileLink(linkId) {
-  if (!window.confirm('确认撤销这个下载链接？')) return;
+export function cancelRevokeFileLink() {
+  pendingRevokeLinkId = '';
+  renderLinks(latestFileLinks);
+}
+
+export async function revokeFileLink(linkId, confirmed = false) {
+  if (!confirmed) {
+    pendingRevokeLinkId = linkId;
+    renderLinks(latestFileLinks);
+    return;
+  }
+  pendingRevokeLinkId = '';
   const response = await apiFetch(`${state.serverHost}/api/v1/files/${encodeURIComponent(activeFileId)}/links/${encodeURIComponent(linkId)}`, { method: 'DELETE' });
   if (!response.ok) { showToast(`撤销失败（HTTP ${response.status}）`); return; }
   await loadLinks();
@@ -303,4 +335,5 @@ export function initFileShare() {
   window.deleteFile = deleteFile;
   window.openFileLinks = openFileLinks;
   window.revokeFileLink = revokeFileLink;
+  window.cancelRevokeFileLink = cancelRevokeFileLink;
 }

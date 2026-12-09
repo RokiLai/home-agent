@@ -61,25 +61,25 @@
         <h3 class="modal-title">GitHub 设备授权登录</h3>
         <button id="closeGithubDeviceModalBtn" class="modal-close">&times;</button>
       </div>
-      <div class="modal-body" style="text-align:center;">
+      <div class="modal-body modal-body-center">
         <p class="modal-desc">请在 GitHub 授权页面中输入下方验证码以完成绑定：</p>
-        <div style="margin:20px 0;">
-          <div style="font-size:0.85rem;color:var(--text-muted);margin-bottom:6px;">一次性验证码 (User Code)</div>
-          <div id="githubUserCodeDisplay" style="font-size:2rem;font-weight:700;letter-spacing:4px;font-family:monospace;color:var(--primary);">-</div>
-          <button id="copyGithubUserCodeBtn" class="btn btn-secondary btn-sm" style="margin-top:8px;">复制验证码</button>
+        <div class="github-device-block">
+          <div class="github-user-code-label">一次性验证码 (User Code)</div>
+          <div id="githubUserCodeDisplay" class="github-user-code-display">-</div>
+          <button id="copyGithubUserCodeBtn" class="btn btn-secondary btn-sm github-copy-code-btn">复制验证码</button>
         </div>
-        <div style="margin:20px 0;">
-          <a id="githubVerifyLink" href="https://github.com/login/device" target="_blank" class="btn btn-primary" style="display:inline-flex;align-items:center;text-decoration:none;padding:8px 18px;">
+        <div class="github-device-block">
+          <a id="githubVerifyLink" href="https://github.com/login/device" target="_blank" class="btn btn-primary github-verify-link">
             打开 GitHub 授权页面
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-left:6px;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
               <polyline points="15 3 21 3 21 9"/>
               <line x1="10" y1="14" x2="21" y2="3"/>
             </svg>
           </a>
         </div>
-        <div id="githubAuthPollingStatus" class="text-muted" style="font-size:0.85rem;">
-          <span class="pulse-dot" style="display:inline-block;width:8px;height:8px;background:var(--primary);border-radius:50%;margin-right:6px;"></span>
+        <div id="githubAuthPollingStatus" class="text-muted github-polling-status">
+          <span class="pulse-dot github-polling-dot"></span>
           等待您在浏览器中授权确认...
         </div>
       </div>
@@ -138,7 +138,7 @@
 
   <!-- Modal: Create User Modal -->
   <div id="createUserModal" class="modal-backdrop hidden">
-    <div class="modal-dialog" style="max-width: 480px;">
+    <div class="modal-dialog modal-dialog-md">
       <div class="modal-header">
         <h3 class="modal-title">新建用户账号</h3>
         <button class="modal-close" onclick="window.closeCreateUserModal()">&times;</button>
@@ -173,7 +173,7 @@
 
   <!-- Modal: Reset User Password Modal -->
   <div id="resetUserPasswordModal" class="modal-backdrop hidden">
-    <div class="modal-dialog" style="max-width: 450px;">
+    <div class="modal-dialog modal-dialog-sm">
       <div class="modal-header">
         <h3 class="modal-title">重置用户密码</h3>
         <button class="modal-close" onclick="window.closeResetUserPasswordModal()">&times;</button>
@@ -181,7 +181,7 @@
       <form id="resetUserPasswordForm" onsubmit="window.handleResetUserPasswordSubmit(event)">
         <div class="modal-body">
           <div id="resetUserPasswordAlert" class="alert-error hidden"></div>
-          <p style="font-size:0.85rem; color:var(--text-secondary); margin-bottom:12px;">正在为用户 <strong id="resetPasswordUsernameDisplay" style="color:var(--text-primary);">-</strong> 重置登录密码：</p>
+          <p class="modal-note-text">正在为用户 <strong id="resetPasswordUsernameDisplay">-</strong> 重置登录密码：</p>
           <div class="form-group">
             <label for="resetUserNewPasswordInput">新登录密码</label>
             <input type="password" id="resetUserNewPasswordInput" class="form-control" placeholder="••••••••" required minlength="6" autocomplete="new-password">
@@ -197,7 +197,7 @@
 
   <!-- Modal: Change Password Modal (Self) -->
   <div id="changePasswordModal" class="modal-backdrop hidden">
-    <div class="modal-dialog" style="max-width: 480px;">
+    <div class="modal-dialog modal-dialog-md">
       <div class="modal-header">
         <h3 class="modal-title">修改个人密码</h3>
         <button class="modal-close" onclick="window.closeChangePasswordModal()">&times;</button>
@@ -228,11 +228,11 @@
 
   <!-- Modal: Device Share Modal -->
   <div id="deviceShareModal" class="modal-backdrop hidden">
-    <div class="modal-dialog" style="max-width: 520px;">
+    <div class="modal-dialog modal-dialog-share">
       <div class="modal-header">
         <div>
           <h3 class="modal-title">设备共享与访问授权</h3>
-          <div class="font-mono text-muted" id="shareModalDeviceTitle" style="font-size:0.75rem;margin-top:2px;"></div>
+          <div class="font-mono text-muted modal-subtitle-mono" id="shareModalDeviceTitle"></div>
         </div>
         <button class="modal-close" onclick="window.closeDeviceShareModal()">&times;</button>
       </div>
@@ -240,8 +240,8 @@
         <div id="shareModalAlert" class="alert-error hidden"></div>
 
         <!-- Add New Grant Form -->
-        <form id="addGrantForm" onsubmit="window.handlePutGrantSubmit(event)" style="padding:12px; background:rgba(255,255,255,0.02); border-radius:8px; border:1px solid var(--border-color); margin-bottom:16px;">
-          <h4 style="font-size:0.84rem; margin-bottom:10px; color:var(--text-primary);">授予新访问权限</h4>
+        <form id="addGrantForm" onsubmit="window.handlePutGrantSubmit(event)" class="grant-form-box">
+          <h4 class="grant-section-title">授予新访问权限</h4>
           <div class="form-group">
             <label for="shareTargetUserSelect">目标用户</label>
             <select id="shareTargetUserSelect" class="form-control" required>
@@ -256,13 +256,13 @@
               <option value="manage">管理 (Manage - 修改别名与设备告警配置)</option>
             </select>
           </div>
-          <button type="submit" class="btn btn-primary btn-sm" style="width:100%; margin-top:8px;">确认授权</button>
+          <button type="submit" class="btn btn-primary btn-sm grant-submit-btn">确认授权</button>
         </form>
 
         <!-- Current Grants List -->
         <div>
-          <h4 style="font-size:0.84rem; margin-bottom:8px; color:var(--text-secondary);">已获授权用户清单</h4>
-          <div id="deviceGrantsList" style="display:flex; flex-direction:column; gap:6px;">
+          <h4 class="grant-list-title">已获授权用户清单</h4>
+          <div id="deviceGrantsList" class="grants-stack">
             <!-- Dynamically populated -->
           </div>
         </div>
@@ -275,18 +275,18 @@
 
   <!-- Modal: Device Transfer Modal -->
   <div id="deviceTransferModal" class="modal-backdrop hidden">
-    <div class="modal-dialog" style="max-width: 480px;">
+    <div class="modal-dialog modal-dialog-md">
       <div class="modal-header">
         <div>
           <h3 class="modal-title">转移设备所有权</h3>
-          <div class="font-mono text-muted" id="transferModalDeviceTitle" style="font-size:0.75rem;margin-top:2px;"></div>
+          <div class="font-mono text-muted modal-subtitle-mono" id="transferModalDeviceTitle"></div>
         </div>
         <button class="modal-close" onclick="window.closeDeviceTransferModal()">&times;</button>
       </div>
       <form id="deviceTransferForm" onsubmit="window.handleTransferSubmit(event)">
         <div class="modal-body">
           <div id="transferModalAlert" class="alert-error hidden"></div>
-          <p style="font-size:0.85rem; color:var(--text-secondary); line-height:1.5; margin-bottom:14px;">
+          <p class="modal-note-text">
             转移所有权后，该设备将直接归属于目标用户管理。原所有者将默认失去全部访问权限。
           </p>
           <div class="form-group">
@@ -308,7 +308,7 @@
   <div id="loginOverlay" class="login-overlay hidden">
     <div class="login-card">
       <div class="login-header">
-        <div class="logo-badge" style="margin: 0 auto 12px; width: 44px; height: 44px; display:flex; align-items:center; justify-content:center; background: var(--primary); border-radius:10px;">
+        <div class="logo-badge login-logo-badge">
           <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
             <path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
             <polyline points="9 22 9 12 15 12 15 22"/>
@@ -331,12 +331,12 @@
           <input type="password" id="loginPassword" class="form-control" placeholder="••••••••" required autocomplete="current-password">
         </div>
 
-        <div class="form-group-checkbox" style="display:flex;align-items:center;gap:8px;margin: 12px 0 18px;">
+        <div class="form-group-checkbox login-remember-row">
           <input type="checkbox" id="loginRememberMe" checked>
-          <label for="loginRememberMe" style="font-size:0.85rem;color:var(--text-secondary);cursor:pointer;">记住登录状态 (7天)</label>
+          <label for="loginRememberMe" class="login-remember-label">记住登录状态 (7天)</label>
         </div>
 
-        <button type="submit" id="loginSubmitBtn" class="btn btn-primary" style="width:100%;padding:10px;justify-content:center;">
+        <button type="submit" id="loginSubmitBtn" class="btn btn-primary login-submit-btn">
           <span>登入控制台</span>
         </button>
       </form>

@@ -30,7 +30,7 @@ export function renderConnectInfoHTML(info) {
   `).join('');
 
   const wakeBlock = (!info.online && info.can_wake) ? `
-    <div class="mt-2" style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 10px; border-radius:6px; border:1px solid var(--border-color); flex-wrap:wrap;">
+    <div class="mt-2 connect-wake-row">
       <span class="font-sm text-muted">设备当前离线（MAC: <code>${escapeHTML(info.mac || '')}</code>），可先唤醒再连接</span>
       <button type="button" class="btn btn-secondary btn-xs" data-id="${escapeHTML(deviceId)}" data-hostname="${escapeHTML(hostname)}" onclick="wakeDevice(this)">唤醒设备 (WoL)</button>
     </div>
@@ -38,15 +38,15 @@ export function renderConnectInfoHTML(info) {
 
   return `
     <div class="connect-info-box">
-      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+      <div class="connect-header-row">
         <span class="text-muted font-sm">推荐连接方式：<strong id="deviceConnectActiveLabel">${escapeHTML(recommended.label || recommended.kind || '')}</strong></span>
-        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+        <div class="connect-chip-group">
           ${chips}
           <button type="button" class="btn btn-secondary btn-xs" data-device-id="${escapeHTML(deviceId)}" onclick="runDeviceConnectCheck(this.dataset.deviceId)">连通性自检</button>
           <button type="button" class="btn btn-secondary btn-xs" data-device-id="${escapeHTML(deviceId)}" onclick="copyDeviceSSHConfig(this.dataset.deviceId)">复制 SSH Config</button>
         </div>
       </div>
-      <div class="code-box mt-2" style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+      <div class="code-box mt-2 connect-cmd-row">
         <code id="deviceConnectActiveCmd" class="font-mono">${escapeHTML(recommended.command || '')}</code>
         <button id="deviceConnectCopyBtn" type="button" class="btn btn-copy" data-ssh="${escapeHTML(recommended.command || '')}" onclick="copySSHCommand(this)">复制</button>
       </div>
@@ -125,27 +125,27 @@ export async function loadDeviceConnectInfo(deviceId) {
 export function renderConnectCheckHTML(data) {
   const steps = Array.isArray(data?.steps) ? data.steps : [];
   const passed = data?.overall === 'passed';
-  const badgeColor = passed ? 'var(--emerald, #10b981)' : 'var(--rose, #f43f5e)';
+  const stateClass = passed ? 'is-passed' : 'is-failed';
   const titleText = passed
     ? `连通性自检通过（${data.host}:${data.port}）`
     : `连通性自检失败（${data.host || '-'}:${data.port || '-'}）`;
 
   const statusLabel = { passed: '通过', failed: '失败', skipped: '跳过' };
   const rows = steps.map(step => `
-    <div style="display:flex; justify-content:space-between; gap:8px; padding:4px 0; border-bottom:1px solid var(--border-color); flex-wrap:wrap;">
+    <div class="connect-check-row">
       <div>
         <strong>${escapeHTML(step.label || step.name || '')}</strong>
-        <span class="badge badge-secondary font-sm" style="margin-left:6px;">${escapeHTML(statusLabel[step.status] || step.status || '')}</span>
+        <span class="badge badge-secondary font-sm connect-step-badge">${escapeHTML(statusLabel[step.status] || step.status || '')}</span>
       </div>
       <div class="text-muted font-sm">${escapeHTML(step.detail || '')}${step.duration_ms > 0 ? ` (${step.duration_ms}ms)` : ''}</div>
     </div>
   `).join('');
 
   return `
-    <div class="connect-check-box" style="padding:10px; border-radius:6px; border:1px solid ${badgeColor}; background:var(--bg-subtle, rgba(148,163,184,0.06));">
-      <div style="font-weight:600; color:${badgeColor};">${escapeHTML(titleText)}</div>
+    <div class="connect-check-box ${stateClass}">
+      <div class="connect-check-title">${escapeHTML(titleText)}</div>
       <div class="mt-1">${rows}</div>
-      ${data?.suggestion ? `<div class="font-sm mt-2" style="color:var(--amber, #f59e0b);">排查建议：${escapeHTML(data.suggestion)}</div>` : ''}
+      ${data?.suggestion ? `<div class="font-sm mt-2 connect-check-suggestion">排查建议：${escapeHTML(data.suggestion)}</div>` : ''}
     </div>
   `;
 }
@@ -181,7 +181,7 @@ export async function runDeviceConnectCheck(deviceId) {
     resultEl.innerHTML = renderConnectCheckHTML(data);
   } catch (err) {
     if (!isCurrent()) return;
-    resultEl.innerHTML = `<div class="font-sm" style="color:var(--rose);">连通性自检异常：${escapeHTML(err?.message || '未知错误')}</div>`;
+    resultEl.innerHTML = `<div class="font-sm text-rose">连通性自检异常：${escapeHTML(err?.message || '未知错误')}</div>`;
   }
 }
 
@@ -189,16 +189,16 @@ export function renderSSHConfigExportHTML(data) {
   const configText = data?.config || '';
   const count = Number(data?.device_count || 0);
   return `
-    <div class="ssh-config-export-box" style="margin-bottom:16px; padding:12px; border:1px solid var(--border-color); border-radius:8px; background:var(--bg-subtle, rgba(148,163,184,0.06));">
-      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+    <div class="ssh-config-export-box">
+      <div class="ssh-export-header">
         <strong>~/.ssh/config 导出预览（共 ${count} 台可见设备，含离线设备）</strong>
-        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+        <div class="ssh-export-actions">
           <button type="button" class="btn btn-primary btn-xs" onclick="copyExportedSSHConfig()">复制全部</button>
           <button type="button" class="btn btn-secondary btn-xs" onclick="downloadExportedSSHConfig()">下载文件</button>
           <button type="button" class="btn btn-secondary btn-xs" onclick="closeSSHConfigExport()">收起</button>
         </div>
       </div>
-      <pre class="code-box font-mono font-sm mt-2" style="max-height:260px; overflow:auto; white-space:pre;">${escapeHTML(configText)}</pre>
+      <pre class="code-box font-mono font-sm mt-2 ssh-config-export-pre">${escapeHTML(configText)}</pre>
       <p class="text-muted font-sm mt-1">不包含私钥路径或凭据；可直接追加至本机 <code>~/.ssh/config</code>。</p>
     </div>
   `;
@@ -219,7 +219,7 @@ export async function openSSHConfigExport() {
     panel.innerHTML = renderSSHConfigExportHTML(data);
   } catch (err) {
     if (seq !== sshConfigExportSeq) return;
-    panel.innerHTML = `<div class="mb-3" style="color:var(--rose);">导出 SSH Config 失败：${escapeHTML(err?.message || '未知错误')}</div>`;
+    panel.innerHTML = `<div class="mb-3 text-rose">导出 SSH Config 失败：${escapeHTML(err?.message || '未知错误')}</div>`;
   }
 }
 
