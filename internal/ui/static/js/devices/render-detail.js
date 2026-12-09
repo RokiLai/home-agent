@@ -178,11 +178,11 @@ export function renderDeviceDetailView(deviceId, section = 'overview', options =
     container.innerHTML = `
       <div class="detail-section-ssh">
         <div class="card mb-3">
-          <div class="card-header"><strong>SSH 连接与公钥同步</strong></div>
+          <div class="card-header"><strong>如何连接与公钥同步</strong></div>
           <div class="card-body detail-grid">
             <div><span class="text-muted">SSH 用户与端口:</span> <span class="font-mono">${escapeHTML(device.ssh_user || 'root')}:${escapeHTML(device.ssh_port || 22)}</span></div>
             <div><span class="text-muted">同步状态:</span> <span class="status-badge ${isSynced ? 'status-synced' : 'status-pending'}">${isSynced ? 'SYNCED' : 'PENDING'}</span></div>
-            <div style="grid-column: 1 / -1;">
+            <div id="deviceConnectInfoBox" data-device-id="${escapeHTML(device.id)}" style="grid-column: 1 / -1;">
               <span class="text-muted">快捷 SSH 命令:</span>
               <div class="code-box mt-1" style="display:flex; justify-content:space-between; align-items:center;">
                 <code class="font-mono">${escapeHTML(sshCmd)}</code>
@@ -213,6 +213,9 @@ export function renderDeviceDetailView(deviceId, section = 'overview', options =
         </div>
       </div>
     `;
+    if (typeof window !== 'undefined' && typeof window.loadDeviceConnectInfo === 'function') {
+      window.loadDeviceConnectInfo(device.id);
+    }
     if (shared.length === 0 && hasGrantLoader) {
       window.loadDeviceDetailGrants(device.id);
     }

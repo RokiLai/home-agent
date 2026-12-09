@@ -137,6 +137,7 @@
                 <h2 class="panel-title">已接入设备矩阵</h2>
                 <span class="panel-count" id="deviceListCount">0 台设备</span>
                 <a href="#/onboarding" class="btn btn-primary btn-sm" id="btnAddDevice" style="text-decoration: none;">+ 添加设备</a>
+                <button type="button" class="btn btn-secondary btn-sm" id="btnExportSSHConfig" onclick="openSSHConfigExport()">导出 SSH Config</button>
               </div>
               <div class="panel-filter-row">
                 <div class="filter-pills" id="deviceFilterPills">
@@ -148,6 +149,8 @@
                 <input type="search" id="deviceSearchInput" name="device_search" class="search-input" placeholder="搜索设备名、IP 或 ID..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
               </div>
             </div>
+
+            <div id="sshConfigExportPanel" class="hidden"></div>
 
             <div id="deviceContainer" class="device-grid">
               <!-- Dynamically populated device cards -->

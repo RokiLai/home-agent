@@ -274,6 +274,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("DELETE /api/v1/devices/{id}", requirePerm(auth.PermDevicesDelete, auth.ResolveDeviceFromPath)(http.HandlerFunc(s.deleteDevice)))
 	mux.Handle("POST /api/v1/devices/{id}/sync", requirePerm(auth.PermDevicesSync, auth.ResolveDeviceFromPath)(http.HandlerFunc(s.syncDevice)))
 	mux.Handle("GET /api/v1/devices/{id}/sync-preview", requirePerm(auth.PermDevicesSync, auth.ResolveDeviceFromPath)(http.HandlerFunc(s.deviceSyncPreview)))
+	mux.Handle("GET /api/v1/devices/{id}/connect-info", requirePerm(auth.PermDevicesRead, auth.ResolveDeviceFromPath)(http.HandlerFunc(s.deviceConnectInfo)))
+	mux.Handle("GET /api/v1/ssh-config", requirePerm(auth.PermDevicesRead, nil)(http.HandlerFunc(s.exportSSHConfig)))
 	mux.Handle("POST /api/v1/devices/{id}/wake", requirePerm(auth.PermDevicesWake, auth.ResolveDeviceFromPath)(http.HandlerFunc(s.wakeDevice)))
 	mux.Handle("POST /api/v1/devices/{id}/shutdown", requirePerm(auth.PermDevicesShutdown, auth.ResolveDeviceFromPath)(http.HandlerFunc(s.shutdownDevice)))
 	mux.Handle("POST /api/v1/devices/{id}/upgrade", requirePerm(auth.PermDevicesUpgrade, auth.ResolveDeviceFromPath)(http.HandlerFunc(s.upgradeDevice)))

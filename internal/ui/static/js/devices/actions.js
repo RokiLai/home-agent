@@ -371,10 +371,12 @@ export * from './actions-grants.js';
 export * from './actions-domain-bindings.js';
 export * from './actions-card-events.js';
 export * from './actions-sync-preview.js';
+export * from './actions-connect.js';
 
 import { openDeviceShareModal, closeDeviceShareModal, handlePutGrantSubmit, handleRevokeGrant, openDeviceTransferModal, closeDeviceTransferModal, handleTransferSubmit, loadDeviceDetailGrants } from './actions-grants.js';
 import { handleDetailShutdown, handleDetailRemove, handleDetailSync } from './actions-card-events.js';
 import { loadDeviceSyncPreview, closeDeviceSyncPreview } from './actions-sync-preview.js';
+import { loadDeviceConnectInfo, selectConnectEndpoint, copyDeviceSSHConfig, openSSHConfigExport, closeSSHConfigExport, copyExportedSSHConfig, downloadExportedSSHConfig } from './actions-connect.js';
 
 if (typeof window !== 'undefined') {
   window.openDeviceShareModal = openDeviceShareModal;
@@ -389,6 +391,14 @@ if (typeof window !== 'undefined') {
   window.handleDetailSync = handleDetailSync;
   window.loadDeviceSyncPreview = loadDeviceSyncPreview;
   window.closeDeviceSyncPreview = closeDeviceSyncPreview;
+  window.loadDeviceConnectInfo = loadDeviceConnectInfo;
+  window.selectConnectEndpoint = selectConnectEndpoint;
+  window.copyDeviceSSHConfig = copyDeviceSSHConfig;
+  window.openSSHConfigExport = openSSHConfigExport;
+  window.closeSSHConfigExport = closeSSHConfigExport;
+  window.copyExportedSSHConfig = copyExportedSSHConfig;
+  window.downloadExportedSSHConfig = downloadExportedSSHConfig;
+  window.wakeDevice = wakeDevice;
   window.saveSSHPort = saveSSHPort;
   window.toggleDeviceDDNSIgnoreRouterPrefix = toggleDeviceDDNSIgnoreRouterPrefix;
   window.copySSHCommand = copySSHCommand;
