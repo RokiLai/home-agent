@@ -168,7 +168,61 @@ func (s *Server) buildDeviceConnectInfo(ctx context.Context, dev device.Device, 
 	}
 }
 
+func (s *Server) loadDeviceDomainBindingsMap(ctx context.Context) map[string][]domainbinding.Binding {
+	if s.DomainBindings == nil {
+		return nil
+	}
+	all, err := s.DomainBindings.List(ctx, domainbinding.SourceDevice, "")
+	if err != nil {
+		return nil
+	}
+	grouped := make(map[string][]domainbinding.Binding)
+	for _, b := range all {
+		grouped[b.SourceID] = append(grouped[b.SourceID], b)
+	}
+	return grouped
+}
+
+func (s *Server) populatePreferredSSH(ctx context.Context, dto *deviceDTO, preloaded []domainbinding.Binding) {
+	if dto == nil {
+		return
+	}
+	sshUser := strings.TrimSpace(dto.SSHUser)
+	if sshUser == "" {
+		sshUser = "root"
+	}
+	sshPort := dto.SSHPort
+	if dto.SSHPortOverride > 0 {
+		sshPort = dto.SSHPortOverride
+	}
+	if sshPort <= 0 {
+		sshPort = 22
+	}
+	var endpoints []sshConnectEndpoint
+	if preloaded != nil {
+		endpoints = collectConnectEndpointsWithBindings(dto.Device, preloaded, sshUser, sshPort)
+	} else {
+		endpoints = s.collectConnectEndpoints(ctx, dto.Device, sshUser, sshPort)
+	}
+	if len(endpoints) == 0 {
+		return
+	}
+	dto.PreferredSSHHost = endpoints[0].Host
+	dto.PreferredSSHKind = endpoints[0].Kind
+	dto.PreferredSSHCommand = endpoints[0].Command
+}
+
 func (s *Server) collectConnectEndpoints(ctx context.Context, dev device.Device, sshUser string, sshPort int) []sshConnectEndpoint {
+	var bindings []domainbinding.Binding
+	if s.DomainBindings != nil {
+		if list, err := s.DomainBindings.List(ctx, domainbinding.SourceDevice, dev.ID); err == nil {
+			bindings = list
+		}
+	}
+	return collectConnectEndpointsWithBindings(dev, bindings, sshUser, sshPort)
+}
+
+func collectConnectEndpointsWithBindings(dev device.Device, bindings []domainbinding.Binding, sshUser string, sshPort int) []sshConnectEndpoint {
 	endpoints := make([]sshConnectEndpoint, 0, 4)
 	seen := make(map[string]bool)
 	add := func(kind, label, host string) {
@@ -186,20 +240,19 @@ func (s *Server) collectConnectEndpoints(ctx context.Context, dev device.Device,
 	}
 
 	// 1. Enabled, non-proxied domain bindings first
-	if s.DomainBindings != nil {
-		if bindings, err := s.DomainBindings.List(ctx, domainbinding.SourceDevice, dev.ID); err == nil {
-			sort.SliceStable(bindings, func(i, j int) bool {
-				if bindings[i].Proxied != bindings[j].Proxied {
-					return !bindings[i].Proxied
-				}
-				return bindings[i].FQDN < bindings[j].FQDN
-			})
-			for _, b := range bindings {
-				if b.ConfigState != domainbinding.ConfigEnabled || b.Proxied {
-					continue
-				}
-				add("domain", "DDNS 域名", b.FQDN)
+	if len(bindings) > 0 {
+		sorted := append([]domainbinding.Binding(nil), bindings...)
+		sort.SliceStable(sorted, func(i, j int) bool {
+			if sorted[i].Proxied != sorted[j].Proxied {
+				return !sorted[i].Proxied
 			}
+			return sorted[i].FQDN < sorted[j].FQDN
+		})
+		for _, b := range sorted {
+			if b.ConfigState != domainbinding.ConfigEnabled || b.Proxied {
+				continue
+			}
+			add("domain", "DDNS 域名", b.FQDN)
 		}
 	}
 

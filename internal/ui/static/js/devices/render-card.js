@@ -28,12 +28,12 @@ export function createDeviceCardHTML(d) {
   const { ipv4, ipv6 } = filterAndClassifyIPs(d.addresses);
   const primaryIPv4 = ipv4.length > 0 ? ipv4[0] : '';
   const primaryIPv6 = ipv6.length > 0 ? ipv6[0] : '';
-  const mainTargetIP = primaryIPv4 || primaryIPv6 || (d.addresses && d.addresses[0]) || '127.0.0.1';
+  const mainTargetIP = d.preferred_ssh_host || primaryIPv4 || primaryIPv6 || (d.addresses && d.addresses[0]) || '127.0.0.1';
 
   // SSH target and command
   const sshUser = d.ssh_user || 'root';
   const sshPort = d.ssh_port || 22;
-  const sshCmd = sshPort === 22 ? `ssh ${sshUser}@${mainTargetIP}` : `ssh -p ${sshPort} ${sshUser}@${mainTargetIP}`;
+  const sshCmd = d.preferred_ssh_command || (sshPort === 22 ? `ssh ${sshUser}@${mainTargetIP}` : `ssh -p ${sshPort} ${sshUser}@${mainTargetIP}`);
   // Applied configuration hash
   const appliedHash = d.applied_hash ? d.applied_hash.slice(0, 8) : '-';
   const lastSync = formatRelativeTime(d.sync_updated_at);

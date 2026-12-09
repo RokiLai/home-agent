@@ -128,3 +128,21 @@ test('renderConnectCheckHTML renders 3-step breakdown and suggestion on failure'
   assert.match(html, /SSH 协议握手/);
   assert.match(html, /排查建议：请确认设备在线并检查防火墙规则/);
 });
+
+test('device card prefers preferred_ssh_command over LAN IPv4 when provided by server', async () => {
+  const { createDeviceCardHTML } = await import('../static/js/devices/render-card.js');
+  const html = createDeviceCardHTML({
+    id: 'dev-vps',
+    hostname: 'vps-hk',
+    os: 'linux',
+    ssh_user: 'root',
+    ssh_port: 22,
+    addresses: ['192.168.1.50', '2a12:bec0:168:166::'],
+    preferred_ssh_host: 'vps-hk.rokilai.online',
+    preferred_ssh_kind: 'domain',
+    preferred_ssh_command: 'ssh root@vps-hk.rokilai.online'
+  });
+
+  assert.match(html, /data-ssh="ssh root@vps-hk\.rokilai\.online"/);
+  assert.match(html, /ssh root@vps-hk\.rokilai\.online/);
+});

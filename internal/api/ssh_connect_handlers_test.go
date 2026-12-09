@@ -159,3 +159,52 @@ func TestExportSSHConfigUniqueAliasesAndOpenSSHParse(t *testing.T) {
 		}
 	}
 }
+
+func TestDevicesListIncludesPreferredSSHTargetByPriority(t *testing.T) {
+	r, err := registry.Open(filepath.Join(t.TempDir(), "devices.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{
+		Registry: r,
+		Broker:   broker.New(),
+		Token:    "secret",
+		Log:      slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	_, err = r.Save(device.Device{
+		ID:        "dev-priority",
+		Hostname:  "vps-hk",
+		OS:        "linux",
+		Arch:      "amd64",
+		SSHUser:   "roki",
+		SSHPort:   2222,
+		PublicKey: "ssh-ed25519 QUFBQQ==",
+		Addresses: []string{"192.168.1.50", "2409:8a00:1234::10"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	h := s.Handler()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/devices", nil)
+	req.Header.Set("Authorization", "Bearer secret")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+
+	var resp struct {
+		Devices []deviceDTO `json:"devices"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.Devices) != 1 {
+		t.Fatalf("expected 1 device, got %d", len(resp.Devices))
+	}
+	got := resp.Devices[0]
+	if got.PreferredSSHKind != "ipv6" || got.PreferredSSHHost != "2409:8a00:1234::10" || got.PreferredSSHCommand != "ssh -p 2222 roki@2409:8a00:1234::10" {
+		t.Fatalf("unexpected preferred ssh fields: kind=%q host=%q cmd=%q", got.PreferredSSHKind, got.PreferredSSHHost, got.PreferredSSHCommand)
+	}
+}
