@@ -8,6 +8,10 @@ const labels = {
   wake: '远程唤醒', sync: '配置同步'
 };
 
+export function formatCommandKind(kind) {
+  return labels[kind] || kind || '未知操作';
+}
+
 export function mapCommandStatus(status) {
   if (!status) return '未知状态';
   switch (status) {
@@ -15,6 +19,7 @@ export function mapCommandStatus(status) {
     case 'dispatching': return '正在下发';
     case 'dispatched': return '已下发';
     case 'accepted': return '设备已接受';
+    case 'running': return '执行中';
     case 'succeeded': return '成功';
     case 'failed': return '失败';
     case 'timed_out': return '超时';

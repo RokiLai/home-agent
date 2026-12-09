@@ -2,12 +2,21 @@ import { state } from './state.js';
 import { apiFetch } from './api.js';
 import { escapeHTML, showToast, addLog, getOSInfo, filterAndClassifyIPs, setHTMLIfChanged } from './utils.js';
 
+function setOnboardingTokenUIState({ error = false, copyEnabled = true } = {}) {
+  const statusBar = document.getElementById('claimTokenStatusBar');
+  statusBar?.classList?.toggle('is-error', Boolean(error));
+  const copyBtn = document.getElementById('copyCommandBtn');
+  if (copyBtn) copyBtn.disabled = !copyEnabled;
+  const dashCopyBtn = document.getElementById('dashboardCopyBtn');
+  if (dashCopyBtn) dashCopyBtn.disabled = !copyEnabled;
+}
+
 export function resetOnboardingWatch() {
   state.onboardingBaselineIds = null;
   state.onboardingDetectedDevices = [];
   state.claimTokenConsumed = false;
   const statusBar = document.getElementById('claimTokenStatusBar');
-  statusBar?.classList?.remove('is-consumed');
+  statusBar?.classList?.remove('is-consumed', 'is-error');
   const banner = document.getElementById('onboardingFeedbackBanner');
   if (banner) {
     banner.classList?.add('hidden');
@@ -189,6 +198,7 @@ export async function fetchOrRefreshClaimToken() {
         state.currentClaimToken = data.token;
         state.claimTokenExpiresAt = parsedExpires && !Number.isNaN(parsedExpires.getTime()) ? parsedExpires : null;
         state.claimTokenConsumed = false;
+        setOnboardingTokenUIState({ error: false, copyEnabled: true });
         startClaimCountdown();
         updateInstallCommand();
         if (state.currentPage === 'onboarding') {
@@ -205,6 +215,7 @@ export async function fetchOrRefreshClaimToken() {
       if (!state.currentClaimToken) {
         if (installCode) installCode.innerText = '当前账号无权生成设备接入凭据';
         if (dashboardInstallPreviewCode) dashboardInstallPreviewCode.innerText = '当前账号无权生成设备接入凭据';
+        setOnboardingTokenUIState({ error: true, copyEnabled: false });
       }
       return false;
     }
@@ -215,8 +226,9 @@ export async function fetchOrRefreshClaimToken() {
   if (!isContextCurrent()) return false;
   if (claimTokenCountdown) claimTokenCountdown.textContent = '暂时无法生成接入凭据，请点击右侧「刷新凭据」重试';
   if (!state.currentClaimToken) {
-    if (installCode) installCode.innerText = '暂时无法生成安装命令，请前往接入向导重试';
-    if (dashboardInstallPreviewCode) dashboardInstallPreviewCode.innerText = '暂时无法生成安装命令，请点击接入向导重试';
+    if (installCode) installCode.innerText = '暂时无法生成安装命令，请点击上方「刷新凭据」重试';
+    if (dashboardInstallPreviewCode) dashboardInstallPreviewCode.innerText = '暂时无法生成安装命令，请前往接入向导点击「刷新凭据」重试';
+    setOnboardingTokenUIState({ error: true, copyEnabled: false });
   }
   return false;
 }
@@ -230,6 +242,7 @@ export async function ensureInstallCommandReady() {
     if (claimTokenCountdown) claimTokenCountdown.textContent = '只读访客无法生成设备接入凭据';
     if (installCode) installCode.innerText = '只读访客无法生成设备接入凭据';
     if (dashboardInstallPreviewCode) dashboardInstallPreviewCode.innerText = '只读访客无法生成设备接入凭据';
+    setOnboardingTokenUIState({ error: true, copyEnabled: false });
     return false;
   }
   if (!state.currentClaimToken || state.claimTokenConsumed || (state.claimTokenExpiresAt && new Date() > state.claimTokenExpiresAt)) {
@@ -285,6 +298,7 @@ export function startClaimCountdown() {
       claimTokenCountdown.textContent = `凭据有效倒计时: ${m}分${s < 10 ? '0' : ''}${s}秒 (单次有效)`;
     } else {
       claimTokenCountdown.textContent = '凭据已过期，请点击右侧「刷新凭据」重新生成';
+      setOnboardingTokenUIState({ error: true, copyEnabled: false });
       if (state.claimCountdownTimer) {
         clearInterval(state.claimCountdownTimer);
         state.claimCountdownTimer = null;

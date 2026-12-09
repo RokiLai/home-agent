@@ -260,7 +260,7 @@ export function renderDeviceDetailView(deviceId, section = 'overview', options =
               <input id="deviceDomainBindingInput" class="form-control domain-binding-host-input" placeholder="例如 mbp.rokilai.online">
               <button class="btn btn-primary" data-device-id="${escapeHTML(device.id)}" onclick="createDeviceDomainBinding(this.dataset.deviceId)">预检并添加</button>
             </div>
-            <div id="deviceDomainBindingCnameFields" style="display:none; gap:8px; margin-top:8px; align-items:center; flex-wrap:wrap;">
+            <div id="deviceDomainBindingCnameFields" class="domain-binding-cname-row">
               <input id="deviceDomainBindingTargetInput" class="form-control domain-binding-host-input" placeholder="CNAME 目标域名，例如 rokilai.online" value="rokilai.online">
               <label class="font-sm detail-inline-check detail-nowrap">
                 <input type="checkbox" id="deviceDomainBindingProxied"> Cloudflare 代理 (小黄云)

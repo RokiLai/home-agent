@@ -5,30 +5,32 @@
           </div>
         </section>
 
-        <!-- 7. PAGE: SETTINGS -->
+        <!-- 7. PAGE: FILES -->
         <section id="pageFiles" class="page-view">
-          <div class="files-toolbar">
-            <div class="files-upload-control">
-              <input id="fileUploadInput" type="file" class="file-upload-input" aria-label="选择要上传的文件">
-              <button id="fileUploadBtn" type="button" class="btn btn-primary">选择并上传文件</button>
-              <span id="fileUploadSelection" class="file-upload-selection" title="未选择文件">未选择文件</span>
+          <div class="content-panel">
+            <div class="files-toolbar">
+              <div class="files-upload-control">
+                <input id="fileUploadInput" type="file" class="file-upload-input" aria-label="选择要上传的文件">
+                <button id="fileUploadBtn" type="button" class="btn btn-primary">选择并上传文件</button>
+                <span id="fileUploadSelection" class="file-upload-selection" title="未选择文件">未选择文件</span>
+              </div>
+              <div class="file-token-control"><button id="fileTokensOpen" type="button" class="btn btn-secondary">快捷指令令牌</button></div>
+              <div class="files-usage" aria-label="文件存储用量">
+                <span id="fileUsageText">0 B / 20 GiB</span>
+                <div class="files-usage-track"><div id="fileUsageBar" class="files-usage-bar"></div></div>
+              </div>
             </div>
-            <div class="file-token-control"><button id="fileTokensOpen" type="button" class="btn btn-secondary">快捷指令令牌</button></div>
-            <div class="files-usage" aria-label="文件存储用量">
-              <span id="fileUsageText">0 B / 20 GiB</span>
-              <div class="files-usage-track"><div id="fileUsageBar" class="files-usage-bar"></div></div>
+            <div id="fileUploadProgress" class="file-upload-progress hidden" aria-live="polite">
+              <div class="files-usage-track"><div id="fileUploadProgressBar" class="files-usage-bar"></div></div>
+              <span id="fileUploadProgressText">准备上传</span>
             </div>
-          </div>
-          <div id="fileUploadProgress" class="file-upload-progress hidden" aria-live="polite">
-            <div class="files-usage-track"><div id="fileUploadProgressBar" class="files-usage-bar"></div></div>
-            <span id="fileUploadProgressText">准备上传</span>
-          </div>
-          <p id="fileLoadError" class="form-error hidden" role="alert"></p>
-          <div class="table-responsive files-table-wrap">
-            <table class="data-table">
-              <thead><tr><th>文件名</th><th>大小</th><th>上传时间</th><th>到期时间</th><th>操作</th></tr></thead>
-              <tbody id="filesTableBody"></tbody>
-            </table>
-            <p id="fileEmptyState" class="text-center text-muted py-6">暂无临时文件</p>
+            <p id="fileLoadError" class="form-error hidden" role="alert"></p>
+            <div class="table-responsive files-table-wrap">
+              <table class="data-table">
+                <thead><tr><th>文件名</th><th>大小</th><th>上传时间</th><th>到期时间</th><th>操作</th></tr></thead>
+                <tbody id="filesTableBody"></tbody>
+              </table>
+              <p id="fileEmptyState" class="text-center text-muted py-6">暂无临时文件</p>
+            </div>
           </div>
         </section>

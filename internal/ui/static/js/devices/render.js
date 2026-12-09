@@ -4,7 +4,7 @@ import { attachDeviceCardEvents } from './actions.js';
 import { createDeviceCardHTML } from './render-card.js';
 import { createDeviceTableHTML, sortDevicesList } from './render-table.js';
 import { getHealthStatusMeta, getSyncStatusMeta } from './status-labels.js';
-import { mapCommandStatus } from '../commands.js';
+import { formatCommandKind, mapCommandStatus } from '../commands.js';
 
 export function getDeviceSyncStatus(d) {
   if (!d) return 'pending';
@@ -203,7 +203,7 @@ export function renderDashboardFocus() {
                 ${escapeHTML(mainReason)} ${escapeHTML(remaining)}
               </div>
               <div class="actionable-footer">
-                <a href="#/devices/${encodeURIComponent(d.id)}/health" class="btn btn-sm btn-outline-secondary">查看健康原因</a>
+                <a href="#/devices/${encodeURIComponent(d.id)}/health" class="btn btn-sm btn-secondary">查看健康原因</a>
               </div>
             </div>
           `;
@@ -217,17 +217,23 @@ export function renderDashboardFocus() {
     if (recents.length === 0) {
       setHTMLIfChanged(recentCommandsList, `<div class="text-muted dashboard-empty-center">暂无最近操作记录</div>`);
     } else {
-      setHTMLIfChanged(recentCommandsList, recents.map(c => `
+      const deviceNameById = new Map(
+        (state.devices || []).map(d => [d.id, (d.alias && d.alias.trim()) || d.hostname || d.id])
+      );
+      setHTMLIfChanged(recentCommandsList, recents.map(c => {
+        const deviceLabel = deviceNameById.get(c.device_id) || c.device_id;
+        return `
         <div class="recent-command-row">
           <div>
-            <div class="recent-command-title">${escapeHTML(c.kind)} · <span class="font-mono">${escapeHTML(c.device_id)}</span></div>
+            <div class="recent-command-title">${escapeHTML(formatCommandKind(c.kind))} · <span class="recent-command-device" title="${escapeHTML(c.device_id)}">${escapeHTML(deviceLabel)}</span></div>
             <div class="text-muted recent-command-time">${escapeHTML(new Date(c.created_at).toLocaleTimeString())}</div>
           </div>
           <div>
             <span class="status-badge" title="${escapeHTML(c.status)}">${escapeHTML(mapCommandStatus(c.status))}</span>
           </div>
         </div>
-      `).join(''));
+      `;
+      }).join(''));
     }
   }
 }

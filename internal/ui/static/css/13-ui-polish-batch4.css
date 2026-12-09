@@ -1,0 +1,356 @@
+/* Batch 4: Visual Polish, Modal Stacking, Onboarding Error State & Remaining Inline Style Extraction */
+
+/* Ensure confirm modal stacks cleanly above regular modals (e.g. share/transfer) */
+#confirmActionModal.modal-backdrop {
+  z-index: 1200;
+}
+
+/* Inline two-step confirmation inside native <dialog> top-layer */
+.inline-confirm-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+/* Dashboard compact inline health summary row */
+.dashboard-health-inline {
+  margin-bottom: 12px;
+}
+
+.recent-command-device {
+  font-weight: 500;
+}
+
+/* Onboarding claim token failure / expired state */
+.claim-token-status-bar.is-error {
+  border-color: var(--danger-border);
+  background: var(--danger-bg);
+}
+
+.claim-token-status-bar.is-error .pulse-dot {
+  background: var(--danger);
+  box-shadow: none;
+  animation: none;
+}
+
+.claim-token-status-bar.is-error #claimTokenCountdown {
+  color: var(--danger);
+}
+
+/* Modal sizing and shared modal helper classes */
+.modal-dialog-sm {
+  max-width: 450px;
+}
+
+.modal-dialog-md {
+  max-width: 480px;
+}
+
+.modal-dialog-share {
+  max-width: 520px;
+}
+
+.modal-body-center {
+  text-align: center;
+}
+
+.modal-subtitle-mono {
+  font-size: 0.75rem;
+  margin-top: 2px;
+}
+
+.modal-note-text {
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+  line-height: 1.5;
+  margin-bottom: 14px;
+}
+
+.modal-note-text strong {
+  color: var(--text-primary);
+}
+
+.github-device-block {
+  margin: 20px 0;
+}
+
+.github-user-code-label {
+  font-size: 0.85rem;
+  color: var(--text-muted);
+  margin-bottom: 6px;
+}
+
+.github-user-code-display {
+  font-size: 2rem;
+  font-weight: 700;
+  letter-spacing: 4px;
+  font-family: monospace;
+  color: var(--primary);
+}
+
+.github-copy-code-btn {
+  margin-top: 8px;
+}
+
+.github-verify-link {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+  padding: 8px 18px;
+}
+
+.github-verify-link svg {
+  margin-left: 6px;
+}
+
+.github-polling-status {
+  font-size: 0.85rem;
+}
+
+.github-polling-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  background: var(--primary);
+  border-radius: 50%;
+  margin-right: 6px;
+}
+
+.grant-form-box {
+  padding: 12px;
+  background: var(--surface-subtle);
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  margin-bottom: 16px;
+}
+
+.grant-section-title {
+  font-size: 0.84rem;
+  margin-bottom: 10px;
+  color: var(--text-primary);
+}
+
+.grant-list-title {
+  font-size: 0.84rem;
+  margin-bottom: 8px;
+  color: var(--text-secondary);
+}
+
+.grant-submit-btn {
+  width: 100%;
+  margin-top: 8px;
+}
+
+.grants-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.shared-user-row {
+  display: flex;
+  justify-content: space-between;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.login-logo-badge {
+  margin: 0 auto 12px;
+  width: 44px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--primary);
+  border-radius: 10px;
+}
+
+.login-remember-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0 18px;
+}
+
+.login-remember-label {
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.login-submit-btn {
+  width: 100%;
+  padding: 10px;
+  justify-content: center;
+}
+
+.btn-copy-shrink0 {
+  flex-shrink: 0;
+}
+
+/* Domain binding CNAME row default hidden */
+.domain-binding-cname-row {
+  display: none;
+}
+
+/* Connect info, connect check & SSH config export */
+.connect-header-row,
+.connect-wake-row,
+.connect-cmd-row,
+.connect-check-row,
+.ssh-export-header,
+.sync-preview-header,
+.sync-preview-key-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.connect-chip-group,
+.ssh-export-actions,
+.sync-preview-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.connect-wake-row {
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-color);
+}
+
+.connect-check-box {
+  padding: 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-color);
+  background: var(--surface-subtle);
+}
+
+.connect-check-box.is-passed {
+  border-color: var(--emerald);
+}
+
+.connect-check-box.is-failed {
+  border-color: var(--danger);
+}
+
+.connect-check-title {
+  font-weight: 600;
+}
+
+.connect-check-box.is-passed .connect-check-title {
+  color: var(--emerald);
+}
+
+.connect-check-box.is-failed .connect-check-title {
+  color: var(--danger);
+}
+
+.connect-check-row {
+  padding: 4px 0;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.connect-step-badge,
+.sync-preview-badge {
+  margin-left: 6px;
+}
+
+.connect-check-suggestion {
+  color: var(--amber);
+}
+
+.text-rose {
+  color: var(--danger);
+}
+
+.ssh-config-export-box {
+  margin-bottom: 16px;
+  padding: 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--surface-subtle);
+}
+
+.ssh-config-export-pre {
+  max-height: 260px;
+  overflow: auto;
+  white-space: pre;
+}
+
+/* Sync preview panel */
+.sync-preview-box {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--surface-subtle);
+}
+
+.sync-preview-box.is-error {
+  padding: 10px;
+  border-color: var(--danger);
+}
+
+.sync-preview-invalid {
+  border-left: 3px solid var(--danger);
+  padding: 8px 10px;
+  background: var(--danger-bg);
+}
+
+.sync-preview-invalid-title {
+  font-weight: 600;
+  color: var(--danger);
+}
+
+.sync-preview-keys {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sync-preview-key-row {
+  padding: 6px 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+}
+
+.sync-preview-actions {
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* Mobile polish: device card rename icon, +1 pill, and settings tab scroll hint */
+@media (max-width: 640px) {
+  .device-hostname {
+    flex: 0 1 auto;
+  }
+
+  .ip-more-btn {
+    position: relative;
+    z-index: 0;
+    background: transparent;
+    border-color: transparent;
+    padding: 0 8px;
+  }
+
+  .ip-more-btn::before {
+    content: "";
+    position: absolute;
+    inset: 9px 4px;
+    border-radius: 6px;
+    background: rgba(99, 102, 241, 0.16);
+    border: 1px solid rgba(99, 102, 241, 0.35);
+    z-index: -1;
+  }
+
+  .settings-tab-nav {
+    padding-right: 28px;
+    -webkit-mask-image: linear-gradient(to right, #000 84%, transparent 100%);
+    mask-image: linear-gradient(to right, #000 84%, transparent 100%);
+  }
+}

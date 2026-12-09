@@ -2,6 +2,7 @@ import { state } from '../state.js';
 import { apiFetch } from '../api.js';
 import { showToast, addLog, escapeHTML } from '../utils.js';
 import { requestOpenModal, requestCloseModal, registerModalCloseHook } from '../modals.js';
+import { openConfirmModal } from '../confirm-modal.js';
 import { fetchDevices } from './actions.js';
 import { renderDevices } from './render.js';
 
@@ -143,7 +144,13 @@ export async function handlePutGrantSubmit(e) {
 }
 
 export async function handleRevokeGrant(deviceId, userId) {
-  if (!confirm(`确认撤销用户 [${userId}] 对该设备的访问授权？`)) return;
+  const confirmed = await openConfirmModal({
+    title: '撤销设备访问授权',
+    message: `确认撤销用户 [${userId}] 对该设备的访问授权？`,
+    confirmText: '确认撤销',
+    tone: 'danger'
+  });
+  if (!confirmed) return;
 
   try {
     const res = await apiFetch(`${state.serverHost}/api/v1/devices/${deviceId}/grants/${userId}`, {
@@ -215,7 +222,14 @@ export async function handleTransferSubmit(e) {
     return;
   }
 
-  if (!confirm(`确认将设备所有权转移给用户 [${newOwnerId}]？\n\n转移后原所有者将默认失去该设备的管理权限。`)) return;
+  const confirmed = await openConfirmModal({
+    title: '转移设备所有权',
+    message: `确认将设备所有权转移给用户 [${newOwnerId}]？`,
+    detail: '转移后原所有者将默认失去该设备的管理权限。',
+    confirmText: '确认转移',
+    tone: 'danger'
+  });
+  if (!confirmed) return;
 
   const targetDeviceId = state.currentTransferDeviceId;
   try {
@@ -272,7 +286,7 @@ export async function loadDeviceDetailGrants(deviceId) {
     }
     const levelTextMap = { read: '只读 (Read)', operate: '操作 (Operate)', manage: '管理 (Manage)' };
     container.innerHTML = `<div class="shared-users-list">${grants.map(g => `
-      <div class="shared-user-row" style="display:flex; justify-content:space-between; padding:6px 0; border-bottom:1px solid var(--border-color);">
+      <div class="shared-user-row">
         <span class="font-mono text-xs">${escapeHTML(g.username || g.user_id)}</span>
         <span class="badge badge-secondary font-sm">${escapeHTML(levelTextMap[g.level] || g.level || 'read')}</span>
       </div>

@@ -253,3 +253,12 @@ func TestStaticAssetConditionalCaching(t *testing.T) {
 		t.Fatalf("index redirect changed: %d", redirect.Code)
 	}
 }
+
+func TestUIPolishBatch4(t *testing.T) {
+	t.Parallel()
+	cmd := exec.Command("node", "--test", "testdata/ui-polish-batch4.test.mjs")
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("ui polish batch 4 tests failed: %v\n%s", err, output)
+	}
+}

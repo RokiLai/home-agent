@@ -1,16 +1,5 @@
         <!-- 1. PAGE: DASHBOARD -->
         <section id="pageDashboard" class="page-view active">
-          <!-- Focus Bar: Health summary pills -->
-          <div class="content-panel mb-3">
-            <div class="panel-header">
-              <div class="panel-title-group">
-                <h2 class="panel-title">健康统计看板</h2>
-                <span class="panel-count" id="dashboardDeviceCount">0 台设备</span>
-              </div>
-              <div id="dashboardHealthStatsSummary" class="health-stats-summary-row"></div>
-            </div>
-          </div>
-
           <div class="dashboard-grid">
             <!-- Left: Quick Status & Device Overview -->
             <div class="dashboard-main-col">
@@ -18,14 +7,15 @@
                 <div class="panel-header">
                   <div class="panel-title-group">
                     <h2 class="panel-title">待处理与异常设备</h2>
-                    <span class="panel-count text-muted">离线与告警节点（最多10台）</span>
+                    <span class="panel-count" id="dashboardDeviceCount">0 台设备</span>
                   </div>
                   <a href="#/devices" class="btn btn-secondary btn-sm">进入设备管理 &rarr;</a>
                 </div>
+                <div id="dashboardHealthStatsSummary" class="health-stats-summary-row dashboard-health-inline"></div>
                 <div id="dashboardActionableList" class="actionable-device-list">
                   <!-- Actionable devices list rendered by renderDashboardFocus -->
                 </div>
-                <div id="dashboardDeviceSummary" class="device-summary-grid" style="display: none;">
+                <div id="dashboardDeviceSummary" class="device-summary-grid hidden">
                   <!-- Maintained for backward compatibility -->
                 </div>
               </div>

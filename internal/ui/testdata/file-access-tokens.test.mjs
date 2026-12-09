@@ -58,7 +58,7 @@ test('file token management uses real HTTP responses, native dialog focus, geome
     const check = await fetch(`${base}/api/v1/files`, { headers: { Authorization: `Bearer ${raw}` } }); assert.equal(check.status, 200);
     await click('#fileTokensClose'); await click('#fileTokensOpen'); await wait('document.getElementById("fileTokensList").querySelector("button")');
     assert.equal(await evaluate('document.getElementById("fileTokenSecret").textContent'), '');
-    await evaluate('window.confirm=()=>true'); await click('#fileTokensList button'); await wait('document.getElementById("fileTokensList").textContent.includes("已撤销")');
+    await click('#fileTokensList button'); await wait('document.querySelector("#fileTokensList button[data-confirm-revoke=\'true\']")'); await click('#fileTokensList button[data-confirm-revoke="true"]'); await wait('document.getElementById("fileTokensList").textContent.includes("已撤销")');
     const rejected = await fetch(`${base}/api/v1/files`, { headers: { Authorization: `Bearer ${raw}` } }); assert.equal(rejected.status, 401);
     assert.deepEqual(errors, []);
   } finally {

@@ -4,7 +4,9 @@ import { escapeHTML, copyToClipboard, showToast, addLog } from './utils.js';
 
 let activeModalId = null;
 let lastActiveElement = null;
+const modalStack = [];
 const modalCloseHooks = new Map();
+const STACKABLE_MODAL_IDS = new Set(['confirmActionModal']);
 
 export function registerModalCloseHook(modalId, onClose) {
   if (modalId && typeof onClose === 'function') {
@@ -22,6 +24,9 @@ export function getActiveModalId() {
 
 export function canOpenModal(modalId) {
   if (activeModalId && activeModalId !== modalId) {
+    if (STACKABLE_MODAL_IDS.has(modalId)) {
+      return true;
+    }
     showToast('请先完成或关闭当前操作', 'warn');
     return false;
   }
@@ -36,6 +41,9 @@ export function requestOpenModal(modalId, triggerEl) {
   const modal = document.getElementById(modalId);
   if (!modal) return false;
 
+  if (activeModalId && activeModalId !== modalId && STACKABLE_MODAL_IDS.has(modalId)) {
+    modalStack.push({ activeModalId, lastActiveElement });
+  }
   activeModalId = modalId;
   lastActiveElement = triggerEl || document.activeElement;
   if (document.body && document.body.classList) {
@@ -55,17 +63,25 @@ export function requestCloseModal(modalId) {
   }
 
   if (activeModalId === targetId) {
-    activeModalId = null;
-    if (document.body && document.body.classList) {
-      document.body.classList.remove('modal-open');
+    const returnFocusEl = lastActiveElement;
+    if (modalStack.length > 0) {
+      const parent = modalStack.pop();
+      activeModalId = parent.activeModalId;
+      lastActiveElement = parent.lastActiveElement;
+    } else {
+      activeModalId = null;
+      lastActiveElement = null;
+      if (document.body && document.body.classList) {
+        document.body.classList.remove('modal-open');
+      }
     }
 
     const hasBodyContains = document.body && typeof document.body.contains === 'function';
-    if (lastActiveElement && typeof lastActiveElement.focus === 'function' && (!hasBodyContains || document.body.contains(lastActiveElement))) {
+    if (returnFocusEl && typeof returnFocusEl.focus === 'function' && (!hasBodyContains || document.body.contains(returnFocusEl))) {
       try {
-        lastActiveElement.focus();
+        returnFocusEl.focus();
       } catch (_) {}
-    } else {
+    } else if (!activeModalId) {
       const pageTitle = document.getElementById('currentPageTitle');
       if (pageTitle && typeof pageTitle.focus === 'function') {
         try {
@@ -73,7 +89,9 @@ export function requestCloseModal(modalId) {
         } catch (_) {}
       }
     }
-    lastActiveElement = null;
+  } else {
+    const idx = modalStack.findIndex(item => item.activeModalId === targetId);
+    if (idx >= 0) modalStack.splice(idx, 1);
   }
 }
 
@@ -110,6 +128,7 @@ export function closeAllModals() {
     if (el) el.classList.add('hidden');
   });
   state.currentRenameDeviceId = '';
+  modalStack.length = 0;
   activeModalId = null;
   if (document.body && document.body.classList) {
     document.body.classList.remove('modal-open');
@@ -217,7 +236,7 @@ export function openIpModal(host, ipType, ips, triggerEl) {
       item.className = 'ip-modal-item';
       item.innerHTML = `
         <span class="ip-modal-text">${escapeHTML(ip)}</span>
-        <button class="btn btn-copy" style="flex-shrink:0;">复制</button>
+        <button class="btn btn-copy btn-copy-shrink0">复制</button>
       `;
       item.querySelector('.btn-copy').addEventListener('click', () => {
         copyToClipboard(ip, `${ipType} 地址已复制`);
