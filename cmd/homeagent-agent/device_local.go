@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"net"
@@ -280,12 +281,79 @@ func installAdminKey(key string) error {
 	return err
 }
 
-func applyKeys(r io.Reader) error {
+type applyKeysDryRunTarget struct {
+	Path string           `json:"path"`
+	Plan sshsync.SyncPlan `json:"plan"`
+}
+
+type applyKeysDryRunOutput struct {
+	DryRun  bool                    `json:"dry_run"`
+	Targets []applyKeysDryRunTarget `json:"targets"`
+}
+
+func runApplyKeys(args []string, r io.Reader, w io.Writer) error {
+	fs := flag.NewFlagSet("apply-keys", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	dryRun := fs.Bool("dry-run", false, "Preview authorized_keys changes without writing")
+	targetFile := fs.String("file", "", "Optional target authorized_keys file path")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	set, err := decodeKeySet(r)
+	if err != nil {
+		return err
+	}
+	primaryPath := strings.TrimSpace(*targetFile)
+	dropbearPath := ""
+	if primaryPath == "" {
+		primaryPath, err = authorizedKeysPath()
+		if err != nil {
+			return err
+		}
+		dropbearPath = daemon.DefaultDropbearKeysPath()
+	}
+	if !*dryRun {
+		return applyKeysToPaths(primaryPath, dropbearPath, set.Keys)
+	}
+	output, err := planKeysForPaths(primaryPath, dropbearPath, set.Keys)
+	if err != nil {
+		return err
+	}
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	return enc.Encode(output)
+}
+
+func decodeKeySet(r io.Reader) (sshsync.KeySet, error) {
 	var set sshsync.KeySet
 	dec := json.NewDecoder(io.LimitReader(r, 1<<20))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&set); err != nil {
-		return fmt.Errorf("decode keys: %w", err)
+		return sshsync.KeySet{}, fmt.Errorf("decode keys: %w", err)
+	}
+	return set, nil
+}
+
+func planKeysForPaths(primaryPath, dropbearPath string, keys []sshsync.Key) (applyKeysDryRunOutput, error) {
+	primaryPlan, err := sshsync.PlanManagedFile(primaryPath, keys)
+	if err != nil {
+		return applyKeysDryRunOutput{}, err
+	}
+	targets := []applyKeysDryRunTarget{{Path: primaryPath, Plan: primaryPlan}}
+	if dropbearPath != "" && dropbearPath != primaryPath {
+		dropbearPlan, err := sshsync.PlanManagedFile(dropbearPath, keys)
+		if err != nil {
+			return applyKeysDryRunOutput{}, fmt.Errorf("dropbear authorized_keys (%s): %w", dropbearPath, err)
+		}
+		targets = append(targets, applyKeysDryRunTarget{Path: dropbearPath, Plan: dropbearPlan})
+	}
+	return applyKeysDryRunOutput{DryRun: true, Targets: targets}, nil
+}
+
+func applyKeys(r io.Reader) error {
+	set, err := decodeKeySet(r)
+	if err != nil {
+		return err
 	}
 	path, err := authorizedKeysPath()
 	if err != nil {

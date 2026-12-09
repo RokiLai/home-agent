@@ -42,7 +42,7 @@ func main() {
 	case "version", "-v", "--version":
 		fmt.Printf("homeagent-agent %s (%s/%s)\n", version.GetAgent(), runtime.GOOS, runtime.GOARCH)
 	case "apply-keys":
-		err = applyKeys(os.Stdin)
+		err = runApplyKeys(os.Args[2:], os.Stdin, os.Stdout)
 	default:
 		usage()
 	}

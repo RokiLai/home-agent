@@ -177,7 +177,19 @@ func (s *Server) recoverQueuedCommands(deviceID string) {
 		}
 		return
 	}
+	now := time.Now().UTC()
 	for _, item := range items {
+		if item.ExpiredAt(now) {
+			_, _ = s.Commands.Cancel(item.ID)
+			if s.Log != nil {
+				s.Log.Info("queued_command_recovery_expired",
+					"device_id", deviceID,
+					"command_id", item.ID,
+					"kind", item.Kind,
+				)
+			}
+			continue
+		}
 		started, err := s.Commands.StartDispatch(item.ID)
 		if err != nil {
 			continue

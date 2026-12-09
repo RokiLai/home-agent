@@ -8,11 +8,56 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 )
 
+var fileMutexes sync.Map
+
+func acquireProcessLock(path string) func() {
+	clean := filepath.Clean(path)
+	muVal, _ := fileMutexes.LoadOrStore(clean, &sync.Mutex{})
+	mu := muVal.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
+}
+
+func validateTargetPath(path string) error {
+	if strings.TrimSpace(path) == "" || strings.ContainsRune(path, '\x00') {
+		return fmt.Errorf("invalid authorized_keys path")
+	}
+	return nil
+}
+
 // ApplyManagedFile 将 KeySet 安全写入 authorized_keys，并返回是否发生内容变化。
-// 该适配器不跟随符号链接，临时文件与目标位于同一目录，替换使用 os.Rename。
+// 该适配器不跟随符号链接，使用进程内与文件级并发锁，临时文件与目标位于同一目录，备份与目标替换均通过 os.Rename 原子完成。
 func ApplyManagedFile(path string, keys []Key) (bool, error) {
+	if err := validateTargetPath(path); err != nil {
+		return false, err
+	}
+	if _, err := validateKeySet(keys); err != nil {
+		return false, err
+	}
+	if info, err := os.Lstat(path); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			return false, fmt.Errorf("refuse to follow symlink: %s", path)
+		}
+	} else if !os.IsNotExist(err) {
+		return false, err
+	}
+
+	unlockProcess := acquireProcessLock(path)
+	defer unlockProcess()
+
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return false, err
+	}
+	unlockFile, err := lockFile(path + ".homeagent.lock")
+	if err != nil {
+		return false, err
+	}
+	defer unlockFile()
+
 	info, err := os.Lstat(path)
 	if err != nil {
 		if !os.IsNotExist(err) {
@@ -23,6 +68,7 @@ func ApplyManagedFile(path string, keys []Key) (bool, error) {
 	if info != nil && info.Mode()&os.ModeSymlink != 0 {
 		return false, fmt.Errorf("refuse to follow symlink: %s", path)
 	}
+
 	var original []byte
 	if info != nil {
 		original, err = os.ReadFile(path)
@@ -30,28 +76,52 @@ func ApplyManagedFile(path string, keys []Key) (bool, error) {
 			return false, err
 		}
 	}
-	updated, err := UpdateManagedBlock(original, keys)
+	plan, updated, err := PlanManagedBlock(original, keys)
 	if err != nil {
 		return false, err
 	}
-	if string(updated) == string(original) {
+	if !plan.Changed {
 		return false, nil
 	}
+
 	mode := os.FileMode(0600)
 	if info != nil {
 		mode = info.Mode().Perm()
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+	adminKeysOnly := strings.EqualFold(filepath.Base(path), "administrators_authorized_keys")
+
+	if info != nil {
+		if err := writeAtomicBackup(path+".homeagent.bak", original, mode, adminKeysOnly); err != nil {
+			return false, err
+		}
+	}
+	if err := writeAtomicFile(path, updated, mode, adminKeysOnly); err != nil {
 		return false, err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".authorized-keys-*")
+	syncDir(dir)
+	return true, nil
+}
+
+func writeAtomicBackup(backupPath string, content []byte, mode os.FileMode, adminKeysOnly bool) error {
+	if bakInfo, bakErr := os.Lstat(backupPath); bakErr == nil {
+		if bakInfo.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("refuse to follow backup symlink: %s", backupPath)
+		}
+	} else if !os.IsNotExist(bakErr) {
+		return bakErr
+	}
+	return writeAtomicFile(backupPath, content, mode, adminKeysOnly)
+}
+
+func writeAtomicFile(targetPath string, content []byte, mode os.FileMode, adminKeysOnly bool) error {
+	tmp, err := os.CreateTemp(filepath.Dir(targetPath), ".authorized-keys-*")
 	if err != nil {
-		return false, err
+		return err
 	}
 	tmpName := tmp.Name()
 	defer os.Remove(tmpName)
 	if err = tmp.Chmod(mode); err == nil {
-		_, err = tmp.Write(updated)
+		_, err = tmp.Write(content)
 	}
 	if err == nil {
 		err = tmp.Sync()
@@ -60,35 +130,12 @@ func ApplyManagedFile(path string, keys []Key) (bool, error) {
 		err = closeErr
 	}
 	if err != nil {
-		return false, err
+		return err
 	}
-	adminKeysOnly := strings.EqualFold(filepath.Base(path), "administrators_authorized_keys")
 	if err := applyWindowsPrivateACL(tmpName, adminKeysOnly); err != nil {
-		return false, err
+		return err
 	}
-	if info != nil {
-		backup := path + ".homeagent.bak"
-		if bakInfo, bakErr := os.Lstat(backup); bakErr == nil {
-			if bakInfo.Mode()&os.ModeSymlink != 0 {
-				return false, fmt.Errorf("refuse to follow backup symlink: %s", backup)
-			}
-		} else if !os.IsNotExist(bakErr) {
-			return false, bakErr
-		}
-		if err := os.WriteFile(backup, original, mode); err != nil {
-			return false, err
-		}
-		if err := os.Chmod(backup, mode); err != nil {
-			return false, err
-		}
-		if err := applyWindowsPrivateACL(backup, adminKeysOnly); err != nil {
-			return false, err
-		}
-	}
-	if err := os.Rename(tmpName, path); err != nil {
-		return false, err
-	}
-	return true, nil
+	return os.Rename(tmpName, targetPath)
 }
 
 func applyWindowsPrivateACL(path string, adminKeysOnly bool) error {

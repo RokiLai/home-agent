@@ -108,6 +108,27 @@ func (c Command) Terminal() bool {
 	return false
 }
 
+// AllowsOfflineQueue 返回该类任务是否允许在设备离线时自动重排队。
+// 关机属于高风险即时操作，离线时不自动重排队；升级与密钥同步允许按策略在重连后收敛（受 TTL 限制）。
+func (k Kind) AllowsOfflineQueue() bool {
+	return k != KindShutdown
+}
+
+// ExpiredAt 基于服务端时钟判断任务在排队或等待阶段是否已超过有效期。
+func (c Command) ExpiredAt(now time.Time) bool {
+	if c.FinishDeadline != nil && !now.Before(*c.FinishDeadline) {
+		return true
+	}
+	ttl := c.TimeoutPolicy.Finish
+	if ttl <= 0 {
+		ttl = 5 * time.Minute
+	}
+	if !c.CreatedAt.IsZero() && !now.Before(c.CreatedAt.Add(ttl)) {
+		return true
+	}
+	return false
+}
+
 type CreateRequest struct {
 	Kind           Kind
 	DeviceID       string

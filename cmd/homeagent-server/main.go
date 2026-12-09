@@ -32,7 +32,7 @@ import (
 	"homeagent/internal/versionstatus"
 )
 
-const serverUsageLine = "usage: homeagent-server <serve|devices|rename|sync|ssh-test|wake|shutdown|ipv6|upgrade|self-upgrade|version> [flags] [device-id|alias] [alias]"
+const serverUsageLine = "usage: homeagent-server <serve|devices|rename|sync|ssh-test|wake|shutdown|ipv6|upgrade|self-upgrade|backup|restore|version> [flags] [device-id|alias] [alias]"
 
 type cliHandlers struct {
 	serve       func(config) error
@@ -44,6 +44,8 @@ type cliHandlers struct {
 	ipv6        func(config, []string) error
 	upgrade     func(config, []string) error
 	selfUpgrade func([]string) error
+	backup      func([]string, io.Writer) error
+	restore     func([]string, io.Writer) error
 }
 
 func defaultCLIHandlers() cliHandlers {
@@ -57,6 +59,8 @@ func defaultCLIHandlers() cliHandlers {
 		ipv6:        ipv6Command,
 		upgrade:     upgradeCommand,
 		selfUpgrade: selfUpgradeCommand,
+		backup:      backupCommand,
+		restore:     restoreCommand,
 	}
 }
 
@@ -73,6 +77,20 @@ func runCLI(args []string, stdout, stderr io.Writer, handlers cliHandlers) int {
 	}
 	if subcommand == "self-upgrade" {
 		if err := handlers.selfUpgrade(restArgs); err != nil {
+			fmt.Fprintln(stderr, "homeagent-server:", err)
+			return 1
+		}
+		return 0
+	}
+	if subcommand == "backup" {
+		if err := handlers.backup(restArgs, stdout); err != nil {
+			fmt.Fprintln(stderr, "homeagent-server:", err)
+			return 1
+		}
+		return 0
+	}
+	if subcommand == "restore" {
+		if err := handlers.restore(restArgs, stdout); err != nil {
 			fmt.Fprintln(stderr, "homeagent-server:", err)
 			return 1
 		}
