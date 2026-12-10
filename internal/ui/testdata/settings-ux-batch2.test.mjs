@@ -183,3 +183,76 @@ test('removes settings-network dead code and inline styles in pages-settings.htm
   assert.match(tpl, /id="agentManageDevicesLink"[^>]*href="#\/devices"/);
   assert.match(css, /grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
 });
+
+test('loadServerNetworkSettings preserves resolved interface and address during background refresh', async () => {
+  const { state } = await import('../static/js/state.js');
+  const { loadServerNetworkSettings } = await import('../static/js/settings-network.js');
+
+  const endpointInput = makeNode({ id: 'serverIPv6EndpointInput', value: '' });
+  const badge = makeNode({ id: 'serverNetworkStatusBadge', textContent: '探测中', className: 'badge' });
+  const iface = makeNode({ id: 'serverNetworkResolvedInterface', textContent: '-' });
+  const address = makeNode({ id: 'serverNetworkResolvedAddress', textContent: '未解析' });
+  const message = makeNode({ id: 'serverNetworkDetectionMessage', textContent: '' });
+
+  const savedDocument = globalThis.document;
+  const savedFetch = globalThis.fetch;
+  const savedState = { ...state };
+
+  const pendingResponses = [];
+  globalThis.document = {
+    getElementById: id => ({
+      serverIPv6EndpointInput: endpointInput,
+      serverNetworkStatusBadge: badge,
+      serverNetworkResolvedInterface: iface,
+      serverNetworkResolvedAddress: address,
+      serverNetworkDetectionMessage: message
+    }[id] || null)
+  };
+  globalThis.fetch = async (url) => {
+    if (String(url).endsWith('/api/v1/server/network')) {
+      return new Response(JSON.stringify({ status: 'standalone_detector' }), { status: 200 });
+    }
+    return new Promise((resolve) => {
+      pendingResponses.push(resolve);
+    });
+  };
+
+  try {
+    state.serverHost = '';
+    const firstLoad = loadServerNetworkSettings();
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(iface.textContent, '探测中', 'cold load should display probing placeholder');
+    assert.equal(address.textContent, '探测中', 'cold load address should display probing placeholder');
+
+    pendingResponses.shift()(new Response(JSON.stringify({
+      status: 'ready',
+      resolved_interface: 'en0',
+      resolved_address: '240e:390:1::100'
+    }), { status: 200 }));
+    await firstLoad;
+
+    assert.equal(iface.textContent, 'en0');
+    assert.equal(address.textContent, '240e:390:1::100');
+    assert.equal(badge.textContent, '探测正常');
+
+    const secondLoad = loadServerNetworkSettings();
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(iface.textContent, 'en0', 'background refresh must not overwrite resolved interface with 探测中');
+    assert.equal(address.textContent, '240e:390:1::100', 'background refresh must not overwrite resolved address with 探测中');
+    assert.equal(badge.textContent, '探测正常');
+
+    pendingResponses.shift()(new Response(JSON.stringify({
+      status: 'ready',
+      resolved_interface: 'eth0',
+      resolved_address: '240e:390:1::200'
+    }), { status: 200 }));
+    await secondLoad;
+
+    assert.equal(iface.textContent, 'eth0');
+    assert.equal(address.textContent, '240e:390:1::200');
+  } finally {
+    globalThis.document = savedDocument;
+    globalThis.fetch = savedFetch;
+    Object.assign(state, savedState);
+  }
+});
