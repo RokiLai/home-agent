@@ -362,7 +362,7 @@ export function registerFeatureLayoutTests(test, ctx) {
 
   test('9. Server network resolves interface and IPv6 automatically without editable selectors', async () => {
     await evalJS(`window.location.hash = '#/settings/network';`);
-    await waitFor('document.getElementById("serverNetworkResolvedInterface").textContent === "en0"');
+    await waitFor('Boolean(document.querySelector("#settingsSecNetwork.active")) && document.getElementById("serverNetworkResolvedInterface").textContent === "en0" && document.getElementById("serverNetworkResolvedAddress").textContent === "240e:390:1::100"');
     const result = await evalJS(`(() => ({
       legacyInput: Boolean(document.getElementById('serverNetworkInterfaceInput')),
       legacyRecordsInput: Boolean(document.getElementById('serverNetworkRecordsInput')),

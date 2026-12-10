@@ -2,6 +2,8 @@ import { state } from './state.js';
 import { showToast } from './utils.js';
 import { apiFetch } from './api.js';
 
+let detectRequestSeq = 0;
+
 function updateServerIPv6EndpointURL() {
   const input = document.getElementById('serverIPv6EndpointInput');
   if (!input) return;
@@ -75,21 +77,29 @@ function renderServerNetworkStatus(data) {
 }
 
 async function detectServerNetwork(interactive = false) {
+  const reqSeq = ++detectRequestSeq;
   const ifaceEl = document.getElementById('serverNetworkResolvedInterface');
   const addressEl = document.getElementById('serverNetworkResolvedAddress');
   const messageEl = document.getElementById('serverNetworkDetectionMessage');
   const badgeEl = document.getElementById('serverNetworkStatusBadge');
 
-  if (ifaceEl) ifaceEl.textContent = '探测中';
-  if (addressEl) addressEl.textContent = '探测中';
-  if (badgeEl) {
-    badgeEl.className = 'badge badge-info settings-status-badge';
-    badgeEl.textContent = '探测中';
+  const curIface = ifaceEl ? ifaceEl.textContent.trim() : '';
+  const curAddr = addressEl ? addressEl.textContent.trim() : '';
+  const hasResolved = Boolean(curIface && curIface !== '-' && curIface !== '探测中' && curAddr && curAddr !== '未解析' && curAddr !== '探测中');
+
+  if (interactive || !hasResolved) {
+    if (ifaceEl) ifaceEl.textContent = '探测中';
+    if (addressEl) addressEl.textContent = '探测中';
+    if (badgeEl) {
+      badgeEl.className = 'badge badge-info settings-status-badge';
+      badgeEl.textContent = '探测中';
+    }
   }
 
   try {
     const res = await apiFetch(`${state.serverHost}/api/v1/server/network/candidates`);
     const data = await res.json();
+    if (reqSeq !== detectRequestSeq) return false;
     if (!res.ok || data.status !== 'ready') {
       if (ifaceEl) ifaceEl.textContent = data.resolved_interface || '-';
       if (addressEl) addressEl.textContent = '未解析';
@@ -119,6 +129,7 @@ async function detectServerNetwork(interactive = false) {
     }
     return true;
   } catch (err) {
+    if (reqSeq !== detectRequestSeq) return false;
     if (ifaceEl) ifaceEl.textContent = '-';
     if (addressEl) addressEl.textContent = '未解析';
     const errMsg = `探测异常: ${err.message}`;
