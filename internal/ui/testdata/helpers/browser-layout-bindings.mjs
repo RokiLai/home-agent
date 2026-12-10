@@ -122,24 +122,25 @@ export function registerBindingLayoutTests(test, ctx) {
       await waitFor('document.getElementById("loginOverlay").classList.contains("hidden")');
     }
     await evalJS(`window.location.hash = '#/devices';`);
-    await waitFor('document.querySelectorAll(".device-card").length === 3');
+    await setViewport(1280, 800, false);
+    await waitFor('document.querySelectorAll(".device-table-row").length === 3');
 
     for (const viewport of [
-      { width: 1280, height: 800, mobile: false, scale: 1 },
-      { width: 360, height: 640, mobile: true, scale: 1 },
-      { width: 360, height: 480, mobile: true, scale: 2 }
+      { width: 1280, height: 800, mobile: false, scale: 1, itemSel: '.device-table-row' },
+      { width: 360, height: 640, mobile: true, scale: 1, itemSel: '.device-card' },
+      { width: 360, height: 480, mobile: true, scale: 2, itemSel: '.device-card' }
     ]) {
       await setViewport(viewport.width, viewport.height, viewport.mobile);
       await ctx.cdp.send('Emulation.setEmulatedOSTextScale', { scale: viewport.scale }, ctx.targetSessionId);
       await evalJS(`(() => {
-        const button = document.querySelector('.device-card .btn-more-actions');
-        button.scrollIntoView({ block: 'end' });
+        const button = document.querySelector('${viewport.itemSel} .btn-more-actions');
+        button.scrollIntoView({ block: 'center' });
         button.click();
       })()`);
-      await waitFor('document.querySelector(".device-card .device-dropdown-menu.is-open")');
+      await waitFor(`document.querySelector("${viewport.itemSel} .device-dropdown-menu.is-open")`);
 
       const layout = await evalJS(`(() => {
-        const menu = document.querySelector('.device-card .device-dropdown-menu.is-open');
+        const menu = document.querySelector('${viewport.itemSel} .device-dropdown-menu.is-open');
         const items = [...menu.querySelectorAll('.dropdown-item')];
         const bounds = menu.getBoundingClientRect();
         const columns = items.map(item => ({
@@ -166,11 +167,11 @@ export function registerBindingLayoutTests(test, ctx) {
           lastHit: hit === items.at(-1) || items.at(-1).contains(hit),
           pageWidth: document.documentElement.scrollWidth,
           clientWidth: document.documentElement.clientWidth,
-          expanded: document.querySelector('.device-card .btn-more-actions').getAttribute('aria-expanded')
+          expanded: document.querySelector('${viewport.itemSel} .btn-more-actions').getAttribute('aria-expanded')
         };
       })()`);
       const context = `${viewport.width}x${viewport.height} at ${viewport.scale}x text scale`;
-      assert.equal(layout.count, 8, `all online menu actions must render at ${context}`);
+      assert.equal(layout.count, 9, `all online menu actions (including rename) must render at ${context}`);
       assert.equal(layout.expanded, 'true', `menu trigger must report expanded at ${context}`);
       assert.ok(parseFloat(layout.focusOutline) >= 2, `keyboard focus must be visible at ${context}: ${layout.focusOutline}`);
       assert.ok(layout.coloredRowBackgrounds.every(color => color === 'rgba(0, 0, 0, 0)'), `semantic rows must use a common transparent resting surface at ${context}`);
@@ -182,15 +183,60 @@ export function registerBindingLayoutTests(test, ctx) {
       assert.ok(layout.top >= 7 && layout.left >= 7 && layout.right <= viewport.width - 7 && layout.bottom <= viewport.height - 7, `menu must fit viewport at ${context}: ${JSON.stringify(layout)}`);
       assert.ok(layout.lastVisible && layout.lastHit, `last menu action must remain reachable at ${context}`);
       assert.ok(layout.pageWidth <= layout.clientWidth + 1, `menu must not cause page overflow at ${context}`);
-      await evalJS(`document.querySelector('.device-card .btn-more-actions').click()`);
+      await evalJS(`document.querySelector('${viewport.itemSel} .btn-more-actions').click()`);
     }
     const offlineMenu = await evalJS(`({
       count: document.querySelectorAll('#dropdown-dev-test-3 .dropdown-item').length,
       shutdownDisabled: document.querySelector('#dropdown-dev-test-3 .btn-menu-shutdown').disabled
     })`);
-    assert.equal(offlineMenu.count, 7, 'offline device menu must omit duplicate wake item');
+    assert.equal(offlineMenu.count, 8, 'offline device menu must omit duplicate wake item');
     assert.equal(offlineMenu.shutdownDisabled, true, 'offline device shutdown must remain disabled');
     await ctx.cdp.send('Emulation.setEmulatedOSTextScale', { scale: 1 }, ctx.targetSessionId);
+    for (const desktopVP of [
+      { width: 1280, height: 800 },
+      { width: 1280, height: 640 }
+    ]) {
+      await setViewport(desktopVP.width, desktopVP.height, false);
+      await evalJS(`(() => {
+        window.scrollTo(0, 0);
+        document.querySelector('.device-table-row .btn-more-actions').click();
+      })()`);
+      await waitFor('document.querySelector(".device-table-row .device-dropdown-menu.is-open")');
+      const topCheck = await evalJS(`(() => {
+        const menu = document.querySelector('.device-table-row .device-dropdown-menu.is-open');
+        const bounds = menu.getBoundingClientRect();
+        const firstItem = menu.querySelector('.dropdown-item');
+        const first = firstItem.getBoundingClientRect();
+        const hit = document.elementFromPoint(first.left + first.width / 2, first.top + first.height / 2);
+        return {
+          top: bounds.top,
+          bottom: bounds.bottom,
+          firstTop: first.top,
+          firstHit: hit === firstItem || firstItem.contains(hit),
+          scrollHeight: menu.scrollHeight,
+          clientHeight: menu.clientHeight,
+          colorScheme: getComputedStyle(menu).colorScheme
+        };
+      })()`);
+      const label = `un-scrolled Row 1 desktop ${desktopVP.width}x${desktopVP.height}`;
+      assert.ok(topCheck.top >= 7 && topCheck.bottom <= desktopVP.height - 7, `${label} menu must stay inside viewport: ${JSON.stringify(topCheck)}`);
+      assert.ok(topCheck.firstTop >= topCheck.top - 1 && topCheck.firstHit, `${label} first menu item must not clip off top: ${JSON.stringify(topCheck)}`);
+      if (desktopVP.height >= 800) {
+        assert.ok(topCheck.scrollHeight <= topCheck.clientHeight + 1, `${label} compact menu must fit without scroll: ${JSON.stringify(topCheck)}`);
+      }
+      assert.match(topCheck.colorScheme, /light/, `${label} menu must inherit light color-scheme by default`);
+      await evalJS(`document.querySelector('.device-table-row .btn-more-actions').click()`);
+    }
+
+    // Verify dropdown inherits dark color-scheme after theme toggle
+    await evalJS(`document.getElementById('themeToggleBtn').click();`);
+    await evalJS(`document.querySelector('.device-table-row .btn-more-actions').click();`);
+    await waitFor('document.querySelector(".device-table-row .device-dropdown-menu.is-open")');
+    const darkScheme = await evalJS(`getComputedStyle(document.querySelector('.device-table-row .device-dropdown-menu.is-open')).colorScheme`);
+    assert.match(darkScheme, /dark/, 'menu must inherit dark color-scheme when dark theme is active');
+    await evalJS(`document.querySelector('.device-table-row .btn-more-actions').click();`);
+    await evalJS(`document.getElementById('themeToggleBtn').click();`);
+
     assert.equal(runtimeErrors.length, 0, `menu interaction must not emit runtime errors: ${runtimeErrors.join('; ')}`);
   });
 }

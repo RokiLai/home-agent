@@ -3,15 +3,36 @@ import fs from 'node:fs';
 import path from 'node:path';
 export function registerFeatureLayoutTests(test, ctx) {
   const { evalJS, waitFor, setViewport, serverUrl, runtimeErrors } = ctx;
-  test('6. Device card header layout and health detail click hit across viewports and 200% text scale', async () => {
+  test('6. Device table default on desktop, card layout across viewports, and health detail modal', async () => {
+    await evalJS(`window.location.hash = '#/devices';`);
+    await new Promise(r => setTimeout(r, 100));
+
+    // Desktop defaults cleanly to table view without horizontal overflow
+    await setViewport(1280, 800, false);
+    await ctx.cdp.send('Emulation.setEmulatedOSTextScale', { scale: 1 }, ctx.targetSessionId);
+    const tableCheck = await evalJS(`(() => {
+      const rows = document.querySelectorAll('.device-table-row');
+      const container = document.getElementById('deviceContainer');
+      return {
+        rowCount: rows.length,
+        containerScrollW: container ? container.scrollWidth : 0,
+        containerClientW: container ? container.clientWidth : 0,
+        pageOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1
+      };
+    })()`);
+    assert.ok(tableCheck.rowCount > 0, 'Desktop default view must render .device-table-row rows');
+    assert.ok(tableCheck.containerScrollW <= tableCheck.containerClientW + 1, 'Desktop device table must not overflow container');
+    assert.equal(tableCheck.pageOverflow, false, 'Desktop device table must not overflow page');
+
+    // Switch to card view on desktop to verify card header geometry alongside mobile viewports
+    await evalJS(`document.querySelector('#deviceViewToggle [data-view="cards"]')?.click();`);
+    await waitFor('document.querySelectorAll(".device-card").length > 0');
+
     const testViewports = [
       { width: 1280, height: 800, mobile: false, name: 'Desktop 1280x800' },
       { width: 390, height: 844, mobile: true, name: 'iPhone 390x844' },
       { width: 360, height: 640, mobile: true, name: 'Mobile Min 360x640' }
     ];
-
-    await evalJS(`window.location.hash = '#/devices';`);
-    await new Promise(r => setTimeout(r, 100));
 
     for (const vp of testViewports) {
       await setViewport(vp.width, vp.height, vp.mobile);
@@ -102,6 +123,8 @@ export function registerFeatureLayoutTests(test, ctx) {
       }
     }
 
+    // Restore default desktop table view preference
+    await evalJS(`document.querySelector('#deviceViewToggle [data-view="table"]')?.click();`);
     // Reset scale
     await ctx.cdp.send('Emulation.setEmulatedOSTextScale', { scale: 1 }, ctx.targetSessionId);
     await setViewport(360, 640, true);
@@ -319,7 +342,7 @@ export function registerFeatureLayoutTests(test, ctx) {
           };
         })()
       `);
-      assert.equal(geometry.panelIndex, 1, 'Version panel must be the second settings content panel');
+      assert.equal(geometry.panelIndex, 0, 'Version panel must be the first settings panel under general');
       assert.equal(geometry.channelCount, 2, 'Server and Agent must render as two independent regions');
       assert.ok(geometry.formWidth <= 960.5, `Version form must keep max 960px alignment at ${viewport.width}px`);
       if (!viewport.mobile) {

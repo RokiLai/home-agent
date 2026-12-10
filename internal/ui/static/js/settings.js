@@ -8,16 +8,16 @@ import { loadServerDomainBindings } from './settings-domain-bindings.js';
 import { loadVersionStatus, initVersionStatusEvents } from './settings-version.js';
 import { loadServerNetworkSettings, initServerNetworkEvents } from './settings-network.js';
 import { syncTablistSelection } from './a11y.js';
+import { normalizeSettingsSection } from './router.js';
 
 export function switchSettingsSection(sectionName) {
-  const validSections = ['general', 'version', 'network', 'files', 'users', 'github', 'about'];
-  const sectionRaw = sectionName || 'general';
-  const isAll = sectionRaw === 'all';
-  let section = isAll ? 'all' : (validSections.includes(sectionRaw) ? sectionRaw : 'general');
+  const normalized = normalizeSettingsSection(sectionName);
+  const isAll = normalized === 'all';
+  let section = normalized;
   const isNonOwner = Boolean(state.currentUser && state.currentUser.role && state.currentUser.role !== 'owner');
 
-  // RBAC fallback protection: non-owner cannot switch to users or github section
-  if ((section === 'users' || section === 'github') && isNonOwner) {
+  // RBAC fallback protection: non-owner cannot switch to access section
+  if (section === 'access' && isNonOwner) {
     section = 'general';
   }
   state.currentSettingsSection = section;
@@ -25,15 +25,18 @@ export function switchSettingsSection(sectionName) {
   // Toggle section visibility
   const sections = document.querySelectorAll('.settings-section');
   sections.forEach(sec => {
+    const secGroup = sec.dataset?.group || '';
     const secSection = (sec.dataset && sec.dataset.section) || (sec.id ? sec.id.replace('settingsSec', '').toLowerCase() : '');
-    if (section === 'all') {
-      if ((secSection === 'users' || secSection === 'github') && isNonOwner) {
+    const isOwnerOnly = secGroup === 'access' || secSection === 'users' || secSection === 'github';
+    if (isAll) {
+      if (isOwnerOnly && isNonOwner) {
         sec.classList.remove('active');
       } else {
         sec.classList.add('active');
       }
     } else {
-      if (secSection === section) {
+      const matches = secGroup ? (secGroup === section) : (secSection === section);
+      if (matches && !(isOwnerOnly && isNonOwner)) {
         sec.classList.add('active');
       } else {
         sec.classList.remove('active');
@@ -49,20 +52,18 @@ export function switchSettingsSection(sectionName) {
   });
 
   // On demand data loading
-  if (section === 'version' || section === 'about' || section === 'all') {
+  if (section === 'general' || section === 'all') {
     loadVersionStatus();
+    loadFileSettings().catch(() => {});
   }
   if (section === 'network' || section === 'all') {
     loadServerDomainBindings();
     loadServerNetworkSettings();
   }
-  if (section === 'files' || section === 'all') {
-    loadFileSettings().catch(() => {});
-  }
-  if ((section === 'users' || section === 'all') && state.currentUser && state.currentUser.role === 'owner') {
+  if ((section === 'access' || section === 'all') && state.currentUser && state.currentUser.role === 'owner') {
     fetchUsersList();
   }
-  if ((section === 'github' || section === 'all') && (!state.currentUser || !state.currentUser.role || state.currentUser.role === 'owner')) {
+  if ((section === 'access' || section === 'all') && (!state.currentUser || !state.currentUser.role || state.currentUser.role === 'owner')) {
     fetchGitHubStatus();
   }
 }

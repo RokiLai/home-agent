@@ -55,10 +55,10 @@ function setupConfirmModalDOM(extraIds = []) {
   return map;
 }
 
-test('settings template places serverDomainBindings under network and defaults route to general', async () => {
+test('settings template places serverDomainBindings under network and general only fetches general loaders', async () => {
   const html = await readIndexHTML();
-  const secGeneral = html.match(/<div id="settingsSecGeneral"[\s\S]*?(?=<div id="settingsSecVersion")/i)?.[0] || '';
-  const secNetwork = html.match(/<div id="settingsSecNetwork"[\s\S]*?(?=<div id="settingsSecFiles")/i)?.[0] || '';
+  const secGeneral = html.match(/<div id="settingsSecGeneral"[\s\S]*?(?=<div id="settingsSecAbout")/i)?.[0] || '';
+  const secNetwork = html.match(/<div id="settingsSecNetwork"[\s\S]*?(?=<div id="settingsSecUsers")/i)?.[0] || '';
   assert.doesNotMatch(secGeneral, /id="serverDomainBindings"/);
   assert.match(secNetwork, /id="serverDomainBindings"/);
   assert.match(secNetwork, /id="serverDomainBindingExistingRecord"/);
@@ -73,14 +73,16 @@ test('settings template places serverDomainBindings under network and defaults r
   const { state } = await import('../static/js/state.js');
   const savedState = { ...state };
 
-  const secGenNode = makeNode({ dataset: { section: 'general' }, className: 'settings-section' });
-  const secNetNode = makeNode({ dataset: { section: 'network' }, className: 'settings-section' });
+  const secGenNode = makeNode({ dataset: { section: 'general', group: 'general' }, className: 'settings-section' });
+  const secVerNode = makeNode({ dataset: { section: 'version', group: 'general' }, className: 'settings-section' });
+  const secNetNode = makeNode({ dataset: { section: 'network', group: 'network' }, className: 'settings-section' });
   const tabGenNode = makeNode({ dataset: { section: 'general' }, className: 'settings-tab' });
   const tabNetNode = makeNode({ dataset: { section: 'network' }, className: 'settings-tab' });
+  const versionRefreshBtn = makeNode({ id: 'versionRefreshBtn' });
   globalThis.document = {
-    getElementById: () => null,
+    getElementById: id => (id === 'versionRefreshBtn' ? versionRefreshBtn : null),
     querySelectorAll: sel => {
-      if (sel === '.settings-section') return [secGenNode, secNetNode];
+      if (sel === '.settings-section') return [secVerNode, secGenNode, secNetNode];
       if (sel === '.settings-tab') return [tabGenNode, tabNetNode];
       return [];
     }
@@ -92,7 +94,8 @@ test('settings template places serverDomainBindings under network and defaults r
     assert.equal(rootRoute.section, 'general');
     switchSettingsSection(rootRoute.section);
     await new Promise(r => setTimeout(r, 15));
-    assert.equal(requestedUrls.length, 0, 'opening general settings must not eagerly fetch other sections');
+    assert.equal(requestedUrls.some(u => u.includes('/domain-bindings') || u.includes('/users') || u.includes('/github')), false, 'opening general settings must not eagerly fetch network or access sections');
+    assert.equal(secVerNode.classList.contains('active'), true);
     assert.equal(secGenNode.classList.contains('active'), true);
     assert.equal(secNetNode.classList.contains('active'), false);
   } finally {
@@ -100,9 +103,9 @@ test('settings template places serverDomainBindings under network and defaults r
   }
 });
 
-test('non-owner RBAC hides GitHub tab/section, surfaces readonly hints, and avoids hanging GitHub fetch', async () => {
+test('non-owner RBAC hides access tab/sections, surfaces readonly hints, and avoids hanging GitHub fetch', async () => {
   const ids = [
-    'settingsTabUsers', 'settingsTabGithub', 'settingsSecUsers', 'settingsSecGithub',
+    'settingsTabAccess', 'settingsSecUsers', 'settingsSecGithub',
     'serverDomainBindingsReadonlyHint', 'serverDomainBindingCreateForm',
     'serverDomainBindingType', 'serverDomainBindingInput', 'serverDomainBindingTargetInput',
     'serverDomainBindingProxied', 'serverDomainBindingExistingRecord', 'btnCreateServerDomainBinding',
@@ -144,7 +147,7 @@ test('non-owner RBAC hides GitHub tab/section, surfaces readonly hints, and avoi
   try {
     state.currentUser = { id: 'u2', username: 'alice', role: 'admin' };
     updateRBACVisibility();
-    assert.equal(map.get('settingsTabGithub').classList.contains('hidden'), true);
+    assert.equal(map.get('settingsTabAccess').classList.contains('hidden'), true);
     assert.equal(map.get('settingsSecGithub').classList.contains('hidden'), true);
     assert.equal(map.get('serverDomainBindingsReadonlyHint').classList.contains('hidden'), false);
     assert.equal(map.get('serverDomainBindingCreateForm').classList.contains('hidden'), true);

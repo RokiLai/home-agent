@@ -2,51 +2,52 @@ import { state } from './state.js';
 import { fetchOrRefreshClaimToken, beginOnboardingWatch } from './onboarding.js';
 
 export const pageMeta = {
-  dashboard: {
-    title: '首页概览',
-    desc: '全网健康统计看板、待处理异常设备与最近操作'
-  },
   devices: {
-    title: '设备管理',
-    desc: '已接入主机的集中控制、配置同步与快捷操作'
-  },
-  commands: {
-    title: '操作记录',
-    desc: '控制命令的投递、接受与最终执行状态'
+    title: '设备',
+    desc: '管理已接入主机、SSH 连接与运行状态'
   },
   files: {
     title: '文件中转',
-    desc: '临时文件上传、下载与限时链接管理'
+    desc: '临时文件上传、下载与限时分享'
+  },
+  commands: {
+    title: '操作记录',
+    desc: '控制命令下发与执行状态'
   },
   settings: {
     title: '系统设置',
-    desc: '管理员会话与服务端通信参数配置'
+    desc: '版本更新、网络域名与权限配置'
   },
   deviceDetail: {
     title: '设备详情',
-    desc: '设备运行概览、健康诊断、配置访问与操作'
+    desc: '运行状态、连接访问与设备配置'
   },
   onboarding: {
-    title: '快速接入向导',
-    desc: '单行命令零配置自动注册与守护进程自启'
-  },
-  users: {
-    title: '用户与权限管理',
-    desc: '多用户账号、角色分配、权限审计与登录安全'
-  },
-  github: {
-    title: 'GitHub 凭据同步',
-    desc: '统一 OAuth 授权、SSH Key 分发与 GitHub CLI Token 同步'
+    title: '接入新设备',
+    desc: '单行命令自动注册并启动守护进程'
   }
 };
 
-const validDetailSections = new Set(['overview', 'health', 'ssh', 'network', 'commands', 'settings']);
-const validSettingsSections = new Set(['all', 'general', 'version', 'network', 'files', 'users', 'github', 'about']);
+const knownDetailSections = new Set(['overview', 'health', 'ssh', 'network', 'commands', 'settings']);
+
+export function normalizeDetailSection(raw) {
+  if (raw === 'network' || raw === 'settings') return 'network';
+  if (raw === 'commands') return 'commands';
+  return 'overview';
+}
+
+export function normalizeSettingsSection(raw) {
+  if (raw === 'network') return 'network';
+  if (raw === 'access' || raw === 'users' || raw === 'github') return 'access';
+  if (raw === 'all') return 'all';
+  return 'general';
+}
 
 export function navigateDeviceDetailSection(section) {
   const deviceId = state.currentDetailDeviceId;
-  if (!deviceId || !validDetailSections.has(section)) return false;
-  window.location.hash = `#/devices/${encodeURIComponent(deviceId)}/${section}`;
+  if (!deviceId || !knownDetailSections.has(section)) return false;
+  const normalized = normalizeDetailSection(section);
+  window.location.hash = `#/devices/${encodeURIComponent(deviceId)}/${normalized}`;
   return true;
 }
 
@@ -56,14 +57,13 @@ if (typeof window !== 'undefined') {
 
 export function parseRoute(hashString) {
   const clean = (hashString || '').replace(/^#\/?/, '').trim();
-  if (!clean) return { page: 'dashboard', deviceId: null, section: null };
+  if (!clean) return { page: 'devices', deviceId: null, section: null };
   const parts = clean.split('/').filter(Boolean);
   const root = parts[0];
 
   if (root === 'devices') {
     if (parts.length >= 2) {
-      const rawSection = parts[2] || 'overview';
-      const section = validDetailSections.has(rawSection) ? rawSection : 'overview';
+      const section = normalizeDetailSection(parts[2] || 'overview');
       let deviceId = parts[1];
       try {
         deviceId = decodeURIComponent(parts[1]);
@@ -78,24 +78,26 @@ export function parseRoute(hashString) {
   }
 
   if (root === 'settings') {
-    const rawSection = parts[1];
-    const section = rawSection && validSettingsSections.has(rawSection) ? rawSection : 'general';
-    return { page: 'settings', deviceId: null, section };
+    return {
+      page: 'settings',
+      deviceId: null,
+      section: normalizeSettingsSection(parts[1] || 'general')
+    };
   }
 
-  if (root === 'users') {
-    return { page: 'settings', deviceId: null, section: 'users' };
+  if (root === 'users' || root === 'github') {
+    return { page: 'settings', deviceId: null, section: 'access' };
   }
 
-  if (root === 'github') {
-    return { page: 'settings', deviceId: null, section: 'github' };
+  if (root === 'dashboard') {
+    return { page: 'devices', deviceId: null, section: null };
   }
 
-  if (pageMeta[root]) {
+  if (root === 'files' || root === 'commands' || root === 'onboarding') {
     return { page: root, deviceId: null, section: null };
   }
 
-  return { page: 'dashboard', deviceId: null, section: null };
+  return { page: 'devices', deviceId: null, section: null };
 }
 
 export function setupRouter(onRouteChanged) {
@@ -112,52 +114,50 @@ export function setupRouter(onRouteChanged) {
 }
 
 export function switchPage(pageName, routeParams = {}) {
-  // Legacy & direct routes coercion: 'users' and 'github' are unified into settings
-  if (pageName === 'users') {
+  if (pageName === 'dashboard') {
+    pageName = 'devices';
+  } else if (pageName === 'users' || pageName === 'github') {
     pageName = 'settings';
-    routeParams = { ...routeParams, section: 'users' };
-  } else if (pageName === 'github') {
-    pageName = 'settings';
-    routeParams = { ...routeParams, section: 'github' };
+    routeParams = { ...routeParams, section: 'access' };
   }
 
-  if (!pageMeta[pageName]) pageName = 'dashboard';
+  if (!pageMeta[pageName]) pageName = 'devices';
   const prevPage = state.currentPage;
   state.currentPage = pageName;
   if (routeParams.deviceId) {
     state.currentDetailDeviceId = routeParams.deviceId;
-    state.currentDetailSection = routeParams.section || 'overview';
+    state.currentDetailSection = normalizeDetailSection(routeParams.section || 'overview');
   }
   if (pageName === 'settings') {
-    state.currentSettingsSection = routeParams.section || 'general';
+    state.currentSettingsSection = normalizeSettingsSection(routeParams.section || 'general');
   }
 
   const navItems = document.querySelectorAll('.nav-item');
   const currentPageTitle = document.getElementById('currentPageTitle');
   const currentPageDesc = document.getElementById('currentPageDesc');
 
-  // Determine active nav item: map deviceDetail -> devices
-  let activeNavPage = pageName;
-  if (pageName === 'deviceDetail') {
-    activeNavPage = 'devices';
-  }
+  const activeNavPage = (pageName === 'deviceDetail' || pageName === 'onboarding') ? 'devices' : pageName;
 
-  // Update Nav active classes
   navItems.forEach(item => {
-    if (item.dataset.page === activeNavPage) {
-      item.classList.add('active');
-    } else {
-      item.classList.remove('active');
+    const isActive = item.dataset?.page === activeNavPage;
+    if (item.classList) {
+      if (isActive) item.classList.add('active');
+      else item.classList.remove('active');
     }
+    if (isActive) item.setAttribute?.('aria-current', 'page');
+    else item.removeAttribute?.('aria-current');
   });
 
-  // Update Page View visibility
   document.querySelectorAll('.page-view').forEach(view => {
     view.classList.remove('active');
   });
   const activeView = document.getElementById('page' + pageName.charAt(0).toUpperCase() + pageName.slice(1));
   if (activeView) {
     activeView.classList.add('active');
+  }
+
+  if (prevPage && prevPage !== pageName && typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+    window.scrollTo(0, 0);
   }
 
   const adminMain = (typeof document.getElementById === 'function' ? document.getElementById('adminMain') : null) ||
@@ -170,7 +170,6 @@ export function switchPage(pageName, routeParams = {}) {
     }
   }
 
-  // Update Header Title & Description
   if (currentPageTitle && pageMeta[pageName]) {
     currentPageTitle.innerText = pageMeta[pageName].title;
   }
@@ -186,55 +185,4 @@ export function switchPage(pageName, routeParams = {}) {
       fetchOrRefreshClaimToken();
     }
   }
-
-  // Close Mobile Sidebar if opened
-  closeMobileSidebar();
-}
-
-let sidebarTriggerElement = null;
-
-export function openMobileSidebar(triggerEl) {
-  const appSidebar = document.getElementById('appSidebar');
-  const sidebarBackdrop = document.getElementById('sidebarBackdrop');
-  const sidebarToggleBtn = document.getElementById('sidebarToggleBtn');
-  const sidebarCloseBtn = document.getElementById('sidebarCloseBtn');
-
-  sidebarTriggerElement = triggerEl || document.getElementById('sidebarToggleBtn') || (document.activeElement && document.activeElement !== document.body ? document.activeElement : null);
-
-  if (appSidebar) appSidebar.classList.add('open');
-  if (sidebarBackdrop) sidebarBackdrop.classList.remove('hidden');
-  if (document.body && document.body.classList) {
-    document.body.classList.add('sidebar-open');
-  }
-  if (sidebarToggleBtn) {
-    sidebarToggleBtn.setAttribute('aria-expanded', 'true');
-  }
-
-  if (sidebarCloseBtn && typeof sidebarCloseBtn.focus === 'function') {
-    try {
-      sidebarCloseBtn.focus();
-    } catch (_) {}
-  }
-}
-
-export function closeMobileSidebar() {
-  const appSidebar = document.getElementById('appSidebar');
-  const sidebarBackdrop = document.getElementById('sidebarBackdrop');
-  const sidebarToggleBtn = document.getElementById('sidebarToggleBtn');
-
-  if (appSidebar) appSidebar.classList.remove('open');
-  if (sidebarBackdrop) sidebarBackdrop.classList.add('hidden');
-  if (document.body && document.body.classList) {
-    document.body.classList.remove('sidebar-open');
-  }
-  if (sidebarToggleBtn) {
-    sidebarToggleBtn.setAttribute('aria-expanded', 'false');
-  }
-
-  if (sidebarTriggerElement && typeof sidebarTriggerElement.focus === 'function' && (typeof document.body.contains !== 'function' || document.body.contains(sidebarTriggerElement))) {
-    try {
-      sidebarTriggerElement.focus();
-    } catch (_) {}
-  }
-  sidebarTriggerElement = null;
 }

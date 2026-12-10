@@ -21,6 +21,7 @@ test('CSS contains required breakpoints and responsive hierarchy', async () => {
   // Check defined breakpoints
   assert.match(css, /@media\s*\(\s*max-width:\s*1100px\s*\)/, 'CSS must contain 1100px breakpoint');
   assert.match(css, /@media\s*\(\s*max-width:\s*900px\s*\)/, 'CSS must contain 900px breakpoint');
+  assert.match(css, /@media\s*\(\s*max-width:\s*768px\s*\)/, 'CSS must contain 768px breakpoint');
   assert.match(css, /@media\s*\(\s*max-width:\s*640px\s*\)/, 'CSS must contain 640px breakpoint');
   assert.match(css, /@media\s*\(\s*max-width:\s*400px\s*\)/, 'CSS must contain 400px breakpoint');
 
@@ -41,23 +42,19 @@ test('CSS contains required breakpoints and responsive hierarchy', async () => {
   assert.match(css, /input.*16px|font-size:\s*16px|\.form-control/i, 'Form inputs must have 16px font-size protection');
 
   // Check table cardification CSS for mobile
-  assert.match(css, /data-table|commands-table|table-responsive/, 'Table styling must exist');
+  assert.match(css, /data-table|table-responsive/, 'Table styling must exist');
   assert.match(css, /data-label/, 'CSS must support data-label for mobile cardification');
 
-  // Check device card mobile responsive rules
+  // Check device card & bottom nav mobile responsive rules
   assert.match(css, /\.device-grid\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/, 'CSS must enforce minmax(0, 1fr) on mobile device grid');
   assert.match(css, /\.device-card\s*\{[^}]*min-width:\s*0/, 'CSS must enforce min-width: 0 on device-card');
   assert.match(css, /\.device-card-header|\.header-badges/, 'CSS must adapt device card header for mobile');
   assert.match(css, /\.device-actions/, 'CSS must adapt device card actions for mobile');
   assert.match(css, /\.btn-ssh-box/, 'CSS must style SSH box for mobile');
-
-  // Check top header single row and dashboard actions responsive layout
-  assert.match(css, /\.top-header\s*\{[^}]*flex-direction:\s*row/, 'CSS must maintain single-row top-header on mobile <= 640px');
-  assert.match(css, /\.dashboard-actions-group\s*\{[^}]*grid-template-columns:\s*1fr\s+1fr/, 'CSS must style dashboard actions as 2-column grid on mobile <= 640px');
-  assert.match(css, /\.dashboard-actions-group\s*\{[^}]*grid-template-columns:\s*1fr;/, 'CSS must style dashboard actions as single column on mobile <= 400px');
+  assert.match(css, /\.mobile-bottom-nav\s*\{[^}]*position:\s*fixed/, 'CSS must render fixed mobile-bottom-nav below 768px');
 
   // Check body scroll lock class
-  assert.match(css, /body\.modal-open|body\.sidebar-open|overflow:\s*hidden/, 'Body scroll lock rule must exist');
+  assert.match(css, /body\.modal-open|overflow:\s*hidden/, 'Body scroll lock rule must exist');
 
   // Verify CSS brace balancing to prevent nested selector or unclosed @media traps
   let openBraces = 0;
@@ -82,32 +79,27 @@ test('HTML preserves all required DOM IDs and structural contracts', async () =>
 
   const requiredIDs = [
     // Pages
-    'pageDashboard', 'pageDevices', 'pageOnboarding', 'pageGithub', 'pageCommands', 'pageSettings',
-    // Nav
-    'navDashboard', 'navDevices', 'navOnboarding', 'navCommands', 'navSettings', 'navDeviceBadge',
-    'settingsTabGithub', 'settingsTabUsers',
-    // Sidebar
-    'appSidebar', 'sidebarToggleBtn', 'sidebarCloseBtn', 'sidebarBackdrop', 'liveStatusText', 'sidebarTokenStatus',
+    'pageDevices', 'pageDeviceDetail', 'pageOnboarding', 'pageCommands', 'pageFiles', 'pageSettings',
+    // Nav (Desktop Topbar & Mobile Bottom Bar)
+    'navDevices', 'navFiles', 'navCommands', 'navSettings', 'navDeviceBadge',
+    'mobileBottomNav', 'mobileNavDevices', 'mobileNavFiles', 'mobileNavCommands', 'mobileNavSettings',
+    'settingsTabAccess',
     // Top Bar
-    'currentPageTitle', 'currentPageDesc', 'btnSyncAll', 'btnUpgradeAll', 'refreshBtn', 'btnLogout', 'adminUsernameDisplay',
-    // Global Stats
-    'statTotalDevices', 'statSyncedDevices', 'statPendingDevices', 'statLatestVersion',
-    // Dashboard Page
-    'dashboardDeviceCount', 'dashboardDeviceSummary', 'dashboardInstallPreviewCode', 'dashboardCopyBtn',
-    'dashboardGithubContent', 'clearLogsBtn', 'eventLogContainer',
+    'currentPageTitle', 'currentPageDesc', 'liveStatusText', 'themeToggleBtn', 'refreshBtn',
+    'userMenuToggleBtn', 'btnOpenChangePassword', 'btnLogout', 'adminUsernameDisplay', 'adminRoleBadge',
     // Devices Page
-    'deviceListCount', 'deviceFilterPills', 'deviceSearchInput', 'deviceContainer',
+    'deviceListCount', 'deviceFilterPills', 'deviceSearchInput', 'deviceSortSelect', 'deviceViewToggle',
+    'btnAddDevice', 'batchActionsToggleBtn', 'btnExportSSHConfig', 'btnSyncAll', 'btnUpgradeAll', 'deviceContainer',
     // Onboarding Page
     'claimTokenCountdown', 'btnRefreshClaimToken', 'installCommandCode', 'copyCommandBtn',
-    // GitHub Page
+    // GitHub Section
     'githubCardBody', 'githubLoading', 'githubConnected', 'githubDisconnected',
     'githubUsername', 'githubTokenHint', 'githubSyncedCount', 'githubTotalCount',
     'githubAvatar', 'githubAvatarFallback', 'btnGithubLogin', 'btnGithubDisconnect', 'githubDeviceMatrix',
-    // Commands Page
-    'commandCount', 'commandsTableBody',
+    // Commands & Files
+    'commandCount', 'commandsTableBody', 'fileUploadBtn', 'fileTokensOpen', 'filesTableBody',
     // Settings Page
-    'settingsServerUrlInput', 'settingsSaveBtn', 'settingsClearBtn', 'changePasswordForm',
-    'oldPasswordInput', 'newPasswordInput', 'confirmPasswordInput', 'savePasswordBtn', 'changePasswordAlert',
+    'settingsServerUrlInput', 'settingsSaveBtn', 'settingsClearBtn', 'statLatestVersion',
     'serverNetworkResolvedInterface', 'serverNetworkResolvedAddress', 'serverNetworkDetectionMessage',
     'serverNetworkRedetectBtn', 'serverIPv6EndpointInput', 'copyServerIPv6EndpointBtn',
     // Modals
@@ -116,6 +108,7 @@ test('HTML preserves all required DOM IDs and structural contracts', async () =>
     'githubDeviceModal', 'githubUserCodeDisplay', 'copyGithubUserCodeBtn', 'githubVerifyLink', 'closeGithubDeviceModalBtn', 'cancelGithubDeviceModalBtn',
     'deviceHealthModal', 'healthModalTitle', 'healthModalSubtitle', 'healthModalStatusBadge',
     'healthModalReasonsList', 'healthModalFactsGrid', 'healthModalEventsTimeline', 'closeHealthModalBtn', 'closeHealthModalBtnFooter',
+    'changePasswordModal', 'changePasswordForm', 'oldPasswordInput', 'newPasswordInput', 'confirmPasswordInput', 'savePasswordBtn', 'changePasswordAlert',
     // Login & Toast
     'loginOverlay', 'loginForm', 'loginUsername', 'loginPassword', 'loginRememberMe', 'loginSubmitBtn', 'loginError',
     'toast', 'toastMsg'
@@ -126,6 +119,11 @@ test('HTML preserves all required DOM IDs and structural contracts', async () =>
     assert.ok(pattern.test(html), `index.html must retain id="${id}"`);
   }
 
+  for (const removedId of ['pageDashboard', 'appSidebar', 'sidebarToggleBtn', 'navDashboard']) {
+    const pattern = new RegExp(`id="${removedId}"`);
+    assert.equal(pattern.test(html), false, `index.html must remove retired id="${removedId}"`);
+  }
+
   assert.doesNotMatch(html, /id="serverNetworkInterfaceInput"/, 'server network interface must not be user-editable');
   assert.doesNotMatch(html, /id="serverNetworkRecordsInput"/, 'server network records input must be removed');
   assert.doesNotMatch(html, /id="serverNetworkExternalWriterConfirmed"/, 'server network external writer checkbox must be removed');
@@ -134,14 +132,11 @@ test('HTML preserves all required DOM IDs and structural contracts', async () =>
   // Verify health facts grid does not have inline grid-template-columns
   assert.doesNotMatch(html, /style="[^"]*grid-template-columns:\s*1fr\s+1fr/i, 'Inline grid-template-columns must be migrated to CSS class');
 
-  // Verify sidebar toggle button has accessibility attributes
-  assert.match(html, /id="sidebarToggleBtn"[^>]*aria-label|aria-expanded/i, 'sidebarToggleBtn should have accessibility attributes');
-
   // Verify currentPageTitle has tabindex="-1" for programmatic focus
   assert.match(html, /id="currentPageTitle"[^>]*tabindex="-1"/i, 'currentPageTitle must declare tabindex="-1" for programmatic focus');
 
-  // Verify dashboard batch actions panel exists and contains batch buttons
-  assert.match(html, /class="[^"]*dashboard-actions-panel[^"]*"[^>]*>[\s\S]*?id="btnSyncAll"[\s\S]*?id="btnUpgradeAll"/, 'index.html must contain dashboard-actions-panel enclosing btnSyncAll and btnUpgradeAll');
+  // Verify batch actions menu contains export, sync, and upgrade
+  assert.match(html, /class="[^"]*dashboard-actions-panel[^"]*"[^>]*>[\s\S]*?id="btnExportSSHConfig"[\s\S]*?id="btnSyncAll"[\s\S]*?id="btnUpgradeAll"/, 'index.html must enclose batch actions inside dashboard-actions-panel');
 });
 
 // ---------------------------------------------------------------------------
@@ -304,75 +299,52 @@ test('modal manager enforces single active modal and controls scroll lock', asyn
 });
 
 // ---------------------------------------------------------------------------
-// 5. Sidebar Drawer State & Scroll Lock Tests
+// 5. Topbar & Mobile Bottom Nav Synchronization Test
 // ---------------------------------------------------------------------------
 
-test('mobile sidebar toggle updates aria-expanded and locks body scroll', async () => {
-  const bodyClasses = new Set();
-  const sidebarClasses = new Set();
-  const backdropClasses = new Set(['hidden']);
-  let toggleAriaExpanded = 'false';
+test('switchPage keeps desktop primary-nav and mobile-bottom-nav active and aria-current synced', async () => {
+  const mkNav = (id, page) => {
+    const cls = new Set();
+    const attrs = new Map();
+    return {
+      id,
+      dataset: { page },
+      classList: {
+        add(n) { cls.add(n); },
+        remove(n) { cls.delete(n); },
+        contains(n) { return cls.has(n); }
+      },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.get(k) ?? null; },
+      removeAttribute(k) { attrs.delete(k); }
+    };
+  };
 
-  const appSidebar = {
-    classList: {
-      add(...names) { names.forEach(n => sidebarClasses.add(n)); },
-      remove(...names) { names.forEach(n => sidebarClasses.delete(n)); },
-      contains(n) { return sidebarClasses.has(n); }
-    }
-  };
-  const sidebarBackdrop = {
-    classList: {
-      add(...names) { names.forEach(n => backdropClasses.add(n)); },
-      remove(...names) { names.forEach(n => backdropClasses.delete(n)); },
-      contains(n) { return backdropClasses.has(n); }
-    }
-  };
-  const sidebarToggleBtn = {
-    setAttribute(name, val) {
-      if (name === 'aria-expanded') toggleAriaExpanded = String(val);
-    },
-    getAttribute(name) {
-      if (name === 'aria-expanded') return toggleAriaExpanded;
-      return null;
-    }
-  };
+  const navItems = [
+    mkNav('navDevices', 'devices'),
+    mkNav('navFiles', 'files'),
+    mkNav('navCommands', 'commands'),
+    mkNav('navSettings', 'settings'),
+    mkNav('mobileNavDevices', 'devices'),
+    mkNav('mobileNavFiles', 'files'),
+    mkNav('mobileNavCommands', 'commands'),
+    mkNav('mobileNavSettings', 'settings')
+  ];
 
   globalThis.window = { location: { origin: 'http://homeagent.test', hash: '' }, addEventListener() {} };
   globalThis.localStorage = { getItem() { return null; } };
   globalThis.document = {
-    body: {
-      classList: {
-        add(...names) { names.forEach(n => bodyClasses.add(n)); },
-        remove(...names) { names.forEach(n => bodyClasses.delete(n)); },
-        contains(n) { return bodyClasses.has(n); }
-      }
-    },
-    getElementById(id) {
-      if (id === 'appSidebar') return appSidebar;
-      if (id === 'sidebarBackdrop') return sidebarBackdrop;
-      if (id === 'sidebarToggleBtn') return sidebarToggleBtn;
-      return null;
-    },
-    querySelectorAll() {
-      return [];
-    }
+    getElementById() { return null; },
+    querySelector() { return null; },
+    querySelectorAll(sel) { return sel === '.nav-item' ? navItems : []; }
   };
 
-  const { openMobileSidebar, closeMobileSidebar } = await import('../static/js/router.js');
-
-  // Open sidebar
-  openMobileSidebar();
-  assert.equal(sidebarClasses.has('open'), true);
-  assert.equal(backdropClasses.has('hidden'), false);
-  assert.equal(bodyClasses.has('sidebar-open'), true);
-  assert.equal(toggleAriaExpanded, 'true');
-
-  // Close sidebar
-  closeMobileSidebar();
-  assert.equal(sidebarClasses.has('open'), false);
-  assert.equal(backdropClasses.has('hidden'), true);
-  assert.equal(bodyClasses.has('sidebar-open'), false);
-  assert.equal(toggleAriaExpanded, 'false');
+  const { switchPage } = await import('../static/js/router.js');
+  switchPage('commands');
+  assert.equal(navItems.find(n => n.id === 'navCommands').getAttribute('aria-current'), 'page');
+  assert.equal(navItems.find(n => n.id === 'mobileNavCommands').getAttribute('aria-current'), 'page');
+  assert.equal(navItems.find(n => n.id === 'navDevices').getAttribute('aria-current'), null);
+  assert.equal(navItems.find(n => n.id === 'mobileNavDevices').getAttribute('aria-current'), null);
 });
 
 // ---------------------------------------------------------------------------

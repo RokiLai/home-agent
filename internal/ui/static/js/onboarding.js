@@ -7,8 +7,6 @@ function setOnboardingTokenUIState({ error = false, copyEnabled = true } = {}) {
   statusBar?.classList?.toggle('is-error', Boolean(error));
   const copyBtn = document.getElementById('copyCommandBtn');
   if (copyBtn) copyBtn.disabled = !copyEnabled;
-  const dashCopyBtn = document.getElementById('dashboardCopyBtn');
-  if (dashCopyBtn) dashCopyBtn.disabled = !copyEnabled;
 }
 
 export function resetOnboardingWatch() {
@@ -178,7 +176,6 @@ export async function fetchOrRefreshClaimToken() {
 
   const claimTokenCountdown = document.getElementById('claimTokenCountdown');
   const installCode = document.getElementById('installCommandCode');
-  const dashboardInstallPreviewCode = document.getElementById('dashboardInstallPreviewCode');
   try {
     const res = await apiFetch(`${state.serverHost}/api/v1/enrollment-tokens`, {
       method: 'POST',
@@ -214,7 +211,6 @@ export async function fetchOrRefreshClaimToken() {
       if (claimTokenCountdown) claimTokenCountdown.textContent = '当前账号无权生成接入凭据';
       if (!state.currentClaimToken) {
         if (installCode) installCode.innerText = '当前账号无权生成设备接入凭据';
-        if (dashboardInstallPreviewCode) dashboardInstallPreviewCode.innerText = '当前账号无权生成设备接入凭据';
         setOnboardingTokenUIState({ error: true, copyEnabled: false });
       }
       return false;
@@ -227,7 +223,6 @@ export async function fetchOrRefreshClaimToken() {
   if (claimTokenCountdown) claimTokenCountdown.textContent = '暂时无法生成接入凭据，请点击右侧「刷新凭据」重试';
   if (!state.currentClaimToken) {
     if (installCode) installCode.innerText = '暂时无法生成安装命令，请点击上方「刷新凭据」重试';
-    if (dashboardInstallPreviewCode) dashboardInstallPreviewCode.innerText = '暂时无法生成安装命令，请前往接入向导点击「刷新凭据」重试';
     setOnboardingTokenUIState({ error: true, copyEnabled: false });
   }
   return false;
@@ -238,10 +233,8 @@ export async function ensureInstallCommandReady() {
   if (state.currentUser?.role === 'viewer') {
     const claimTokenCountdown = document.getElementById('claimTokenCountdown');
     const installCode = document.getElementById('installCommandCode');
-    const dashboardInstallPreviewCode = document.getElementById('dashboardInstallPreviewCode');
     if (claimTokenCountdown) claimTokenCountdown.textContent = '只读访客无法生成设备接入凭据';
     if (installCode) installCode.innerText = '只读访客无法生成设备接入凭据';
-    if (dashboardInstallPreviewCode) dashboardInstallPreviewCode.innerText = '只读访客无法生成设备接入凭据';
     setOnboardingTokenUIState({ error: true, copyEnabled: false });
     return false;
   }
@@ -313,7 +306,6 @@ export function startClaimCountdown() {
 
 export function updateInstallCommand() {
   const installCode = document.getElementById('installCommandCode');
-  const dashboardInstallPreviewCode = document.getElementById('dashboardInstallPreviewCode');
   let cmd = '';
   const host = state.publicUrl || state.serverHost || window.location.origin;
   const token = state.currentClaimToken || '<CLAIM_TOKEN>';
@@ -328,7 +320,4 @@ export function updateInstallCommand() {
   }
 
   if (installCode) installCode.innerText = cmd;
-  if (dashboardInstallPreviewCode) {
-    dashboardInstallPreviewCode.innerText = `curl -fsSL https://raw.githubusercontent.com/RokiLai/home-agent/main/scripts/install.sh | ${serverPrefix}HOMEAGENT_CLAIM_TOKEN="${token}" sh`;
-  }
 }

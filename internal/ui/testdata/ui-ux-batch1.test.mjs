@@ -87,6 +87,7 @@ test('device card links hostname to detail and places view-detail first with dan
   const menu = html.slice(menuStart);
   const positions = [
     menu.indexOf('btn-view-detail'),
+    menu.indexOf('btn-menu-rename'),
     menu.indexOf('btn-menu-sync'),
     menu.indexOf('btn-menu-upgrade'),
     menu.indexOf('btn-menu-share'),
@@ -268,13 +269,11 @@ test('onboarding detects newly enrolled devices, marks single-use token consumed
   }
 });
 
-test('showToast styles/durations and dashboard/commands skip redundant innerHTML writes', async () => {
+test('showToast styles/durations and commands table skips redundant innerHTML writes', async () => {
   const { map } = setupModalDOM([
-    'dashboardHealthStatsSummary', 'dashboardActionableList', 'dashboardRecentCommandsList',
     'commandsTableBody', 'commandCount'
   ]);
   const { showToast } = await import('../static/js/utils.js');
-  const { renderDashboardFocus } = await import('../static/js/devices/render.js');
   const { fetchCommands } = await import('../static/js/commands.js');
   const { state } = await import('../static/js/state.js');
   const savedState = { ...state };
@@ -299,19 +298,6 @@ test('showToast styles/durations and dashboard/commands skip redundant innerHTML
     assert.equal(toast.role, 'alert');
     assert.equal(scheduled.at(-1).ms, 5000);
 
-    let focusWrites = 0;
-    const actionable = map.get('dashboardActionableList');
-    let aHtml = '';
-    Object.defineProperty(actionable, 'innerHTML', {
-      get: () => aHtml,
-      set: v => { focusWrites++; aHtml = v; }
-    });
-    state.devices = [{ id: 'd1', hostname: 'n1', health: { status: 'offline', reasons: [{ summary: '离线' }] } }];
-    state.recentCommands = [];
-    renderDashboardFocus();
-    renderDashboardFocus();
-    assert.equal(focusWrites, 1);
-
     let cmdWrites = 0;
     const tbody = map.get('commandsTableBody');
     let cHtml = '';
@@ -319,12 +305,14 @@ test('showToast styles/durations and dashboard/commands skip redundant innerHTML
       get: () => cHtml,
       set: v => { cmdWrites++; cHtml = v; }
     });
+    state.devices = [{ id: 'd1', hostname: 'n1', alias: '主机一' }];
     globalThis.fetch = async () => new Response(JSON.stringify({
       commands: [{ id: 'c1', device_id: 'd1', kind: 'sync', status: 'succeeded', created_at: '2026-01-01T12:00:00Z' }]
     }), { status: 200 });
     await fetchCommands();
     await fetchCommands();
     assert.equal(cmdWrites, 1);
+    assert.match(cHtml, /主机一/);
   } finally {
     globalThis.setTimeout = originalSetTimeout;
     Object.assign(state, savedState);

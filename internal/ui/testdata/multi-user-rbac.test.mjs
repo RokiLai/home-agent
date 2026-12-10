@@ -54,10 +54,10 @@ test('RBAC: Owner role reveals user management navigation and renders user table
   const html = await readIndexHTML();
   const elements = parseElements(html);
 
-  const settingsTabUsers = elements.get('settingsTabUsers');
+  const settingsTabAccess = elements.get('settingsTabAccess');
   const adminRoleBadge = elements.get('adminRoleBadge');
   const usersTableBody = elements.get('usersTableBody');
-  assert.ok(settingsTabUsers, '#settingsTabUsers must exist in DOM');
+  assert.ok(settingsTabAccess, '#settingsTabAccess must exist in DOM');
   assert.ok(adminRoleBadge, '#adminRoleBadge must exist in DOM');
   assert.ok(usersTableBody, '#usersTableBody must exist in DOM');
 
@@ -101,7 +101,7 @@ test('RBAC: Owner role reveals user management navigation and renders user table
 
   const authOk = await checkAuthStatus();
   assert.equal(authOk, true);
-  assert.equal(settingsTabUsers.classList.contains('hidden'), false, 'settingsTabUsers must be visible for Owner');
+  assert.equal(settingsTabAccess.classList.contains('hidden'), false, 'settingsTabAccess must be visible for Owner');
   assert.match(adminRoleBadge.innerText, /所有者/);
   assert.equal(adminRoleBadge.title, 'Owner');
 
@@ -118,14 +118,14 @@ test('RBAC: Viewer role hides user management navigation and restricts dangerous
   const html = await readIndexHTML();
   const elements = parseElements(html);
 
-  const settingsTabUsers = elements.get('settingsTabUsers');
+  const settingsTabAccess = elements.get('settingsTabAccess');
   const adminRoleBadge = elements.get('adminRoleBadge');
   const btnOpenChangePassword = elements.get('btnOpenChangePassword');
   const btnUpgradeAll = elements.get('btnUpgradeAll');
   const btnSyncAll = elements.get('btnSyncAll');
   assert.ok(btnOpenChangePassword, '#btnOpenChangePassword must exist for all users');
 
-  globalThis.window = { location: { origin: 'http://homeagent.test', hash: '#/dashboard' } };
+  globalThis.window = { location: { origin: 'http://homeagent.test', hash: '#/devices' } };
   globalThis.localStorage = { getItem() { return null; } };
   globalThis.document = {
     getElementById(id) { return elements.get(id) || null; },
@@ -152,7 +152,7 @@ test('RBAC: Viewer role hides user management navigation and restricts dangerous
   const authOk = await checkAuthStatus();
   assert.equal(authOk, true);
 
-  assert.equal(settingsTabUsers.classList.contains('hidden'), true, 'settingsTabUsers must be hidden for Viewer');
+  assert.equal(settingsTabAccess.classList.contains('hidden'), true, 'settingsTabAccess must be hidden for Viewer');
   assert.match(adminRoleBadge.innerText, /只读访客/);
   assert.equal(adminRoleBadge.title, 'Viewer');
 

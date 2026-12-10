@@ -61,13 +61,19 @@ export async function fetchCommands() {
     if (countEl && countEl.textContent !== nextCount) {
       countEl.textContent = nextCount;
     }
-    const rowsHTML = commands.length ? commands.map(c => `<tr>
+    const deviceNameById = new Map(
+      (state.devices || []).map(dev => [dev.id, (dev.alias && dev.alias.trim()) || dev.hostname || dev.id])
+    );
+    const rowsHTML = commands.length ? commands.map(c => {
+      const deviceLabel = deviceNameById.get(c.device_id) || c.device_id;
+      return `<tr>
       <td data-label="时间">${escapeHTML(new Date(c.created_at).toLocaleString())}</td>
-      <td data-label="设备" class="font-mono">${escapeHTML(c.device_id)}</td>
+      <td data-label="设备" class="font-mono" title="${escapeHTML(c.device_id)}">${escapeHTML(deviceLabel)}</td>
       <td data-label="类型">${escapeHTML(labels[c.kind] || c.kind)}</td>
       <td data-label="状态"><span class="status-badge" title="${escapeHTML(c.status)}">${escapeHTML(mapCommandStatus(c.status))}</span></td>
       <td data-label="结果">${escapeHTML(c.error_message || (c.status === 'legacy_untracked' ? '旧客户端：结果不可关联' : ''))}</td>
-    </tr>`).join('') : '<tr><td colspan="5">暂无操作记录</td></tr>';
+    </tr>`;
+    }).join('') : '<tr><td colspan="5">暂无操作记录</td></tr>';
     setHTMLIfChanged(body, rowsHTML);
   } catch (error) {
     setHTMLIfChanged(body, `<tr><td colspan="5">加载失败：${escapeHTML(error.message)}</td></tr>`);

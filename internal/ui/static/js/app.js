@@ -1,15 +1,16 @@
 import { startPolling } from './polling.js';
 import { initFileAccessTokens } from './file-access-tokens.js';
 import { state } from './state.js';
-import { showToast, spinRefresh, copyToClipboard, addLog } from './utils.js';
-import { setupRouter, openMobileSidebar, closeMobileSidebar } from './router.js';
+import { showToast, spinRefresh, copyToClipboard } from './utils.js';
+import { setupRouter } from './router.js';
+import { initTheme } from './theme.js';
 import { checkAuthStatus, handleLogin, handleLogout, handleChangePassword } from './auth.js';
 import { fetchOrRefreshClaimToken, updateInstallCommand, ensureInstallCommandReady } from './onboarding.js';
 import { initSettingsForm, refreshSettingsData, saveSettingsForm, clearSettingsToken, switchSettingsSection } from './settings.js';
 import { closeRenameModal, saveRenameDevice, closeIpModal, closeAllDropdowns, closeActiveModal, bindModalBackdropClose, isAnyModalOpen } from './modals.js';
 import { fetchGitHubStatus, startGitHubDeviceFlow, closeGithubDeviceModal, handleDisconnectGitHub } from './github.js';
 import { fetchDevices, handleSyncAll, handleUpgradeAll } from './devices/actions.js';
-import { renderDevices, renderDeviceDetailView, renderDashboardFocus, refreshRelativeTimeElements, syncDashboardOnboardingVisibility } from './devices/render.js';
+import { renderDevices, renderDeviceDetailView, refreshRelativeTimeElements } from './devices/render.js';
 import { fetchCommands, setCommandsUpdatedListener } from './commands.js';
 import { fetchUsersList } from './users.js';
 import { fetchFiles, initFileShare, loadFileSettings } from './files.js';
@@ -20,16 +21,14 @@ let relativeTimeTimer = null;
 
 export function bindEventListeners() {
   initFileAccessTokens();
-	initFileShare();
-  const sidebarToggleBtn = document.getElementById('sidebarToggleBtn');
-  const sidebarCloseBtn = document.getElementById('sidebarCloseBtn');
-  const sidebarBackdrop = document.getElementById('sidebarBackdrop');
+  initFileShare();
 
   const loginForm = document.getElementById('loginForm');
   const btnLogout = document.getElementById('btnLogout');
 
   const btnSyncAll = document.getElementById('btnSyncAll');
   const btnUpgradeAll = document.getElementById('btnUpgradeAll');
+  const btnExportSSHConfig = document.getElementById('btnExportSSHConfig');
   const refreshBtn = document.getElementById('refreshBtn');
 
   const searchInput = document.getElementById('deviceSearchInput');
@@ -40,16 +39,11 @@ export function bindEventListeners() {
   const btnRefreshClaimToken = document.getElementById('btnRefreshClaimToken');
 
   const copyCommandBtn = document.getElementById('copyCommandBtn');
-  const dashboardCopyBtn = document.getElementById('dashboardCopyBtn');
   const installCode = document.getElementById('installCommandCode');
-  const dashboardInstallPreviewCode = document.getElementById('dashboardInstallPreviewCode');
 
   const settingsSaveBtn = document.getElementById('settingsSaveBtn');
   const settingsClearBtn = document.getElementById('settingsClearBtn');
   const changePasswordForm = document.getElementById('changePasswordForm');
-
-  const clearLogsBtn = document.getElementById('clearLogsBtn');
-  const eventLogContainer = document.getElementById('eventLogContainer');
 
   const btnGithubLogin = document.getElementById('btnGithubLogin');
   const btnGithubDisconnect = document.getElementById('btnGithubDisconnect');
@@ -66,11 +60,6 @@ export function bindEventListeners() {
   const saveRenameBtn = document.getElementById('saveRenameBtn');
   const deviceAliasInput = document.getElementById('deviceAliasInput');
 
-  // Mobile Sidebar
-  if (sidebarToggleBtn) sidebarToggleBtn.addEventListener('click', openMobileSidebar);
-  if (sidebarCloseBtn) sidebarCloseBtn.addEventListener('click', closeMobileSidebar);
-  if (sidebarBackdrop) sidebarBackdrop.addEventListener('click', closeMobileSidebar);
-
   // Auth Actions
   if (loginForm) loginForm.addEventListener('submit', (e) => handleLogin(e, async () => {
     refreshSettingsData();
@@ -80,7 +69,7 @@ export function bindEventListeners() {
     if (state.currentPage === 'settings') {
       switchSettingsSection(state.currentSettingsSection || 'general');
     }
-    if (state.currentPage === 'onboarding' || (state.currentPage === 'dashboard' && ((state.devicesLoaded && state.devices.length === 0) || state.dashboardOnboardingExpanded))) {
+    if (state.currentPage === 'onboarding') {
       void ensureInstallCommandReady();
     }
   }));
@@ -117,6 +106,9 @@ export function bindEventListeners() {
   bindHeaderDropdown('batchActionsToggleBtn', 'batchActionsMenu');
 
   // Global Actions
+  if (btnExportSSHConfig) btnExportSSHConfig.addEventListener('click', () => {
+    closeAllDropdowns();
+  });
   if (btnSyncAll) btnSyncAll.addEventListener('click', () => {
     closeAllDropdowns();
     void handleSyncAll();
@@ -129,17 +121,6 @@ export function bindEventListeners() {
     refreshBtn.addEventListener('click', () => {
       spinRefresh();
       void polling.refresh({ force: true });
-    });
-  }
-
-  const btnToggleDashboardCommand = document.getElementById('btnToggleDashboardCommand');
-  if (btnToggleDashboardCommand) {
-    btnToggleDashboardCommand.addEventListener('click', () => {
-      state.dashboardOnboardingExpanded = !state.dashboardOnboardingExpanded;
-      syncDashboardOnboardingVisibility();
-      if (state.dashboardOnboardingExpanded && state.isAuthenticated) {
-        void ensureInstallCommandReady();
-      }
     });
   }
 
@@ -172,10 +153,10 @@ export function bindEventListeners() {
         btn.setAttribute?.('aria-pressed', active ? 'true' : 'false');
       });
     };
-    syncViewButtons(state.deviceViewMode === 'table' ? 'table' : 'cards');
+    syncViewButtons(state.deviceViewMode === 'cards' ? 'cards' : 'table');
     viewToggleBtns.forEach(btn => {
       btn.addEventListener('click', () => {
-        const nextView = btn.dataset?.view === 'table' ? 'table' : 'cards';
+        const nextView = btn.dataset?.view === 'cards' ? 'cards' : 'table';
         state.deviceViewMode = nextView;
         if (typeof localStorage !== 'undefined' && typeof localStorage.setItem === 'function') {
           localStorage.setItem('homeagent_device_view', nextView);
@@ -184,6 +165,23 @@ export function bindEventListeners() {
         renderDevices();
       });
     });
+  }
+
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    const compactMedia = window.matchMedia('(max-width: 640px)');
+    let wasCompact = Boolean(compactMedia.matches);
+    const handleViewportBreak = () => {
+      const nextCompact = Boolean(compactMedia.matches);
+      if (nextCompact === wasCompact) return;
+      wasCompact = nextCompact;
+      if (state.currentPage === 'devices') renderDevices();
+    };
+    if (typeof compactMedia.addEventListener === 'function') {
+      compactMedia.addEventListener('change', handleViewportBreak);
+    }
+    if (typeof window.addEventListener === 'function') {
+      window.addEventListener('resize', handleViewportBreak);
+    }
   }
 
   filterPills.forEach(pill => {
@@ -217,46 +215,32 @@ export function bindEventListeners() {
     });
   }
 
-  // Copy command buttons
-  const copyCommandText = (el) => {
-    if (state.claimTokenConsumed) {
-      showToast('当前单次凭据已被使用，请先点击「刷新凭据」生成新命令', 'warn');
-      return;
-    }
-    const text = el ? el.innerText.trim() : '';
-    if (!state.currentClaimToken || !text || text.includes('正在生成') || text.includes('只读访客') || text.includes('无法生成')) {
-      showToast('安装命令尚未就绪，请先生成接入凭据', 'warn');
-      return;
-    }
-    copyToClipboard(text, '安装命令已复制');
-  };
+  // Copy command button
   if (copyCommandBtn) {
-    copyCommandBtn.addEventListener('click', () => copyCommandText(installCode));
-  }
-  if (dashboardCopyBtn) {
-    dashboardCopyBtn.addEventListener('click', () => copyCommandText(dashboardInstallPreviewCode));
+    copyCommandBtn.addEventListener('click', () => {
+      if (state.claimTokenConsumed) {
+        showToast('当前单次凭据已被使用，请先点击「刷新凭据」生成新命令', 'warn');
+        return;
+      }
+      const text = installCode ? installCode.innerText.trim() : '';
+      if (!state.currentClaimToken || !text || text.includes('正在生成') || text.includes('只读访客') || text.includes('无法生成')) {
+        showToast('安装命令尚未就绪，请先生成接入凭据', 'warn');
+        return;
+      }
+      copyToClipboard(text, '安装命令已复制');
+    });
   }
 
   // Settings Page Actions
   if (settingsSaveBtn) settingsSaveBtn.addEventListener('click', () => saveSettingsForm(() => {
     fetchDevices();
     fetchGitHubStatus();
-	fetchCommands();
+    fetchCommands();
   }));
   if (settingsClearBtn) settingsClearBtn.addEventListener('click', () => clearSettingsToken(() => {
     fetchDevices();
   }));
   if (changePasswordForm) changePasswordForm.addEventListener('submit', handleChangePassword);
-
-  // Logs
-  if (clearLogsBtn) {
-    clearLogsBtn.addEventListener('click', () => {
-      if (eventLogContainer) {
-        eventLogContainer.innerHTML = '';
-        addLog('info', '日志已清空');
-      }
-    });
-  }
 
   // Modal backdrop click-to-close & dropdown close on outside click or ESC key
   bindModalBackdropClose();
@@ -273,7 +257,6 @@ export function bindEventListeners() {
         return;
       }
       closeAllDropdowns({ restoreFocus: true });
-      closeMobileSidebar();
     }
   });
 
@@ -314,10 +297,9 @@ export function bindEventListeners() {
 }
 
 export async function init() {
+  initTheme();
   setCommandsUpdatedListener(() => {
-    if (state.currentPage === 'dashboard') {
-      renderDashboardFocus();
-    } else if (state.currentPage === 'deviceDetail' && state.currentDetailDeviceId && state.currentDetailSection === 'commands') {
+    if (state.currentPage === 'deviceDetail' && state.currentDetailDeviceId && state.currentDetailSection === 'commands') {
       renderDeviceDetailView(state.currentDetailDeviceId, 'commands', { isPolling: true });
     }
   });
@@ -333,12 +315,6 @@ export async function init() {
     void polling.refresh();
     if (page === 'deviceDetail' && route) {
       renderDeviceDetailView(route.deviceId, route.section);
-    } else if (page === 'dashboard') {
-      renderDashboardFocus();
-      syncDashboardOnboardingVisibility();
-      if (state.isAuthenticated && ((state.devicesLoaded && state.devices.length === 0) || state.dashboardOnboardingExpanded)) {
-        void ensureInstallCommandReady();
-      }
     } else if (page === 'onboarding') {
       if (state.isAuthenticated) {
         void ensureInstallCommandReady();

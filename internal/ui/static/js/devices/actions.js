@@ -1,11 +1,12 @@
 import { state } from '../state.js';
 import { apiFetch } from '../api.js';
 import { showToast, copyToClipboard, addLog } from '../utils.js';
-import { updateStats, renderDashboardSummary, renderDevices, renderDeviceDetailView } from './render.js';
+import { updateStats, renderDevices, renderDeviceDetailView } from './render.js';
 import { renderGitHubDeviceMatrix, fetchGitHubStatus, handleToggleGitHubSync } from '../github.js';
 import { commandHeaders, resolveDeviceConfirmTarget } from './actions-shared.js';
 import { openConfirmModal } from '../confirm-modal.js';
-import { checkOnboardingNewDevices, ensureInstallCommandReady } from '../onboarding.js';
+import { checkOnboardingNewDevices } from '../onboarding.js';
+import { normalizeDetailSection } from '../router.js';
 
 const pendingSSHPorts = new Set();
 const pendingDDNSPolicies = new Set();
@@ -24,7 +25,7 @@ export async function saveSSHPort(deviceId, restore = false) {
   if (feedback) feedback.innerText = '请输入 1–65535 的整数端口';
   input?.setAttribute('aria-invalid', 'true'); return;
  }
- const current = () => state.currentPage === 'deviceDetail' && state.currentDetailDeviceId === deviceId && state.currentDetailSection === 'settings' && document.getElementById('sshPortInput') === input;
+ const current = () => state.currentPage === 'deviceDetail' && state.currentDetailDeviceId === deviceId && normalizeDetailSection(state.currentDetailSection) === 'network' && document.getElementById('sshPortInput') === input;
  pendingSSHPorts.add(deviceId); sshPortGeneration++;
  for (const id of ['sshPortSave', 'sshPortRestore']) { const el = document.getElementById(id); if (el) el.disabled = true; }
  if (feedback) feedback.innerText = '正在保存…';
@@ -43,7 +44,7 @@ export async function saveSSHPort(deviceId, restore = false) {
   pendingSSHPorts.delete(deviceId); sshPortGeneration++;
   if (current()) {
    if (updated) {
-    renderDeviceDetailView(deviceId, 'settings', { resetInputs: true });
+    renderDeviceDetailView(deviceId, 'network', { resetInputs: true });
     const message = document.getElementById('sshPortFeedback'); if (message) message.innerText = restore ? '已恢复客户端上报值' : '端口已保存';
    } else {
     const save = document.getElementById('sshPortSave'); if (save) save.disabled = false;
@@ -62,7 +63,7 @@ export async function toggleDeviceDDNSIgnoreRouterPrefix(deviceId, checked) {
   const feedback = document.getElementById('deviceDDNSIgnoreRouterPrefixFeedback');
   const nextValue = Boolean(checked);
   const matchesView = () =>
-    (state.currentPage !== 'deviceDetail' || (state.currentDetailDeviceId === deviceId && state.currentDetailSection === 'network')) &&
+    (state.currentPage !== 'deviceDetail' || (state.currentDetailDeviceId === deviceId && normalizeDetailSection(state.currentDetailSection) === 'network')) &&
     (!checkbox || document.getElementById('deviceDDNSIgnoreRouterPrefix') === checkbox);
 
   pendingDDNSPolicies.add(deviceId);
@@ -92,7 +93,7 @@ export async function toggleDeviceDDNSIgnoreRouterPrefix(deviceId, checked) {
   } finally {
     pendingDDNSPolicies.delete(deviceId);
     sshPortGeneration++;
-    const inNetwork = state.currentPage === 'deviceDetail' && state.currentDetailDeviceId === deviceId && state.currentDetailSection === 'network';
+    const inNetwork = state.currentPage === 'deviceDetail' && state.currentDetailDeviceId === deviceId && normalizeDetailSection(state.currentDetailSection) === 'network';
     if (updated) {
       if (inNetwork && document.getElementById('deviceDetailContainer')) {
         renderDeviceDetailView(deviceId, 'network');
@@ -119,19 +120,27 @@ export async function toggleDeviceDDNSIgnoreRouterPrefix(deviceId, checked) {
 export async function fetchDevices() {
   if (state.isFetching || pendingSSHPorts.size > 0 || pendingDDNSPolicies.size > 0) return;
   const portGeneration = sshPortGeneration;
-  const hadDevicesLoaded = state.devicesLoaded;
   state.isFetching = true;
 
   const liveStatusText = document.getElementById('liveStatusText');
+  const liveIndicator = typeof document.querySelector === 'function' ? document.querySelector('.live-status-indicator') : null;
 
   try {
     const res = await apiFetch(`${state.serverHost}/api/v1/devices`);
     if (!res.ok) {
       if (liveStatusText) liveStatusText.innerText = `异常 (${res.status})`;
+      if (liveIndicator) {
+        liveIndicator.title = `异常 (${res.status})`;
+        liveIndicator.classList?.add('is-error');
+      }
       return;
     }
 
     if (liveStatusText) liveStatusText.innerText = '实时连接中';
+    if (liveIndicator) {
+      liveIndicator.title = '实时连接中';
+      liveIndicator.classList?.remove('is-error');
+    }
     const data = await res.json();
     if (portGeneration !== sshPortGeneration) return;
     state.devices = data.devices || [];
@@ -140,6 +149,10 @@ export async function fetchDevices() {
   } catch (err) {
     if (err.message !== 'Unauthorized') {
       if (liveStatusText) liveStatusText.innerText = '无法连接服务';
+      if (liveIndicator) {
+        liveIndicator.title = '无法连接服务';
+        liveIndicator.classList?.add('is-error');
+      }
       console.error('Fetch devices network error:', err);
     }
     return;
@@ -149,12 +162,8 @@ export async function fetchDevices() {
 
   try {
     updateStats();
-    renderDashboardSummary();
     renderDevices();
     checkOnboardingNewDevices();
-    if (!hadDevicesLoaded && state.currentPage === 'dashboard' && state.devices.length === 0 && state.isAuthenticated && state.currentUser?.role !== 'viewer' && !state.currentClaimToken && document.getElementById('dashboardInstallPreviewCode')) {
-      void ensureInstallCommandReady();
-    }
     if (state.currentPage === 'deviceDetail' && state.currentDetailDeviceId) {
       const curDev = (state.devices || []).find(d => d.id === state.currentDetailDeviceId);
       const curFingerprint = curDev ? JSON.stringify([

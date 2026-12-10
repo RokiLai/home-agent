@@ -45,39 +45,37 @@ test('No inline style attributes remain in UI templates or JS modules', () => {
   assert.deepEqual(hits, [], `Unexpected inline style="..." in: ${hits.join(', ')}`);
 });
 
-test('Dashboard actionable link uses valid btn-secondary class and maps command kind + device name', async () => {
+test('commands table maps device alias, Chinese command kind, and status cleanly', async () => {
   const nodes = new Map();
   const makeEl = (id) => {
     const el = { id, innerHTML: '', textContent: '', innerText: '', classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } } };
     nodes.set(id, el);
     return el;
   };
-  ['dashboardDeviceCount', 'dashboardHealthStatsSummary', 'dashboardActionableList', 'dashboardRecentCommandsList'].forEach(makeEl);
+  ['commandsTableBody', 'commandCount'].forEach(makeEl);
   const origDoc = globalThis.document;
+  const origFetch = globalThis.fetch;
   globalThis.document = {
     getElementById: id => nodes.get(id) || null,
     querySelectorAll: () => []
   };
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    commands: [{ id: 'c1', kind: 'sync', device_id: 'dev-1', status: 'running', created_at: new Date().toISOString() }]
+  }), { status: 200 });
   try {
     const { state } = await import('../static/js/state.js');
-    const { renderDashboardFocus } = await import('../static/js/devices/render.js');
+    const { fetchCommands } = await import('../static/js/commands.js');
     state.devices = [
       { id: 'dev-1', hostname: 'NAS-Host', alias: '家庭存储', health: { status: 'degraded', reasons: [{ summary: '磁盘不足' }] } }
     ];
-    state.recentCommands = [
-      { id: 'c1', kind: 'sync', device_id: 'dev-1', status: 'running', created_at: new Date().toISOString() }
-    ];
-    renderDashboardFocus();
-    const actionableHTML = nodes.get('dashboardActionableList').innerHTML;
-    assert.ok(actionableHTML.includes('btn-secondary'), '查看健康原因 must use btn-secondary');
-    assert.ok(!actionableHTML.includes('btn-outline-secondary'), 'must not use undefined btn-outline-secondary');
-
-    const recentHTML = nodes.get('dashboardRecentCommandsList').innerHTML;
-    assert.ok(recentHTML.includes('配置同步'), 'dashboard recent commands must map kind to Chinese');
-    assert.ok(recentHTML.includes('家庭存储'), 'dashboard recent commands must prefer device alias');
-    assert.ok(recentHTML.includes('执行中'), 'running command status must map to 执行中');
+    await fetchCommands();
+    const tbodyHTML = nodes.get('commandsTableBody').innerHTML;
+    assert.ok(tbodyHTML.includes('配置同步'), 'commands table must map kind to Chinese');
+    assert.ok(tbodyHTML.includes('家庭存储'), 'commands table must prefer device alias');
+    assert.ok(tbodyHTML.includes('执行中'), 'running command status must map to 执行中');
   } finally {
     globalThis.document = origDoc;
+    globalThis.fetch = origFetch;
   }
 });
 
@@ -143,7 +141,7 @@ test('Files page uses content-panel wrapper and SVG icons instead of unicode emo
   assert.ok(filesJS.includes('FILE_ACTION_ICONS'), 'files.js must use unified SVG action icons');
 });
 
-test('Online devices show detail primary action and single menu wake; offline devices keep wake primary action', async () => {
+test('Online devices keep clean SSH + more menu (including rename & wake); offline devices keep wake primary action', async () => {
   const { state } = await import('../static/js/state.js');
   const { createDeviceCardHTML } = await import('../static/js/devices/render-card.js');
   const { createDeviceTableHTML } = await import('../static/js/devices/render-table.js');
@@ -181,8 +179,9 @@ test('Online devices show detail primary action and single menu wake; offline de
       const onlineHTML = renderHTML(onlineDev);
       const onlineBeforeDropdown = onlineHTML.slice(0, onlineHTML.indexOf('class="dropdown-wrapper"'));
       const onlineDropdown = onlineHTML.slice(onlineHTML.indexOf('class="device-dropdown-menu'));
-      assert.match(onlineBeforeDropdown, /class="btn-card-detail"/, `${label} online primary action must be .btn-card-detail`);
+      assert.doesNotMatch(onlineBeforeDropdown, /btn-card-detail/, `${label} online primary action must omit redundant .btn-card-detail`);
       assert.doesNotMatch(onlineBeforeDropdown, /btn-wake-device/, `${label} online primary action must omit standalone .btn-wake-device`);
+      assert.match(onlineDropdown, /btn-menu-rename/, `${label} dropdown must include .btn-menu-rename`);
       assert.match(onlineDropdown, /class="dropdown-item btn-wake-device btn-menu-wake is-online/, `${label} online dropdown must include .btn-menu-wake`);
       assert.match(onlineDropdown, /发送 WOL 唤醒/);
 
@@ -203,8 +202,11 @@ test('Online devices show detail primary action and single menu wake; offline de
     state.wakingDevices = savedWaking;
   }
 
-  const batch4CSS = fs.readFileSync(path.join(UI_ROOT, 'static/css/13-ui-polish-batch4.css'), 'utf8');
-  assert.match(batch4CSS, /\.btn-rename-device\s*\{\s*margin:\s*-10px 0;/);
-  assert.match(batch4CSS, /\.btn-view-health\.health-badge::before\s*\{[\s\S]*?inset:\s*8px 0;/);
-  assert.match(batch4CSS, /\.device-dropdown-menu \.dropdown-item\.btn-menu-wake/);
+  const tokensCSS = fs.readFileSync(path.join(UI_ROOT, 'static/css/01-tokens.css'), 'utf8');
+  assert.match(tokensCSS, /color-scheme:\s*light;/);
+  assert.match(tokensCSS, /\[data-theme="dark"\][\s\S]*?color-scheme:\s*dark;/);
+  const devicesCSS = fs.readFileSync(path.join(UI_ROOT, 'static/css/03-devices.css'), 'utf8');
+  assert.match(devicesCSS, /\.device-dropdown-menu\.open-down\s*\{/);
+  assert.match(devicesCSS, /scrollbar-width:\s*thin;/);
+  assert.match(devicesCSS, /\.device-dropdown-menu \.dropdown-item\.btn-menu-wake/);
 });

@@ -1,45 +1,18 @@
         <section id="pageSettings" class="page-view">
           <div class="settings-container">
             <div class="detail-tab-nav settings-tab-nav" role="tablist" aria-label="系统设置分区">
-              <button type="button" role="tab" aria-selected="true" tabindex="0" class="filter-pill settings-tab active" data-section="general" onclick="location.hash = '#/settings/general'">通用与安全</button>
-              <button type="button" role="tab" aria-selected="false" tabindex="-1" class="filter-pill settings-tab" data-section="network" onclick="location.hash = '#/settings/network'">网络与 DDNS</button>
-              <button type="button" role="tab" aria-selected="false" tabindex="-1" class="filter-pill settings-tab" data-section="version" onclick="location.hash = '#/settings/version'">版本与更新</button>
-              <button type="button" role="tab" aria-selected="false" tabindex="-1" class="filter-pill settings-tab" data-section="files" onclick="location.hash = '#/settings/files'">文件中转</button>
-              <button type="button" role="tab" aria-selected="false" tabindex="-1" class="filter-pill settings-tab hidden" data-section="users" id="settingsTabUsers" onclick="location.hash = '#/settings/users'">用户权限</button>
-              <button type="button" role="tab" aria-selected="false" tabindex="-1" class="filter-pill settings-tab hidden" data-section="github" id="settingsTabGithub" onclick="location.hash = '#/settings/github'">GitHub 集成</button>
-              <button type="button" role="tab" aria-selected="false" tabindex="-1" class="filter-pill settings-tab" data-section="about" onclick="location.hash = '#/settings/about'">关于系统</button>
-              <button type="button" role="tab" aria-selected="false" tabindex="-1" class="filter-pill settings-tab" data-section="all" onclick="location.hash = '#/settings/all'">全部</button>
+              <button type="button" role="tab" aria-selected="true" tabindex="0" class="filter-pill settings-tab active" data-section="general" onclick="location.hash = '#/settings/general'">常规与系统</button>
+              <button type="button" role="tab" aria-selected="false" tabindex="-1" class="filter-pill settings-tab" data-section="network" onclick="location.hash = '#/settings/network'">网络与域名</button>
+              <button type="button" role="tab" aria-selected="false" tabindex="-1" class="filter-pill settings-tab hidden" data-section="access" id="settingsTabAccess" onclick="location.hash = '#/settings/access'">账号与集成</button>
             </div>
 
-            <div id="settingsSecGeneral" class="content-panel settings-section active" data-section="general">
-              <div class="panel-header">
-                <div class="panel-title-group">
-                  <h2 class="panel-title">通用与连接配置</h2>
-                </div>
-              </div>
-
-              <div class="settings-form settings-form-narrow">
-                <p class="settings-general-note">个人密码修改请点击右上角账号菜单；多用户与权限管理位于「用户权限」分区。</p>
-                <div class="form-group">
-                  <label for="settingsServerUrlInput">服务端 API 地址 (可选自定义覆盖)</label>
-                  <input type="text" id="settingsServerUrlInput" class="form-control" placeholder="http://127.0.0.1:8888" autocomplete="off">
-                  <span class="text-muted settings-field-help">默认留空即使用当前网页同源 Host。</span>
-                </div>
-
-                <div class="settings-form-actions">
-                  <button id="settingsSaveBtn" class="btn btn-primary">保存配置</button>
-                  <button id="settingsClearBtn" class="btn btn-secondary">重置地址</button>
-                </div>
-              </div>
-            </div>
-
-            <div id="settingsSecVersion" class="content-panel version-status-panel settings-section" data-section="version">
+            <div id="settingsSecVersion" class="content-panel version-status-panel settings-section active" data-section="version" data-group="general">
               <div class="panel-header">
                 <div class="panel-title-group">
                   <h3 class="panel-title">组件版本与升级</h3>
                   <p class="panel-desc">服务端集中检查 GitHub 的 Server 与 Agent 独立发布通道</p>
                 </div>
-                <button id="versionRefreshBtn" class="btn btn-secondary">检查更新</button>
+                <button type="button" id="versionRefreshBtn" class="btn btn-secondary">检查更新</button>
               </div>
               <div class="settings-form version-status-form">
                 <section class="version-channel" aria-labelledby="serverVersionHeading">
@@ -50,7 +23,7 @@
                   <div class="version-detail"><span>检查时间</span><span id="serverVersionCheckedAt">-</span></div>
                   <div class="version-actions">
                     <a id="serverReleaseLink" class="btn btn-secondary" href="#" target="_blank" rel="noopener" hidden>查看 Release</a>
-                    <button id="serverUpgradeBtn" class="btn btn-primary" disabled>升级服务端</button>
+                    <button type="button" id="serverUpgradeBtn" class="btn btn-primary" disabled>升级服务端</button>
                   </div>
                   <p id="serverUpgradeHint" class="settings-upgrade-hint hidden" role="status"></p>
                 </section>
@@ -67,7 +40,68 @@
               </div>
             </div>
 
-            <div id="settingsSecNetwork" class="content-panel settings-section" data-section="network">
+            <div id="settingsSecFiles" class="content-panel settings-section active" data-section="files" data-group="general">
+              <div class="panel-header"><div class="panel-title-group"><h3 class="panel-title">文件中转设置</h3></div></div>
+              <div class="settings-form file-settings-form settings-form-narrow">
+                <div class="detail-row"><span class="detail-label">存储容量</span><strong id="fileSettingsUsage">0 B / 20 GiB</strong></div>
+                <div class="form-group">
+                  <label for="fileRetentionDaysInput">文件保留天数</label>
+                  <input id="fileRetentionDaysInput" class="form-control" type="number" min="1" max="365" step="1" value="7">
+                  <span class="text-muted font-sm">修改只影响之后上传的文件</span>
+                  <span id="fileRetentionFeedback" class="settings-inline-feedback font-sm" role="status" aria-live="polite"></span>
+                </div>
+                <p id="fileSettingsReadonlyHint" class="settings-readonly-hint hidden">当前角色仅可查看存储配额，修改保留天数需系统所有者权限。</p>
+                <button type="button" id="saveFileSettingsBtn" class="btn btn-primary">保存设置</button>
+              </div>
+            </div>
+
+            <div id="settingsSecGeneral" class="content-panel settings-section active" data-section="general" data-group="general">
+              <div class="panel-header">
+                <div class="panel-title-group">
+                  <h2 class="panel-title">高级连接配置</h2>
+                </div>
+              </div>
+
+              <div class="settings-form settings-form-narrow">
+                <p class="settings-general-note">个人密码修改请点击右上角账号菜单；多用户与权限管理位于「账号与集成」分区。</p>
+                <div class="form-group">
+                  <label for="settingsServerUrlInput">服务端 API 地址 (可选自定义覆盖)</label>
+                  <input type="text" id="settingsServerUrlInput" class="form-control" placeholder="http://127.0.0.1:8888" autocomplete="off">
+                  <span class="text-muted settings-field-help">默认留空即使用当前网页同源 Host。</span>
+                </div>
+
+                <div class="settings-form-actions">
+                  <button type="button" id="settingsSaveBtn" class="btn btn-primary">保存配置</button>
+                  <button type="button" id="settingsClearBtn" class="btn btn-secondary">重置地址</button>
+                </div>
+              </div>
+            </div>
+
+            <div id="settingsSecAbout" class="content-panel settings-section active" data-section="about" data-group="general">
+              <div class="panel-header">
+                <div class="panel-title-group">
+                  <h3 class="panel-title">关于与运行环境</h3>
+                </div>
+              </div>
+              <div class="detail-row settings-about-row">
+                <span class="detail-label">服务版本</span>
+                <span id="aboutServerVersion" class="detail-value font-mono">-</span>
+              </div>
+              <div class="detail-row settings-about-row">
+                <span class="detail-label">服务端配置 Hash</span>
+                <span id="statLatestVersion" class="detail-value text-violet font-mono">-</span>
+              </div>
+              <div class="detail-row settings-about-row">
+                <span class="detail-label">控制平面协议</span>
+                <span class="detail-value font-mono">SSE (Server-Sent Events) + HTTP REST</span>
+              </div>
+              <div class="detail-row settings-about-row">
+                <span class="detail-label">DDNS 提供商</span>
+                <span class="detail-value font-mono">Cloudflare API v4</span>
+              </div>
+            </div>
+
+            <div id="settingsSecNetwork" class="content-panel settings-section" data-section="network" data-group="network">
               <div class="panel-header">
                 <div class="panel-title-group">
                   <h3 class="panel-title">网络与 DDNS 配置</h3>
@@ -141,22 +175,7 @@
               </div>
             </div>
 
-            <div id="settingsSecFiles" class="content-panel settings-section" data-section="files">
-              <div class="panel-header"><div class="panel-title-group"><h3 class="panel-title">文件中转设置</h3></div></div>
-              <div class="settings-form file-settings-form settings-form-narrow">
-                <div class="detail-row"><span class="detail-label">存储容量</span><strong id="fileSettingsUsage">0 B / 20 GiB</strong></div>
-                <div class="form-group">
-                  <label for="fileRetentionDaysInput">文件保留天数</label>
-                  <input id="fileRetentionDaysInput" class="form-control" type="number" min="1" max="365" step="1" value="7">
-                  <span class="text-muted font-sm">修改只影响之后上传的文件</span>
-                  <span id="fileRetentionFeedback" class="settings-inline-feedback font-sm" role="status" aria-live="polite"></span>
-                </div>
-                <p id="fileSettingsReadonlyHint" class="settings-readonly-hint hidden">当前角色仅可查看存储配额，修改保留天数需系统所有者权限。</p>
-                <button id="saveFileSettingsBtn" class="btn btn-primary">保存设置</button>
-              </div>
-            </div>
-
-            <div id="settingsSecUsers" class="settings-section hidden" data-section="users">
+            <div id="settingsSecUsers" class="settings-section hidden" data-section="users" data-group="access">
               <div id="pageUsers" class="content-panel">
                 <div class="panel-header">
                   <div class="panel-title-group">
@@ -164,8 +183,8 @@
                     <p class="panel-desc settings-panel-desc">管理系统多用户账号、分配权限角色及维护会话安全</p>
                   </div>
                   <div class="panel-actions">
-                    <button class="btn btn-primary btn-sm" onclick="window.openCreateUserModal()">
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <button type="button" class="btn btn-primary btn-sm" onclick="window.openCreateUserModal()">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                         <line x1="12" y1="5" x2="12" y2="19"/>
                         <line x1="5" y1="12" x2="19" y2="12"/>
                       </svg>
@@ -192,17 +211,15 @@
               </div>
             </div>
 
-            <div id="settingsSecGithub" class="settings-section hidden" data-section="github">
+            <div id="settingsSecGithub" class="settings-section hidden" data-section="github" data-group="access">
               <div id="pageGithub" class="github-page-container">
-                <!-- GitHub Auth Status Panel -->
                 <div class="content-panel">
                   <div class="panel-header">
                     <div class="panel-title-group">
-                      <h2 class="panel-title">GitHub 凭据同步 (OAuth & SSH)</h2>
+                      <h2 class="panel-title">GitHub 凭据同步 (OAuth &amp; SSH)</h2>
                     </div>
                   </div>
 
-                  <!-- Shared GitHub Card Body -->
                   <div id="githubCardBody" class="github-card-content settings-form-narrow">
                     <div id="githubLoading" class="text-muted github-loading-text">正在获取 GitHub 认证状态...</div>
                     <div id="githubNoPermission" class="settings-readonly-hint hidden">GitHub 凭据同步仅限系统所有者配置与管理。</div>
@@ -222,7 +239,7 @@
                         <span>已授权设备: <strong id="githubSyncedCount">0</strong> / <strong id="githubTotalCount">0</strong></span>
                       </div>
                       <div class="github-btn-row">
-                        <button id="btnGithubDisconnect" class="btn btn-danger btn-sm">解绑 GitHub 账号</button>
+                        <button type="button" id="btnGithubDisconnect" class="btn btn-danger btn-sm">解绑 GitHub 账号</button>
                       </div>
                     </div>
 
@@ -230,8 +247,8 @@
                       <p class="sidebar-card-desc github-disconnected-desc">
                         一次授权，所有明确允许的设备自动获得 Git 传输（Ed25519 密钥）与 GitHub CLI (<code>gh</code>) 访问权限，无需在每台机器上单独登录。
                       </p>
-                      <button id="btnGithubLogin" class="btn btn-primary">
-                        <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" class="github-login-icon">
+                      <button type="button" id="btnGithubLogin" class="btn btn-primary">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" class="github-login-icon" aria-hidden="true">
                           <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0 0 24 12c0-6.63-5.37-12-12-12z"/>
                         </svg>
                         授权连接 GitHub 账号 (Device Flow)
@@ -240,7 +257,6 @@
                   </div>
                 </div>
 
-                <!-- Device GitHub Authorization Matrix -->
                 <div class="content-panel github-matrix-panel">
                   <div class="panel-header">
                     <div class="panel-title-group">
@@ -253,30 +269,6 @@
                     <!-- Dynamically populated per device -->
                   </div>
                 </div>
-              </div>
-            </div>
-
-            <div id="settingsSecAbout" class="content-panel settings-section" data-section="about">
-              <div class="panel-header">
-                <div class="panel-title-group">
-                  <h3 class="panel-title">关于与运行环境</h3>
-                </div>
-              </div>
-              <div class="detail-row settings-about-row">
-                <span class="detail-label">服务版本</span>
-                <span id="aboutServerVersion" class="detail-value font-mono">-</span>
-              </div>
-              <div class="detail-row settings-about-row">
-                <span class="detail-label">服务端配置 Hash</span>
-                <span id="statLatestVersion" class="detail-value text-violet font-mono">-</span>
-              </div>
-              <div class="detail-row settings-about-row">
-                <span class="detail-label">控制平面协议</span>
-                <span class="detail-value font-mono">SSE (Server-Sent Events) + HTTP REST</span>
-              </div>
-              <div class="detail-row settings-about-row">
-                <span class="detail-label">DDNS 提供商</span>
-                <span class="detail-value font-mono">Cloudflare API v4</span>
               </div>
             </div>
           </div>

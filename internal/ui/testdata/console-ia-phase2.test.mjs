@@ -68,21 +68,28 @@ function createElement(initial = {}) {
 // 1. Router Route Parsing for all 6 Detail Sections
 // ---------------------------------------------------------------------------
 
-test('router parseRoute parses all 6 device detail sections and normalizes invalid section to overview', async () => {
+test('router parseRoute normalizes all device detail sections into 3 canonical tabs', async () => {
   const { navigateDeviceDetailSection, parseRoute } = await import('../static/js/router.js');
   const { state } = await import('../static/js/state.js');
 
-  const validSections = ['overview', 'health', 'ssh', 'network', 'commands', 'settings'];
-  for (const sec of validSections) {
-    const route = parseRoute(`devices/dev-node-1/${sec}`);
+  const expectedMap = [
+    ['overview', 'overview'],
+    ['health', 'overview'],
+    ['ssh', 'overview'],
+    ['network', 'network'],
+    ['settings', 'network'],
+    ['commands', 'commands']
+  ];
+  for (const [raw, canonical] of expectedMap) {
+    const route = parseRoute(`devices/dev-node-1/${raw}`);
     assert.equal(route.page, 'deviceDetail');
     assert.equal(route.deviceId, 'dev-node-1');
-    assert.equal(route.section, sec);
+    assert.equal(route.section, canonical);
   }
 
   state.currentDetailDeviceId = 'macbook-pro-8-local-0e93c101';
   const html = readIndexHTMLSync();
-  for (const sec of validSections) {
+  for (const sec of ['overview', 'network', 'commands']) {
     assert.match(html, new RegExp(`data-section="${sec}" onclick="navigateDeviceDetailSection\\('${sec}'\\)"`));
     navigateDeviceDetailSection(sec);
     assert.equal(window.location.hash, `#/devices/macbook-pro-8-local-0e93c101/${sec}`);
@@ -92,6 +99,9 @@ test('router parseRoute parses all 6 device detail sections and normalizes inval
       section: sec
     });
   }
+  assert.doesNotMatch(html, /onclick="navigateDeviceDetailSection\('health'\)"/);
+  assert.doesNotMatch(html, /onclick="navigateDeviceDetailSection\('ssh'\)"/);
+  assert.doesNotMatch(html, /onclick="navigateDeviceDetailSection\('settings'\)"/);
 
   // Invalid section fallback
   const fallbackRoute = parseRoute('devices/dev-node-1/unknown_sub_tab');
@@ -221,7 +231,7 @@ test('renderDeviceDetailView overview consolidates to top tabs with no redundant
   const title = createElement({ id: 'deviceDetailTitle' });
   const badge = createElement({ id: 'deviceDetailBadge' });
 
-  const tabs = ['overview', 'health', 'ssh', 'network', 'commands', 'settings'].map(sec =>
+  const tabs = ['overview', 'network', 'commands'].map(sec =>
     createElement({
       className: 'filter-pill detail-tab' + (sec === 'overview' ? ' active' : ''),
       dataset: { section: sec }
@@ -274,8 +284,8 @@ test('renderDeviceDetailView overview consolidates to top tabs with no redundant
   assert.doesNotMatch(container.innerHTML, /返回设备列表/, 'Overview must not contain redundant 返回设备列表 button');
   assert.doesNotMatch(container.innerHTML, /查看健康诊断/, 'Overview must not contain redundant 查看健康诊断 button');
 
-  // B. Verify Tab State Synchronization across all 6 sections
-  const sections = ['overview', 'health', 'ssh', 'network', 'commands', 'settings'];
+  // B. Verify Tab State Synchronization across 3 canonical sections and legacy aliases
+  const sections = ['overview', 'network', 'commands'];
   for (const sec of sections) {
     const routed = navigateDeviceDetailSection(sec);
     assert.equal(routed, true);
@@ -297,4 +307,8 @@ test('renderDeviceDetailView overview consolidates to top tabs with no redundant
       }
     });
   }
+  renderDeviceDetailView(dev.id, 'health');
+  assert.equal(tabs[0].classList.contains('active'), true, 'legacy health alias activates overview tab');
+  renderDeviceDetailView(dev.id, 'settings');
+  assert.equal(tabs[1].classList.contains('active'), true, 'legacy settings alias activates network tab');
 });
