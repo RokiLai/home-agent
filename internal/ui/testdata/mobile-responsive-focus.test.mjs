@@ -98,51 +98,46 @@ test('requestCloseModal falls back to #currentPageTitle when trigger element is 
 });
 
 // ---------------------------------------------------------------------------
-// 13. Mobile Sidebar Focus Entrance and Return Test
+// 13. Theme Toggle Initialization & Keyboard-Accessible State Test
 // ---------------------------------------------------------------------------
 
-test('openMobileSidebar focuses sidebar close button and closeMobileSidebar returns focus to toggle button', async () => {
-  let closeBtnFocused = false;
-  let toggleBtnFocused = false;
-
-  const sidebarCloseBtn = {
-    focus() { closeBtnFocused = true; }
+test('initTheme initializes stored light/dark theme and toggles button state idempotently', async () => {
+  const attrs = new Map();
+  let clickHandler = null;
+  const themeBtn = {
+    dataset: {},
+    title: '',
+    addEventListener(ev, fn) { if (ev === 'click') clickHandler = fn; },
+    setAttribute(k, v) { attrs.set(k, String(v)); }
   };
-  const sidebarToggleBtn = {
-    setAttribute() {},
-    focus() { toggleBtnFocused = true; }
+  const docRoot = {
+    dataset: {},
+    setAttribute(k, v) { if (k === 'data-theme') this.dataset.theme = v; }
   };
-  const appSidebar = {
-    classList: { add() {}, remove() {} }
+  const store = new Map();
+  globalThis.localStorage = {
+    getItem: k => store.get(k) ?? null,
+    setItem: (k, v) => store.set(k, v)
   };
-  const sidebarBackdrop = {
-    classList: { add() {}, remove() {} }
-  };
-
   globalThis.document = {
-    body: {
-      classList: { add() {}, remove() {} },
-      contains(el) { return el === sidebarToggleBtn; }
-    },
-    getElementById(id) {
-      if (id === 'sidebarCloseBtn') return sidebarCloseBtn;
-      if (id === 'sidebarToggleBtn') return sidebarToggleBtn;
-      if (id === 'appSidebar') return appSidebar;
-      if (id === 'sidebarBackdrop') return sidebarBackdrop;
-      return null;
-    },
-    activeElement: sidebarToggleBtn
+    documentElement: docRoot,
+    getElementById: id => (id === 'themeToggleBtn' ? themeBtn : null)
   };
 
-  const { openMobileSidebar, closeMobileSidebar } = await import('../static/js/router.js');
+  const { initTheme } = await import('../static/js/theme.js');
+  assert.equal(initTheme(), 'light');
+  assert.equal(attrs.get('aria-pressed'), 'false');
+  assert.equal(typeof clickHandler, 'function');
 
-  // Open mobile sidebar
-  openMobileSidebar(sidebarToggleBtn);
-  assert.equal(closeBtnFocused, true, 'focus must move to #sidebarCloseBtn when sidebar opens');
+  clickHandler();
+  assert.equal(docRoot.dataset.theme, 'dark');
+  assert.equal(store.get('homeagent_theme'), 'dark');
+  assert.equal(attrs.get('aria-pressed'), 'true');
 
-  // Close mobile sidebar
-  closeMobileSidebar();
-  assert.equal(toggleBtnFocused, true, 'focus must return to #sidebarToggleBtn when sidebar closes');
+  clickHandler();
+  assert.equal(docRoot.dataset.theme, 'light');
+  assert.equal(store.get('homeagent_theme'), 'light');
+  assert.equal(attrs.get('aria-pressed'), 'false');
 });
 
 // ---------------------------------------------------------------------------
@@ -331,7 +326,7 @@ test('device card actions, health modal, and dropdowns interact properly in mobi
   assert.equal(isAnyModalOpen(), false);
 });
 
-test('device detail view implements mobile responsive rules (tabs scroll, stats hidden, danger zone stacked)', async () => {
+test('device detail view implements mobile responsive rules (tabs scroll, bottom nav, danger zone stacked)', async () => {
   const css = await loadCSS();
   const html = await loadHTML();
 
@@ -340,8 +335,9 @@ test('device detail view implements mobile responsive rules (tabs scroll, stats 
   assert.match(css, /\.detail-tab-nav\s*\{[^}]*white-space:\s*nowrap/, 'detail-tab-nav must prevent line wraps');
   assert.match(css, /\.detail-tab\s*\{[^}]*flex-shrink:\s*0/, 'detail-tab must have flex-shrink: 0');
 
-  // 2. CSS rules for hiding global stats-grid in deviceDetail page on mobile <= 640px
-  assert.match(css, /\.admin-main\[data-page=["']?deviceDetail["']?\]\s+\.stats-grid\s*\{[^}]*display:\s*none/, 'stats-grid must be hidden on mobile in deviceDetail page');
+  // 2. CSS rules for mobile bottom nav and hiding total count badge on mobile <= 640px
+  assert.match(css, /@media\s*\(\s*max-width:\s*768px\s*\)[\s\S]*\.mobile-bottom-nav\s*\{/, 'mobile-bottom-nav must activate at <= 768px');
+  assert.match(css, /@media\s*\(\s*max-width:\s*640px\s*\)[\s\S]*\.devices-total-count/, 'devices-total-count must collapse cleanly on mobile');
 
   // 3. CSS rules for danger-zone responsive stacking on mobile
   assert.match(css, /\.danger-zone-row/, 'CSS must declare .danger-zone-row');

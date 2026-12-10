@@ -22,12 +22,14 @@ func TestGetIndexHTML(t *testing.T) {
 	html := string(content)
 	requiredStrings := []string{
 		"HomeAgent",
-		"pageDashboard",
 		"pageDevices",
 		"pageOnboarding",
 		"pageGithub",
 		"pageFiles",
 		"pageSettings",
+		"pageCommands",
+		"mobileBottomNav",
+		"themeToggleBtn",
 		"app.js",
 		"style.css",
 	}
@@ -79,7 +81,7 @@ func TestHandler(t *testing.T) {
 		t.Errorf("expected 200 OK for /style.css, got %d", recCSS.Code)
 	}
 	cssBody := recCSS.Body.String()
-	for _, expectedCSS := range []string{"@media (max-width: 640px)", "repeat(4, 1fr)", "safe-area-inset-bottom"} {
+	for _, expectedCSS := range []string{"@media (max-width: 640px)", `[data-theme="dark"]`, ".mobile-bottom-nav", "safe-area-inset-bottom"} {
 		if !strings.Contains(cssBody, expectedCSS) {
 			t.Errorf("expected style.css to contain %q", expectedCSS)
 		}
@@ -93,6 +95,7 @@ func TestHandler(t *testing.T) {
 		"/js/api.js",
 		"/js/auth.js",
 		"/js/router.js",
+		"/js/theme.js",
 		"/js/onboarding.js",
 		"/js/settings.js",
 		"/js/modals.js",

@@ -1,6 +1,7 @@
 import { state } from '../state.js';
 import { apiFetch } from '../api.js';
 import { escapeHTML, copyToClipboard, showToast } from '../utils.js';
+import { normalizeDetailSection } from '../router.js';
 
 let connectInfoSeq = 0;
 let connectCheckSeq = 0;
@@ -103,7 +104,7 @@ export async function loadDeviceConnectInfo(deviceId) {
     if (seq !== connectInfoSeq) return false;
     const current = document.getElementById('deviceConnectInfoBox');
     if (!current || current.dataset?.deviceId !== deviceId) return false;
-    if (state.currentPage === 'deviceDetail' && (state.currentDetailDeviceId !== deviceId || state.currentDetailSection !== 'ssh')) {
+    if (state.currentPage === 'deviceDetail' && (state.currentDetailDeviceId !== deviceId || normalizeDetailSection(state.currentDetailSection) !== 'overview')) {
       return false;
     }
     return true;
@@ -163,7 +164,7 @@ export async function runDeviceConnectCheck(deviceId) {
     if (seq !== connectCheckSeq) return false;
     const current = document.getElementById('deviceConnectCheckResult');
     if (!current || current.dataset?.deviceId !== deviceId) return false;
-    if (state.currentPage === 'deviceDetail' && (state.currentDetailDeviceId !== deviceId || state.currentDetailSection !== 'ssh')) {
+    if (state.currentPage === 'deviceDetail' && (state.currentDetailDeviceId !== deviceId || normalizeDetailSection(state.currentDetailSection) !== 'overview')) {
       return false;
     }
     return true;

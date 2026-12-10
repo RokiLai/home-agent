@@ -257,7 +257,8 @@ export function closeAllDropdowns(options = {}) {
     ? document.querySelector('.btn-more-actions[aria-expanded="true"], #userMenuToggleBtn[aria-expanded="true"], #batchActionsToggleBtn[aria-expanded="true"]')
     : null;
   document.querySelectorAll('.device-dropdown-menu.is-open, .header-dropdown-menu.is-open').forEach(menu => {
-    menu.classList.remove('is-open');
+    menu.classList.remove('is-open', 'open-down');
+    if (menu.style) menu.style.maxHeight = '';
   });
   document.querySelectorAll('.btn-more-actions[aria-expanded="true"], #userMenuToggleBtn[aria-expanded="true"], #batchActionsToggleBtn[aria-expanded="true"]').forEach(btn => {
     btn.setAttribute('aria-expanded', 'false');

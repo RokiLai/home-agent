@@ -1,6 +1,7 @@
 import { state } from '../state.js';
 import { apiFetch } from '../api.js';
 import { escapeHTML } from '../utils.js';
+import { normalizeDetailSection } from '../router.js';
 
 let syncPreviewSeq = 0;
 
@@ -81,7 +82,7 @@ export async function loadDeviceSyncPreview(deviceId, hostname = '') {
     if (seq !== syncPreviewSeq) return false;
     const current = document.getElementById('deviceSyncPreviewPanel');
     if (!current || current.dataset?.deviceId !== deviceId) return false;
-    if (state.currentPage === 'deviceDetail' && (state.currentDetailDeviceId !== deviceId || state.currentDetailSection !== 'ssh')) {
+    if (state.currentPage === 'deviceDetail' && (state.currentDetailDeviceId !== deviceId || normalizeDetailSection(state.currentDetailSection) !== 'overview')) {
       return false;
     }
     return true;

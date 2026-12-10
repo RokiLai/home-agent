@@ -37,7 +37,7 @@ export function updateRBACVisibility() {
   const isViewer = state.currentUser && state.currentUser.role === 'viewer';
 
   // 1. 用户管理与 GitHub 集成入口仅对 Owner 可见
-  for (const tabId of ['settingsTabUsers', 'settingsTabGithub']) {
+  for (const tabId of ['settingsTabAccess', 'settingsTabUsers', 'settingsTabGithub']) {
     const tabEl = document.getElementById(tabId);
     if (tabEl?.classList) {
       if (isOwner) tabEl.classList.remove('hidden');
@@ -91,9 +91,9 @@ export function updateRBACVisibility() {
     adminRoleBadge.className = 'role-badge role-' + (state.currentUser.role || 'owner');
   }
 
-  // 3. 只读访客 (Viewer) 隐藏危险操作按钮（保留个人修改密码 #savePasswordBtn）
+  // 3. 只读访客 (Viewer) 隐藏危险操作按钮（保留个人修改密码 #savePasswordBtn 与 SSH Config 导出）
   const writeActionSelectors = [
-    '#batchActionsToggleBtn',
+    '#btnAddDevice',
     '#btnUpgradeAll',
     '#btnSyncAll',
     '#btnRefreshClaimToken',
@@ -271,7 +271,6 @@ export async function handleLogout() {
   state.currentUser = { id: '', username: '', role: '', permissions: [] };
   state.devices = [];
   state.devicesLoaded = false;
-  state.dashboardOnboardingExpanded = false;
   state.usersList = [];
   state.recentCommands = [];
   state.currentClaimToken = '';
@@ -291,10 +290,6 @@ export async function handleLogout() {
     }
     const countdown = document.getElementById('claimTokenCountdown');
     if (countdown) countdown.textContent = '';
-    const previewCode = document.getElementById('dashboardInstallPreviewCode');
-    if (previewCode) previewCode.innerText = '正在生成安装命令...';
-    const commandWrap = document.getElementById('dashboardOnboardingCommandWrap');
-    commandWrap?.classList?.add('hidden');
     const installCode = document.getElementById('installCommandCode');
     if (installCode) installCode.innerText = '';
     for (const secId of ['settingsSecUsers', 'settingsSecGithub']) {
@@ -304,7 +299,7 @@ export async function handleLogout() {
         secEl.classList.add('hidden');
       }
     }
-    for (const tabId of ['settingsTabUsers', 'settingsTabGithub']) {
+    for (const tabId of ['settingsTabAccess', 'settingsTabUsers', 'settingsTabGithub']) {
       const tabEl = document.getElementById(tabId);
       tabEl?.classList?.add('hidden');
     }

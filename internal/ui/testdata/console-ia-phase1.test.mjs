@@ -141,25 +141,28 @@ test('command status mapping maps all model enums correctly and protects against
 // ---------------------------------------------------------------------------
 
 test('router parses 4 primary navigations, backward-compatible redirects, and device detail route', async () => {
-  const { parseRoute, switchPage, pageMeta } = await import('../static/js/router.js');
+  const { parseRoute, switchPage, pageMeta, normalizeDetailSection, normalizeSettingsSection } = await import('../static/js/router.js');
 
-  // 1. Primary 4 tabs exist in pageMeta
-  assert.ok(pageMeta.dashboard, 'dashboard must exist in pageMeta');
+  // 1. Primary pages exist in pageMeta (dashboard is retired -> devices is default landing)
+  assert.equal(pageMeta.dashboard, undefined, 'dashboard must be retired from pageMeta');
   assert.ok(pageMeta.devices, 'devices must exist in pageMeta');
+  assert.ok(pageMeta.files, 'files must exist in pageMeta');
   assert.ok(pageMeta.commands, 'commands must exist in pageMeta');
   assert.ok(pageMeta.settings, 'settings must exist in pageMeta');
 
-  // 2. Route parsing
-  assert.deepEqual(parseRoute('dashboard'), { page: 'dashboard', deviceId: null, section: null });
+  // 2. Route parsing & legacy landing redirects
+  assert.deepEqual(parseRoute(''), { page: 'devices', deviceId: null, section: null });
+  assert.deepEqual(parseRoute('dashboard'), { page: 'devices', deviceId: null, section: null });
   assert.deepEqual(parseRoute('devices'), { page: 'devices', deviceId: null, section: null });
+  assert.deepEqual(parseRoute('files'), { page: 'files', deviceId: null, section: null });
   assert.deepEqual(parseRoute('commands'), { page: 'commands', deviceId: null, section: null });
   assert.deepEqual(parseRoute('settings'), { page: 'settings', deviceId: null, section: 'general' });
   assert.deepEqual(parseRoute('settings/all'), { page: 'settings', deviceId: null, section: 'all' });
 
   // 3. Backward compatible routes
   assert.deepEqual(parseRoute('onboarding'), { page: 'onboarding', deviceId: null, section: null });
-  assert.deepEqual(parseRoute('github'), { page: 'settings', deviceId: null, section: 'github' });
-  assert.deepEqual(parseRoute('users'), { page: 'settings', deviceId: null, section: 'users' });
+  assert.deepEqual(parseRoute('github'), { page: 'settings', deviceId: null, section: 'access' });
+  assert.deepEqual(parseRoute('users'), { page: 'settings', deviceId: null, section: 'access' });
 
   // 4. Device detail routes: #/devices/<deviceId>/<section>
   assert.deepEqual(parseRoute('devices/mac-book-1/overview'), {
@@ -170,7 +173,12 @@ test('router parses 4 primary navigations, backward-compatible redirects, and de
   assert.deepEqual(parseRoute('devices/win-pc-2/health'), {
     page: 'deviceDetail',
     deviceId: 'win-pc-2',
-    section: 'health'
+    section: 'overview'
+  });
+  assert.deepEqual(parseRoute('devices/win-pc-2/settings'), {
+    page: 'deviceDetail',
+    deviceId: 'win-pc-2',
+    section: 'network'
   });
 
   // Default section when omitted
@@ -180,41 +188,45 @@ test('router parses 4 primary navigations, backward-compatible redirects, and de
     section: 'overview'
   });
 
-  // Negative test: invalid hash falls back to dashboard
+  // Normalization helpers
+  assert.equal(normalizeDetailSection('ssh'), 'overview');
+  assert.equal(normalizeDetailSection('commands'), 'commands');
+  assert.equal(normalizeSettingsSection('version'), 'general');
+  assert.equal(normalizeSettingsSection('users'), 'access');
+
+  // Negative test: invalid hash falls back to devices
   assert.deepEqual(parseRoute('non-existent-xyz-foo'), {
-    page: 'dashboard',
+    page: 'devices',
     deviceId: null,
     section: null
   });
 });
 
-test('switchPage activates corresponding views and manages navigation classes', async () => {
+test('switchPage activates corresponding views, syncs aria-current, and highlights devices for onboarding/detail', async () => {
   const domNodes = new Map();
-  const pageViews = ['Dashboard', 'Devices', 'Commands', 'Settings', 'Onboarding', 'Github', 'Users', 'DeviceDetail'];
+  const pageViews = ['Devices', 'Files', 'Commands', 'Settings', 'Onboarding', 'DeviceDetail'];
 
   pageViews.forEach(name => {
     domNodes.set(`page${name}`, createElement({ id: `page${name}`, className: 'page-view' }));
   });
 
-  const navDashboard = createElement({ id: 'navDashboard', className: 'nav-item', dataset: { page: 'dashboard' } });
   const navDevices = createElement({ id: 'navDevices', className: 'nav-item', dataset: { page: 'devices' } });
+  const navFiles = createElement({ id: 'navFiles', className: 'nav-item', dataset: { page: 'files' } });
   const navCommands = createElement({ id: 'navCommands', className: 'nav-item', dataset: { page: 'commands' } });
   const navSettings = createElement({ id: 'navSettings', className: 'nav-item', dataset: { page: 'settings' } });
-
-  domNodes.set('navDashboard', navDashboard);
-  domNodes.set('navDevices', navDevices);
-  domNodes.set('navCommands', navCommands);
-  domNodes.set('navSettings', navSettings);
+  const mobileNavDevices = createElement({ id: 'mobileNavDevices', className: 'nav-item mobile-nav-item', dataset: { page: 'devices' } });
 
   const titleEl = createElement({ id: 'currentPageTitle' });
   const descEl = createElement({ id: 'currentPageDesc' });
+  const adminMain = createElement({ id: 'adminMain', dataset: {} });
   domNodes.set('currentPageTitle', titleEl);
   domNodes.set('currentPageDesc', descEl);
+  domNodes.set('adminMain', adminMain);
 
   globalThis.document = {
     getElementById(id) { return domNodes.get(id) || null; },
     querySelectorAll(selector) {
-      if (selector === '.nav-item') return [navDashboard, navDevices, navCommands, navSettings];
+      if (selector === '.nav-item') return [navDevices, navFiles, navCommands, navSettings, mobileNavDevices];
       if (selector === '.page-view') return pageViews.map(n => domNodes.get(`page${n}`));
       return [];
     }
@@ -223,77 +235,95 @@ test('switchPage activates corresponding views and manages navigation classes', 
   const { switchPage } = await import('../static/js/router.js');
   const { state } = await import('../static/js/state.js');
 
-  // Test 1: Switch to devices
-  switchPage('devices');
+  switchPage('dashboard');
   assert.equal(state.currentPage, 'devices');
   assert.equal(navDevices.classList.contains('active'), true);
-  assert.equal(navDashboard.classList.contains('active'), false);
+  assert.equal(navDevices.getAttribute('aria-current'), 'page');
+  assert.equal(mobileNavDevices.getAttribute('aria-current'), 'page');
   assert.equal(domNodes.get('pageDevices').classList.contains('active'), true);
-  assert.equal(domNodes.get('pageDashboard').classList.contains('active'), false);
 
-  // Test 2: Switch to device detail -> parent nav remains devices
   switchPage('deviceDetail', { deviceId: 'dev-123', section: 'overview' });
   assert.equal(state.currentPage, 'deviceDetail');
   assert.equal(navDevices.classList.contains('active'), true, 'Parent nav for deviceDetail must be navDevices');
   assert.equal(domNodes.get('pageDeviceDetail').classList.contains('active'), true);
+
+  switchPage('onboarding');
+  assert.equal(state.currentPage, 'onboarding');
+  assert.equal(navDevices.classList.contains('active'), true, 'Parent nav for onboarding must be navDevices');
+  assert.equal(domNodes.get('pageOnboarding').classList.contains('active'), true);
 });
 
 // ---------------------------------------------------------------------------
 // 3. Dashboard Reduction & Focus Assertions
 // ---------------------------------------------------------------------------
 
-test('renderDashboardFocus renders actionable devices (<=10) sorted by offline then degraded, and recent commands (<=5)', async () => {
-  const { renderDashboardFocus } = await import('../static/js/devices/render.js');
+test('updateStats, empty-fleet onboarding CTA on renderDevices, and theme toggle persistence', async () => {
+  const { updateStats, renderDevices } = await import('../static/js/devices/render.js');
+  const { getStoredTheme, applyTheme, toggleTheme, THEME_STORAGE_KEY } = await import('../static/js/theme.js');
   const { state } = await import('../static/js/state.js');
 
-  const pendingListEl = createElement({ id: 'dashboardActionableList' });
-  const recentCommandsEl = createElement({ id: 'dashboardRecentCommandsList' });
-  const healthStatsEl = createElement({ id: 'dashboardHealthStatsSummary' });
+  const deviceContainer = createElement({ id: 'deviceContainer' });
+  const navDeviceBadge = createElement({ id: 'navDeviceBadge' });
+  const deviceListCount = createElement({ id: 'deviceListCount' });
+  const filterAll = createElement({ id: 'filterCountAll' });
+  const filterHealthy = createElement({ id: 'filterCountHealthy' });
+  const filterDegraded = createElement({ id: 'filterCountDegraded' });
+  const filterOffline = createElement({ id: 'filterCountOffline' });
+  const themeBtn = createElement({ id: 'themeToggleBtn' });
+  const docRoot = createElement({ tagName: 'HTML', dataset: {} });
+
+  const map = new Map([
+    ['deviceContainer', deviceContainer],
+    ['navDeviceBadge', navDeviceBadge],
+    ['deviceListCount', deviceListCount],
+    ['filterCountAll', filterAll],
+    ['filterCountHealthy', filterHealthy],
+    ['filterCountDegraded', filterDegraded],
+    ['filterCountOffline', filterOffline],
+    ['themeToggleBtn', themeBtn]
+  ]);
 
   globalThis.document = {
-    getElementById(id) {
-      if (id === 'dashboardActionableList') return pendingListEl;
-      if (id === 'dashboardRecentCommandsList') return recentCommandsEl;
-      if (id === 'dashboardHealthStatsSummary') return healthStatsEl;
-      return null;
-    },
-    querySelectorAll() { return []; }
+    documentElement: docRoot,
+    getElementById: id => map.get(id) || null,
+    querySelectorAll: () => []
   };
 
-  // Seed 12 devices with varying health
+  state.devices = [];
+  state.currentFilter = 'all';
+  state.currentUser = { role: 'owner' };
+  updateStats();
+  renderDevices();
+  assert.match(deviceContainer.innerHTML, /接入第一台设备/);
+  assert.match(deviceContainer.innerHTML, /href="#\/onboarding"/);
+
   state.devices = [
     { id: 'd-ok-1', hostname: 'host-ok-1', health: { status: 'healthy', reasons: [] } },
-    { id: 'd-deg-1', hostname: 'host-deg-1', health: { status: 'degraded', reasons: [{ summary: '高内存占用' }, { summary: '磁盘接近已满' }] } },
-    { id: 'd-off-1', hostname: 'host-off-1', health: { status: 'offline', reasons: [{ summary: '心跳超时' }] } },
-    { id: 'd-off-2', hostname: 'host-off-2', health: { status: 'offline', reasons: [{ summary: '不可达' }] } },
-    { id: 'd-deg-2', hostname: 'host-deg-2', health: { status: 'degraded', reasons: [{ summary: 'CPU 负载高' }] } }
+    { id: 'd-deg-1', hostname: 'host-deg-1', health: { status: 'degraded', reasons: [{ summary: '高内存占用' }] } },
+    { id: 'd-off-1', hostname: 'host-off-1', health: { status: 'offline', reasons: [{ summary: '心跳超时' }] } }
   ];
+  updateStats();
+  assert.equal(navDeviceBadge.innerText, 3);
+  assert.equal(deviceListCount.innerText, '3 台设备');
+  assert.equal(filterAll.textContent, '3');
+  assert.equal(filterHealthy.textContent, '1');
+  assert.equal(filterDegraded.textContent, '1');
+  assert.equal(filterOffline.textContent, '1');
 
-  state.recentCommands = [
-    { id: 'cmd-1', device_id: 'd-off-1', kind: 'wake', status: 'accepted', created_at: '2026-09-09T10:00:00Z' },
-    { id: 'cmd-2', device_id: 'd-deg-1', kind: 'upgrade', status: 'succeeded', created_at: '2026-09-09T09:30:00Z' },
-    { id: 'cmd-3', device_id: 'd-ok-1', kind: 'sync', status: 'failed', created_at: '2026-09-09T09:00:00Z' }
-  ];
-
-  renderDashboardFocus();
-
-  // Assert actionable list order: offline first (d-off-1, d-off-2), then degraded (d-deg-1, d-deg-2)
-  assert.match(pendingListEl.innerHTML, /host-off-1/);
-  assert.match(pendingListEl.innerHTML, /host-off-2/);
-  assert.match(pendingListEl.innerHTML, /host-deg-1/);
-  assert.match(pendingListEl.innerHTML, /高内存占用/);
-  assert.match(pendingListEl.innerHTML, /还有 1 项/); // remaining reasons count
-  assert.doesNotMatch(pendingListEl.innerHTML, /host-ok-1/, 'Healthy device must not appear in actionable list');
-
-  // Assert recent commands mapping
-  assert.match(recentCommandsEl.innerHTML, /设备已接受/);
-  assert.match(recentCommandsEl.innerHTML, /成功/);
-  assert.match(recentCommandsEl.innerHTML, /失败/);
-
-  // Assert stats summary
-  assert.match(healthStatsEl.innerHTML, /正常 1/);
-  assert.match(healthStatsEl.innerHTML, /异常 2/);
-  assert.match(healthStatsEl.innerHTML, /离线 2/);
+  const store = new Map();
+  globalThis.localStorage = {
+    getItem: k => store.get(k) ?? null,
+    setItem: (k, v) => store.set(k, v),
+    removeItem: k => store.delete(k)
+  };
+  assert.equal(getStoredTheme(), 'light');
+  applyTheme('light');
+  assert.equal(docRoot.dataset.theme, 'light');
+  assert.equal(themeBtn.getAttribute('aria-pressed'), 'false');
+  assert.equal(toggleTheme(), 'dark');
+  assert.equal(store.get(THEME_STORAGE_KEY), 'dark');
+  assert.equal(docRoot.dataset.theme, 'dark');
+  assert.equal(themeBtn.getAttribute('aria-pressed'), 'true');
 });
 
 // ---------------------------------------------------------------------------

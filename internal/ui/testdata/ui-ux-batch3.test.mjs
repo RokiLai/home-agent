@@ -31,7 +31,7 @@ test('unifies Chinese status and role labels while preserving English codes in t
   assert.match(html, /title="Zero-Touch 自动注册">单行快速接入向导/);
   assert.match(html, /id="adminRoleBadge"[^>]*title="Owner"[^>]*>所有者</);
 
-  const { createDeviceCardHTML, renderDeviceDetailView, renderDashboardFocus } = await import('../static/js/devices/render.js');
+  const { createDeviceCardHTML, createDeviceTableHTML, renderDeviceDetailView } = await import('../static/js/devices/render.js');
   const { openHealthModal, closeHealthModal } = await import('../static/js/devices/actions-health.js');
   const { updateRBACVisibility } = await import('../static/js/auth.js');
   const { state } = await import('../static/js/state.js');
@@ -59,14 +59,13 @@ test('unifies Chinese status and role labels while preserving English codes in t
   const container = makeNode({ id: 'deviceDetailContainer' });
   const badgeEl = makeNode({ id: 'deviceDetailBadge' });
   const titleEl = makeNode({ id: 'deviceDetailTitle' });
-  const actionable = makeNode({ id: 'dashboardActionableList' });
   const healthBadgeModal = makeNode({ id: 'healthModalStatusBadge' });
   const roleBadge = makeNode({ id: 'adminRoleBadge' });
   const healthModal = makeNode({ id: 'deviceHealthModal', className: 'modal-backdrop hidden' });
 
   const elMap = new Map([
     ['deviceDetailContainer', container], ['deviceDetailBadge', badgeEl], ['deviceDetailTitle', titleEl],
-    ['dashboardActionableList', actionable], ['deviceHealthModal', healthModal],
+    ['deviceHealthModal', healthModal],
     ['healthModalTitle', makeNode()], ['healthModalSubtitle', makeNode()],
     ['healthModalStatusBadge', healthBadgeModal], ['healthModalReasonsList', makeNode()],
     ['healthModalFactsGrid', makeNode()], ['healthModalEventsTimeline', makeNode()],
@@ -83,13 +82,11 @@ test('unifies Chinese status and role labels while preserving English codes in t
 
   try {
     state.devices = [dev];
-    renderDeviceDetailView(dev.id, 'ssh');
+    const tableHTML = createDeviceTableHTML([dev]);
+    assert.match(tableHTML, />\s*异常 \(1\)\s*</);
+    renderDeviceDetailView(dev.id, 'overview');
     assert.match(badgeEl.innerHTML, /<span class="health-badge health-degraded" title="DEGRADED">异常<\/span>/);
     assert.match(container.innerHTML, /<span class="status-badge status-synced" title="SSH 密钥已同步 \(SYNCED\)">已同步<\/span>/);
-
-    renderDashboardFocus();
-    assert.match(actionable.innerHTML, />[\s\r\n]*异常[\s\r\n]*<\/span>/);
-    assert.match(actionable.innerHTML, /title="DEGRADED"/);
 
     await openHealthModal(dev.id);
     assert.equal(healthBadgeModal.innerText, '异常');

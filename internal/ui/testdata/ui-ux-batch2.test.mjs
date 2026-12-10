@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readIndexHTML, readStyleCSS } from './helpers/assets.mjs';
+import { readIndexHTML } from './helpers/assets.mjs';
 import { makeEl } from './helpers/dom-mock.mjs';
 
-globalThis.window = { location: { origin: 'http://homeagent.test', hash: '#/dashboard' }, addEventListener() {} };
+globalThis.window = { location: { origin: 'http://homeagent.test', hash: '#/devices' }, addEventListener() {} };
 globalThis.localStorage = { getItem() { return null; }, setItem() {}, removeItem() {} };
 
 function makeInteractive(extra = {}) {
@@ -23,20 +23,16 @@ function makeInteractive(extra = {}) {
   };
 }
 
-test('stats-grid scopes to dashboard, aligns pending KPI with health status, and puts config hash in About', async () => {
+test('retires dashboard/stats-grid, defaults adminMain to devices, and updates filter counts + config hash', async () => {
   const html = await readIndexHTML();
-  const css = await readStyleCSS();
 
-  assert.match(css, /#adminMain:not\(\[data-page="dashboard"\]\)\s+\.stats-grid[\s\S]*display:\s*none/);
-  assert.match(html, /id="adminMain"[^>]*data-page="dashboard"/);
-  assert.match(html, /id="statHealthyDevices"/);
+  assert.doesNotMatch(html, /id="pageDashboard"/);
+  assert.doesNotMatch(html, /class="stats-grid"/);
+  assert.match(html, /id="adminMain"[^>]*data-page="devices"/);
   assert.match(html, /id="settingsSecAbout"[\s\S]*?服务端配置 Hash[\s\S]*?id="statLatestVersion"/);
-  const statsSection = html.match(/<section class="stats-grid">([\s\S]*?)<\/section>/)?.[1] || '';
-  assert.doesNotMatch(statsSection, /statLatestVersion/);
 
   const ids = [
-    'statTotalDevices', 'statHealthyDevices', 'statPendingDevices', 'statSyncedDevices', 'statLatestVersion',
-    'deviceListCount', 'dashboardDeviceCount', 'navDeviceBadge',
+    'statLatestVersion', 'deviceListCount', 'navDeviceBadge',
     'filterCountAll', 'filterCountHealthy', 'filterCountDegraded', 'filterCountOffline'
   ];
   const map = new Map(ids.map(id => [id, makeInteractive({ id })]));
@@ -54,11 +50,9 @@ test('stats-grid scopes to dashboard, aligns pending KPI with health status, and
     state.serverHash = '1234567890abcdef';
     updateStats();
 
-    assert.equal(map.get('statTotalDevices').innerText, 3);
-    assert.equal(map.get('statHealthyDevices').innerText, 1);
-    assert.equal(map.get('statPendingDevices').innerText, 2, 'pending KPI must reflect degraded + offline, not total - synced');
-    assert.equal(map.get('statSyncedDevices').innerText, 2);
     assert.equal(map.get('statLatestVersion').innerText, '12345678');
+    assert.equal(map.get('deviceListCount').innerText, '3 台设备');
+    assert.equal(map.get('navDeviceBadge').innerText, 3);
     assert.equal(map.get('filterCountAll').textContent, '3');
     assert.equal(map.get('filterCountHealthy').textContent, '1');
     assert.equal(map.get('filterCountDegraded').textContent, '1');
@@ -68,31 +62,16 @@ test('stats-grid scopes to dashboard, aligns pending KPI with health status, and
   }
 });
 
-test('dashboard onboarding collapses for existing fleets, skips eager token minting, and removes INIT log placeholder', async () => {
-  const html = await readIndexHTML();
-  assert.doesNotMatch(html, /00:00:00/);
-  assert.doesNotMatch(html, /badge-info">INIT</);
-  assert.match(html, /class="log-empty-state/);
-
-  const commandWrap = makeInteractive({ id: 'dashboardOnboardingCommandWrap', className: 'hidden' });
-  const toggleBtn = makeInteractive({ id: 'btnToggleDashboardCommand' });
-  const logContainer = makeInteractive({ id: 'eventLogContainer' });
-  const emptyNode = makeInteractive({ className: 'log-empty-state' });
-  let removedEmpty = false;
-  logContainer.querySelector = sel => (sel === '.log-empty-state' && !removedEmpty ? emptyNode : null);
-  logContainer.removeChild = node => { if (node === emptyNode) removedEmpty = true; };
-
+test('devices landing shows onboarding CTA on empty fleet and avoids eager token minting for existing fleets', async () => {
+  const deviceContainer = makeInteractive({ id: 'deviceContainer' });
+  const searchInput = makeInteractive({ id: 'deviceSearchInput', value: '' });
   const map = new Map([
-    ['dashboardOnboardingCommandWrap', commandWrap],
-    ['btnToggleDashboardCommand', toggleBtn],
-    ['eventLogContainer', logContainer],
-    ['dashboardDeviceSummary', makeInteractive({ id: 'dashboardDeviceSummary', style: { display: 'none' } })],
-    ['deviceContainer', makeInteractive({ id: 'deviceContainer' })],
-    ['deviceSearchInput', makeInteractive({ id: 'deviceSearchInput' })]
+    ['deviceContainer', deviceContainer],
+    ['deviceSearchInput', searchInput]
   ]);
   globalThis.document = {
     getElementById: id => map.get(id) || null,
-    createElement: tag => makeInteractive({ tagName: tag.toUpperCase() }),
+    querySelector: () => null,
     querySelectorAll: () => []
   };
 
@@ -104,33 +83,31 @@ test('dashboard onboarding collapses for existing fleets, skips eager token mint
 
   const { state } = await import('../static/js/state.js');
   const { fetchDevices } = await import('../static/js/devices/actions.js');
-  const { syncDashboardOnboardingVisibility } = await import('../static/js/devices/render.js');
-  const { addLog } = await import('../static/js/utils.js');
+  const { renderDevices } = await import('../static/js/devices/render.js');
   const savedState = { ...state };
   try {
     state.isAuthenticated = true;
-    state.currentPage = 'dashboard';
-    state.currentClaimToken = '';
-    state.dashboardOnboardingExpanded = false;
+    state.currentPage = 'devices';
+    state.currentUser = { role: 'owner' };
+    state.currentFilter = 'all';
     await fetchDevices();
-    assert.equal(tokenCalls, 0, 'existing fleet on dashboard must not eagerly mint enrollment tokens');
-    assert.equal(commandWrap.classList.contains('hidden'), true);
-    assert.equal(toggleBtn.classList.contains('hidden'), false);
-    assert.equal(toggleBtn.textContent, '显示快捷命令');
+    assert.equal(tokenCalls, 0, 'existing fleet on devices landing must not eagerly mint enrollment tokens');
 
     state.devices = [];
-    syncDashboardOnboardingVisibility();
-    assert.equal(commandWrap.classList.contains('hidden'), false, 'empty fleet expands quick install command automatically');
-    assert.equal(toggleBtn.classList.contains('hidden'), true);
+    renderDevices();
+    assert.match(deviceContainer.innerHTML, /还没有接入任何设备/);
+    assert.match(deviceContainer.innerHTML, /接入第一台设备/);
 
-    addLog('info', '真实事件');
-    assert.equal(removedEmpty, true, 'addLog must remove empty log placeholder');
+    state.devices = [{ id: 'd1', hostname: 'n1', addresses: [], health: { status: 'healthy' } }];
+    searchInput.value = 'no-match';
+    renderDevices();
+    assert.match(deviceContainer.innerHTML, /没有找到匹配的设备/);
   } finally {
     Object.assign(state, savedState);
   }
 });
 
-test('slim cards omit secondary rows while detail tabs show sync metadata, GitHub toggle, and network DDNS bindings', async () => {
+test('slim cards omit secondary rows while consolidated overview and network detail tabs render metadata and controls', async () => {
   const { state } = await import('../static/js/state.js');
   const { createDeviceCardHTML, renderDeviceDetailView, refreshRelativeTimeElements } = await import('../static/js/devices/render.js');
   const savedState = { ...state };
@@ -190,20 +167,15 @@ test('slim cards omit secondary rows while detail tabs show sync metadata, GitHu
     assert.match(container.innerHTML, /上次同步/);
     assert.match(container.innerHTML, /归属账号/);
 
-    renderDeviceDetailView(dev.id, 'health');
-    assert.doesNotMatch(container.innerHTML, /deviceDomainBindings/, 'health tab must not render DDNS domain bindings');
-
     let bindingLoadedFor = '';
     globalThis.window.loadDeviceDomainBindings = id => { bindingLoadedFor = id; };
     renderDeviceDetailView(dev.id, 'network');
     assert.match(container.innerHTML, /deviceDomainBindings/, 'network tab must render DDNS domain bindings');
     assert.match(container.innerHTML, /deviceDDNSIgnoreRouterPrefix/);
-    assert.equal(bindingLoadedFor, dev.id);
-
-    renderDeviceDetailView(dev.id, 'ssh');
     assert.match(container.innerHTML, /GitHub 凭据同步/);
     assert.match(container.innerHTML, /gh-sync-check/);
     assert.equal(ghCheck.dataset.ghBound, 'true');
+    assert.equal(bindingLoadedFor, dev.id);
 
     Date.now = () => Date.parse('2026-01-01T12:01:00Z');
     assert.equal(refreshRelativeTimeElements(globalThis.document), 1);
@@ -220,6 +192,9 @@ test('header user menu and batch actions menu toggle, close cleanly, and respect
   const userMenu = makeInteractive({ id: 'userProfileMenu', className: 'header-dropdown-menu user-profile-menu' });
   const batchToggle = makeInteractive({ id: 'batchActionsToggleBtn' });
   const batchMenu = makeInteractive({ id: 'batchActionsMenu', className: 'header-dropdown-menu batch-actions-menu' });
+  const btnAddDevice = makeInteractive({ id: 'btnAddDevice' });
+  const btnSyncAll = makeInteractive({ id: 'btnSyncAll' });
+  const btnUpgradeAll = makeInteractive({ id: 'btnUpgradeAll' });
   const avatarInitial = makeInteractive({ id: 'userAvatarInitial' });
   const userMenuName = makeInteractive({ id: 'userMenuUsername' });
   const adminUsername = makeInteractive({ id: 'adminUsernameDisplay' });
@@ -230,6 +205,9 @@ test('header user menu and batch actions menu toggle, close cleanly, and respect
     ['userProfileMenu', userMenu],
     ['batchActionsToggleBtn', batchToggle],
     ['batchActionsMenu', batchMenu],
+    ['btnAddDevice', btnAddDevice],
+    ['btnSyncAll', btnSyncAll],
+    ['btnUpgradeAll', btnUpgradeAll],
     ['userAvatarInitial', avatarInitial],
     ['userMenuUsername', userMenuName],
     ['adminUsernameDisplay', adminUsername],
@@ -261,7 +239,10 @@ test('header user menu and batch actions menu toggle, close cleanly, and respect
     assert.equal(avatarInitial.innerText, 'R');
     assert.equal(userMenuName.innerText, 'roki');
     assert.equal(adminUsername.innerText, 'roki');
-    assert.equal(batchToggle.classList.contains('hidden-viewer'), true);
+    assert.equal(batchToggle.classList.contains('hidden-viewer'), false, 'batch menu toggle remains openable so viewers can export SSH config');
+    assert.equal(btnAddDevice.classList.contains('hidden-viewer'), true);
+    assert.equal(btnSyncAll.classList.contains('hidden-viewer'), true);
+    assert.equal(btnUpgradeAll.classList.contains('hidden-viewer'), true);
 
     userToggle.dispatch('click');
     assert.equal(userMenu.classList.contains('is-open'), true);
@@ -277,7 +258,9 @@ test('header user menu and batch actions menu toggle, close cleanly, and respect
 
     state.currentUser.role = 'owner';
     updateRBACVisibility();
-    assert.equal(batchToggle.classList.contains('hidden-viewer'), false);
+    assert.equal(btnAddDevice.classList.contains('hidden-viewer'), false);
+    assert.equal(btnSyncAll.classList.contains('hidden-viewer'), false);
+    assert.equal(btnUpgradeAll.classList.contains('hidden-viewer'), false);
   } finally {
     Object.assign(state, savedState);
   }

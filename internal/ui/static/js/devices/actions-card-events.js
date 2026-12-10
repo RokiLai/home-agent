@@ -12,11 +12,31 @@ import { openHealthModal, closeHealthModal } from './actions-health.js';
 import { openDeviceShareModal, openDeviceTransferModal } from './actions-grants.js';
 import { bindCopyChipKeyboard } from '../a11y.js';
 
+function positionDeviceDropdown(menu, triggerBtn) {
+  if (!menu) return;
+  menu.classList?.remove('open-down');
+  if (menu.style) menu.style.maxHeight = '';
+  if (typeof triggerBtn?.getBoundingClientRect !== 'function' || typeof window === 'undefined') return;
+  const rect = triggerBtn.getBoundingClientRect();
+  const viewportHeight = window.innerHeight || 0;
+  if (!viewportHeight) return;
+  const spaceAbove = Math.max(0, rect.top - 20);
+  const spaceBelow = Math.max(0, viewportHeight - rect.bottom - 20);
+  const naturalHeight = Math.min(400, menu.scrollHeight || 360);
+  const openDown = spaceAbove < naturalHeight && spaceBelow > spaceAbove;
+  menu.classList?.toggle('open-down', openDown);
+  const available = openDown ? spaceBelow : spaceAbove;
+  if (menu.style && available > 0) {
+    menu.style.maxHeight = `${Math.max(120, Math.floor(Math.min(400, available)))}px`;
+  }
+}
+
 export function attachDeviceCardEvents() {
   // Rename buttons
   document.querySelectorAll('.btn-rename-device').forEach(btn => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
+      closeAllDropdowns();
       openRenameModal(btn.dataset.id, btn.dataset.hostname, btn.dataset.alias, btn.dataset.mac, btn);
     });
   });
@@ -78,6 +98,7 @@ export function attachDeviceCardEvents() {
       closeAllDropdowns();
       if (!isOpen) {
         menu.classList.add('is-open');
+        positionDeviceDropdown(menu, btn);
         state.openDropdownDevID = devID;
         btn.setAttribute('aria-expanded', 'true');
       }
@@ -161,6 +182,12 @@ export function attachDeviceCardEvents() {
   const closeHealthFooterBtn = document.getElementById('closeHealthModalBtnFooter');
   if (closeHealthBtn) closeHealthBtn.onclick = () => closeHealthModal();
   if (closeHealthFooterBtn) closeHealthFooterBtn.onclick = () => closeHealthModal();
+
+  if (state.openDropdownDevID && typeof document.getElementById === 'function') {
+    const openMenu = document.getElementById(`dropdown-${state.openDropdownDevID}`);
+    const openTrigger = openMenu?.parentElement?.querySelector?.('.btn-more-actions') || null;
+    if (openMenu && openTrigger) positionDeviceDropdown(openMenu, openTrigger);
+  }
 }
 
 export function bindGitHubSyncCheckboxes(root = document) {

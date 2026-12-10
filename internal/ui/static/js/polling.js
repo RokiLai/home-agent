@@ -22,11 +22,11 @@ export function startPolling({ state, fetchDevices, fetchGitHubStatus, fetchComm
     const requests = [run('devices', fetchDevices), run('commands', fetchCommands)];
     const settings = state.currentPage === 'settings';
     const canPollGitHub = !state.currentUser || !state.currentUser.role || state.currentUser.role === 'owner';
-    if (canPollGitHub && (force || (settings && ['github', 'all'].includes(state.currentSettingsSection)) || now() - lastGitHubAt >= 60000)) {
+    if (canPollGitHub && (force || (settings && ['access', 'github', 'all'].includes(state.currentSettingsSection)) || now() - lastGitHubAt >= 60000)) {
       lastGitHubAt = now();
       requests.push(run('github', fetchGitHubStatus));
     }
-    if ((state.currentPage === 'users' || (settings && ['users', 'all'].includes(state.currentSettingsSection))) && state.currentUser?.role === 'owner') {
+    if ((state.currentPage === 'users' || (settings && ['access', 'users', 'all'].includes(state.currentSettingsSection))) && state.currentUser?.role === 'owner') {
       requests.push(run('users', fetchUsersList));
     }
     await Promise.allSettled(requests);

@@ -31,7 +31,6 @@ export async function fetchGitHubStatus() {
     const data = await res.json();
     state.latestGitHubData = data;
     renderGitHubStatus(data);
-    renderDashboardGitHubBrief(data);
   } catch (err) {
     if (githubLoading) githubLoading.classList.add('hidden');
     console.error('Fetch GitHub status error:', err);
@@ -76,28 +75,6 @@ export function renderGitHubStatus(data) {
   } else {
     if (githubConnected) githubConnected.classList.add('hidden');
     if (githubDisconnected) githubDisconnected.classList.remove('hidden');
-  }
-}
-
-export function renderDashboardGitHubBrief(data) {
-  const dashboardGithubContent = document.getElementById('dashboardGithubContent');
-  if (!dashboardGithubContent) return;
-
-  if (data && data.connected && data.user) {
-    dashboardGithubContent.innerHTML = `
-      <div class="dashboard-github-row">
-        <div class="dashboard-github-user">
-          <img src="${state.serverHost}/api/v1/github/avatar" alt="avatar" class="dashboard-github-avatar" onerror="this.classList.add('hidden')">
-          <span class="dashboard-github-login">@${escapeHTML(data.user.login || '')}</span>
-        </div>
-        <span class="badge badge-success dashboard-github-badge">已绑定</span>
-      </div>
-    `;
-  } else {
-    dashboardGithubContent.innerHTML = `
-      <p class="sidebar-card-desc dashboard-github-desc">未绑定 GitHub 账号，无法自动分发 Git SSH 凭据与 CLI Token。</p>
-      <a href="#/github" class="btn btn-primary btn-sm">前往授权 &rarr;</a>
-    `;
   }
 }
 
